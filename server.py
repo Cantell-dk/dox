@@ -13,7 +13,8 @@ import re
 import secrets
 import sqlite3
 import time
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("CANTELL_DATA_DIR", ROOT / "data")).resolve()
@@ -58,6 +59,20 @@ class Database:
         self.connection.commit()
 
 
+def azure_postgres_token(client_id):
+    parameters = urlencode({
+        "resource": "https://ossrdbms-aad.database.windows.net",
+        "api-version": "2019-08-01",
+        "client_id": client_id,
+    })
+    request = Request(
+        f"{os.environ['IDENTITY_ENDPOINT']}?{parameters}",
+        headers={"X-IDENTITY-HEADER": os.environ["IDENTITY_HEADER"]},
+    )
+    with urlopen(request, timeout=5) as response:
+        return json.load(response)["access_token"]
+
+
 @contextmanager
 def database():
     url = os.environ.get("CANTELL_DATABASE_URL")
@@ -65,7 +80,9 @@ def database():
         import psycopg
         from psycopg.rows import dict_row
 
-        connection = psycopg.connect(url, row_factory=dict_row, connect_timeout=10)
+        client_id = os.environ.get("CANTELL_DATABASE_AZURE_CLIENT_ID")
+        options = {"password": azure_postgres_token(client_id)} if client_id else {}
+        connection = psycopg.connect(url, row_factory=dict_row, connect_timeout=10, **options)
     else:
         connection = sqlite3.connect(DATA / "cantell.sqlite3", timeout=10)
         connection.row_factory = sqlite3.Row

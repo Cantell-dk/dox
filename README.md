@@ -29,13 +29,17 @@ Til drift med HTTPS kan `CANTELL_ORIGIN` sættes til portalens eksterne adresse,
 
 ## Azure Container Apps
 
-Brug en dedikeret PostgreSQL-database til drift på Azure Container Apps. Gem
-forbindelsesstrengen som en Azure-hemmelighed, og referér til den med
-miljøvariablen `CANTELL_DATABASE_URL`. Brug TLS med certifikat- og værtsnavnekontrol
-(`sslmode=verify-full`) og en app-specifik databasebruger med adgang til appens
-database og skema. Angiv portalens HTTPS-adresse med `--origin`, og brug
-port 8000. Portalen opretter databasetabellerne ved opstart og gemmer konti,
-sessioner, kladder og adressebog i databasen.
+Brug en dedikeret PostgreSQL-database og TLS med certifikat- og
+værtsnavnekontrol (`sslmode=verify-full`). Med en brugertildelt administreret
+Azure-identitet angives dens klient-id i `CANTELL_DATABASE_AZURE_CLIENT_ID`.
+Angiv databaseværten, databasen og PostgreSQL-rollen i `CANTELL_DATABASE_URL`.
+Appen henter selv et Microsoft Entra-token. Rollen skal have adgang til appens
+database og skema. Ved adgangskodebaseret autentificering gemmes
+forbindelsesstrengen som en Azure-hemmelighed.
+
+Angiv portalens HTTPS-adresse med `--origin`, og brug port 8000. Portalen
+opretter tabellerne ved opstart og gemmer konti, sessioner, kladder og adressebog
+i databasen.
 
 Når den nye database er tilsluttet, køres følgende i appens konsol for at
 oprette den første administrator med en selvvalgt adgangskode:
