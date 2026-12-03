@@ -1,0 +1,40 @@
+name: Cantell Dox CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  application:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -v
+      - name: Check JavaScript syntax
+        run: |
+          for file in app.js road.js legacy.js pdf-render.js; do
+            node --check "public/$file"
+          done
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and verify container
+        run: |
+          set -eu
+          docker compose config --quiet
+          trap 'docker compose logs; docker compose down --volumes' EXIT
+          docker compose up --build --detach
+          curl --fail --silent --show-error --retry 10 --retry-connrefused \
+            http://127.0.0.1:8000/api/session | python -c \
+            'import json, sys; assert json.load(sys.stdin) == {"user": None}'
