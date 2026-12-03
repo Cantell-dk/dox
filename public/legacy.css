@@ -1,0 +1,19 @@
+body {background:white!important;overflow-y:auto!important;margin:0!important;color:#142943;font-family:"Segoe UI",Arial,sans-serif}
+.inputskema {position:relative;inset:auto;transform:none;width:min(100%,850px);padding:clamp(10px,2.4vw,25px);border:0;box-shadow:none;margin:auto;box-sizing:border-box}
+.inputskema .InputTable,.inputskema .Adresser,.inputskema .Additional {width:100%;margin-bottom:13px!important;border-color:#dce5ef}
+.inputskema th {width:155px;background:#eef5fd;color:#234369;border-color:#dce5ef}
+.inputskema td {border-color:#dce5ef}
+.inputskema textarea,.inputskema input,.inputskema select {max-width:100%;border:1px solid #c5d5e7;border-radius:6px;color:#142943;box-sizing:border-box}
+.inputskema input:not([type=checkbox],[type=file]),.inputskema select {min-height:31px;padding:4px 6px}
+.inputskema textarea {padding:7px;min-height:44px}
+.inputskema [id^=unNumberInput] {position:static;width:100%;min-height:34px}
+.inputskema [id^=unNumberList] {left:165px;right:9px;top:44px;width:auto;border:1px solid #aebfd8;border-radius:7px;box-shadow:0 10px 24px #0e2b501d}
+.inputskema h3.hovedtitel {font-size:17px}
+.inputskema span.titel {left:auto;transform:none;color:#153753}
+.inputskema #button-container {position:static;margin:0 0 9px}
+.inputskema #button-container button,.inputskema .dokumentknap,.inputskema #rydknap,.inputskema .save,.inputskema .load {font:600 14px/1.3 "Segoe UI",Arial,sans-serif;border:1px solid #c9d9ed;border-radius:7px;background:#edf5ff;color:#154e9e;min-height:34px;width:auto;padding:6px 10px}
+.inputskema .dokumentknap:first-child {background:#145dce;color:white}
+.inputskema #button-container .hide,[hidden] {display:none!important}
+.lang-mark {font-size:11px;font-weight:bold;margin-right:5px}
+#legacy-status {background:#e8f2ff;color:#234369;padding:9px;border-radius:6px}
+@media(max-width:620px) {.inputskema th{width:112px}.inputskema [id^=unNumberList]{left:122px}.inputskema td{padding:5px}.inputskema .Adresser td{width:auto}.inputskema .Adresser textarea{width:100%}}

@@ -1,0 +1,595 @@
+"use strict";
+
+const boot = JSON.parse(document.querySelector("#bootstrap").textContent);
+const catalog = JSON.parse(document.querySelector("#catalog").textContent);
+const byId = new Map(catalog.map(row => [row.id, row]));
+const packNames = {"Aluminiumdunk(e)": "Aluminum jerrican(s)", "Aluminiumkasse(r)": "Aluminum box(es)", "Aluminiumtromle(r)": "Aluminum drum(s)", "Blikemballage(r)": "Tin packaging(s)", "Bulkcontainer(e)": "Bulk container(s)", "Enhed(er)": "Unit(s)", "Glasbeholder(e)": "Glass container(s)", "Glasflaske(r)": "Glass bottle(s)", "IBC(s)": "IBC(s)", "IBC tank(e)": "IBC tank(s)", "Metaltromle(r)": "Metal drum(s)", "Metalflaske(r)": "Metal bottle(s)", "Metalspand(e)": "Metal pail(s)", "Papkasse(r)": "Fibreboard box(es)", "Paptromle(r)": "Fibreboard drum(s)", "Papirsæk(ke)": "Paper sack(s)", "Plastdunk(e)": "Plastic jerrican(s)", "Plastkasse(r)": "Plastic box(es)", "Plastsæk(ke)": "Plastic bag(s)", "Plasttromle(r)": "Plastic drum(s)", "Storemballage(r)": "Large packaging(s)", "Ståldunk(e)": "Steel jerrican(s)", "Stålflaske(r)": "Steel cylinder(s)", "Stålkasse(r)": "Steel box(es)", "Ståltromle(r)": "Steel drum(s)", "Tank(e)": "Tank(s)", "Trækasse(r)": "Wooden box(es)", "Træpalle(r)": "Wooden pallet(s)", "Trætromle(r)": "Wooden drum(s)", "Uemballeret": "Unpackaged", "Wrapballe(r)": "Wrap bale(s)", "0A1 Blikemballage(r)": "0A1 Tin packaging(s)", "0A2 Blikemballage(r)": "0A2 Tin packaging(s)", "1A1 Ståltromle(r)": "1A1 Steel drum(s)", "1A2 Ståltromle(r)": "1A2 Steel drum(s)", "1B1 Aluminiumtromle(r)": "1B1 Aluminum drum(s)", "1B2 Aluminiumtromle(r)": "1B2 Aluminum drum(s)", "1D Trætromle(r)": "1D Wooden drum(s)", "1G Paptromle(r)": "1G Fibreboard drum(s)", "1H1 Plasttromle(r)": "1H1 Plastic drum(s)", "1H2 Plasttromle(r)": "1H2 Plastic drum(s)", "1N1 Metaltromle(r)": "1N1 Metal drum(s)", "1N2 Metaltromle(r)": "1N2 Metal drum(s)", "31A Stål IBC(s)": "31A Steel IBC(s)", "31B Aluminium IBC(s)": "31B Aluminum IBC(s)", "31H1 Plast IBC(s)": "31H1 Plastic IBC(s)", "31H2 Plast IBC(s)": "31H2 Plastic IBC(s)", "31HA1 IBC tank(e)": "31HA1 IBC tank(s)", "3A1 Ståldunk(e)": "3A1 Steel jerrican(s)", "3A2 Ståldunk(e)": "3A2 Steel jerrican(s)", "3B1 Aluminiumdunk(e)": "3B1 Aluminum jerrican(s)", "3B2 Aluminiumdunk(e)": "3B2 Aluminum jerrican(s)", "3H1 Plastdunk(e)": "3H1 Plastic jerrican(s)", "3H2 Plastdunk(e)": "3H2 Plastic jerrican(s)", "4A Stålkasse(r)": "4A Steel box(es)", "4B Aluminiumkasse(r)": "4B Aluminum box(es)", "4C1 Trækasse(r)": "4C1 Wooden box(es)", "4C2 Trækasse(r)": "4C2 Wooden box(es)", "4D Trækasse(r)": "4D Wooden box(es)", "4G Papkasse(r)": "4G Fibreboard box(es)", "4H1 Plastkasse(r)": "4H1 Plastic box(es)", "4H2 Plastkasse(r)": "4H2 Plastic box(es)", "5H1 Plastsæk(ke)": "5H1 Plastic bag(s)", "5H2 Plastsæk(ke)": "5H2 Plastic bag(s)", "5H3 Plastsæk(ke)": "5H3 Plastic bag(s)", "5H4 Plastsæk(ke)": "5H4 Plastic bag(s)", "5M1 Papirsæk(ke)": "5M1 Paper sack(s)", "5M2 Papirsæk(ke)": "5M2 Paper sack(s)", "50A Stålkasse(r)": "50A Steel box(es)", "50B Aluminiumkasse(r)": "50B Aluminum box(es)", "50C Trækasse(r)": "50C Wooden box(es)", "50D Krydsfinerkasse(r)": "50D Plywood box(es)", "50G Papkasse(r)": "50G Fibreboard box(es)", "50N Metalkasse(r)": "50N Metal box(es)", "51H Plastsæk(ke)": "51H Plastic bag(s)"};
+const rowArea = document.querySelector("#rows");
+const addressDialog = document.querySelector("#address-modal");
+const searchFold = value => String(value ?? "").normalize("NFD").replace(/\p{Diacritic}/gu,"").toLowerCase();
+const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c =>
+  ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
+const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Copenhagen"}).format(new Date());
+const common = ["sender","recipient","issuer","issuerName","date","reference","additional","points","transition"];
+const transitional = new Set(["0081","0082","0084","0241","0331","0332","0482","1005","1017"]);
+const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"", techDa:"", techEn:"",
+  hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:""});
+const initialDoc = () => ({sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
+  additional:"", points:false, transition:false, logo:"", signature:"", rows:[defaultRow()]});
+const load = (key, fallback) => {
+  try {return JSON.parse(boot.draft[key]) ?? fallback;}
+  catch {return fallback;}
+};
+let draft = {...initialDoc(),...load("roadDocument",{})};
+if (!Array.isArray(draft.rows) || !draft.rows.length) draft.rows = [defaultRow()];
+let storedDocument = boot.draft.roadDocument;
+const addresses = {sender:load("afsenderAddresses",[]),recipient:load("modtagerAddresses",[])};
+const message = document.querySelector("#editor-message");
+let cards = new WeakMap();
+
+function post(type, data) {
+  parent.postMessage({type:"cantell:" + type,...data},"*");
+}
+function save() {
+  const serialized = JSON.stringify(draft);
+  if (serialized === storedDocument) return;
+  storedDocument = serialized;
+  post("draft",{changes:[["roadDocument",serialized]]});
+}
+function status(text, error = false) {
+  message.textContent = text;
+  message.dataset.error = String(error);
+  message.hidden = !text;
+}
+function imageData(value) {
+  return typeof value === "string" && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
+}
+function download(data, fileName) {
+  const url = URL.createObjectURL(data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function docName(extension) {
+  const sender = draft.sender.split("\n")[0].trim();
+  const recipient = draft.recipient.split("\n")[0].trim();
+  return [...[sender,recipient].filter(Boolean).map(s => s.slice(0,55)),draft.date || today,"ADR " + boot.slot]
+    .join(" - ").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_") + "." + extension;
+}
+function labels(row, model) {
+  if (row.cl === "1") {
+    const subsidiary = (row.c["5"] || "").split(/\s*\+\s*/).filter(value => value && !["1","1.4","1.5","1.6"].includes(value));
+    return row.c["3b"] + (subsidiary.length ? " (" + subsidiary.join(", ") + ")" : "");
+  }
+  const values = (row.c["5"] || "").split(/\s*\+\s*/);
+  if (values[0].startsWith("Se ")) return model.hazards.trim();
+  const main = values.shift();
+  const standard = main === "9A" ? "9" : (main === "7X" ? "7" : (/^\d/.test(main) ? main : row.cl));
+  return standard + (values.length ? " (" + values.join(", ") + ")" : "");
+}
+const category = row => (row.c["15"] || "").match(/^[0-4](?=\s|$)/)?.[0];
+const tunnel = row => row.c["15"]?.match(/\([^)]*\)/)?.[0] || "";
+const sourceNote = row => row.note || "";
+
+function optionText(row, nameIndex) {
+  const name = row.names[nameIndex][0];
+  const info = [row.c["5"] || "klasse " + row.cl, row.c["4"] ? "EG " + row.c["4"] : "", row.c["3b"] || ""].filter(Boolean);
+  return ["UN " + row.un + " " + name,info.join(" · ")].join(" · ");
+}
+const options = catalog.flatMap(row => row.names.map(([da,en],index) => ({
+  row, index, label:optionText(row,index),
+  text:searchFold(["UN " + row.un,row.da,row.en,da,en,row.c["3b"],row.c["4"]].filter(Boolean).join(" "))
+})));
+const repetitions = new Map();
+for (const option of options) repetitions.set(option.label,(repetitions.get(option.label) || 0)+1);
+for (const option of options) {
+  if (repetitions.get(option.label)>1 || option.row.da !== option.row.names[option.index][0]) {
+    option.label += " — " + (option.row.da !== option.row.names[option.index][0] ? option.row.da :
+      option.row.names[option.index][1]);
+    if (option.row.c["6"]?.includes("640")) option.label += " · SP " + option.row.c["6"];
+  }
+}
+
+function paintSelection(card, model, restoreInput) {
+  const row = byId.get(model.id);
+  const valid = row?.names[model.name];
+  const selection = card.querySelector(".selection");
+  const notes = card.querySelector(".row-note");
+  const search = card.querySelector(".search");
+  if (restoreInput) search.value = valid ? "UN " + row.un + " " + valid[0] : model.search;
+  selection.hidden = !valid;
+  notes.hidden = !valid;
+  card.querySelector(".technical").hidden = !valid || !/(^|\s)(172|274|318)(\s|$)/.test(row.c["6"] || "");
+  card.querySelector(".variable").hidden = !valid || !row.c["5"]?.startsWith("Se ");
+  card.querySelector(".nem").hidden = !valid || row.cl !== "1";
+  card.querySelector(".residues").hidden = !valid || row.un !== "3509";
+  if (!valid) return;
+  selection.textContent = optionText(row,model.name) + (tunnel(row) ? " · " + tunnel(row) : "");
+  const qualifiers = row.da !== valid[0] && !row.da.includes(" eller ") ? row.da : "";
+  notes.textContent = [qualifiers,row.c["6"] && "SP " + row.c["6"],sourceNote(row)].filter(Boolean).join(" · ");
+  notes.hidden = !notes.textContent;
+}
+function paintRows() {
+  rowArea.replaceChildren();
+  cards = new WeakMap();
+  draft.rows.forEach((model,index) => {
+    const card = document.querySelector("#row-template").content.firstElementChild.cloneNode(true);
+    cards.set(card,model);
+    card.querySelector("h3").textContent = "Godslinje " + (index+1);
+    card.querySelector("[data-remove]").hidden = draft.rows.length === 1;
+    card.querySelector('[data-field="together"]').closest("label").hidden = index === 0;
+    for (const input of card.querySelectorAll("[data-field]")) {
+      const value = model[input.dataset.field];
+      if (input.type === "checkbox") input.checked = value;
+      else input.value = value;
+    }
+    paintSelection(card,model,true);
+    rowArea.append(card);
+  });
+  document.querySelector("#add").disabled = draft.rows.length >= 30;
+}
+function paintForm() {
+  for (const key of common) {
+    const node = document.getElementById(key);
+    if (node.type === "checkbox") node.checked = draft[key];
+    else node.value = draft[key];
+  }
+  document.querySelector("#transition-label").hidden = boot.slot !== "2027";
+  paintRows();
+  paintImage("logo");
+  paintImage("signature");
+  paintPoints();
+}
+function select(card, row, nameIndex) {
+  const model = cards.get(card);
+  model.id = row.id;
+  model.name = nameIndex;
+  model.search = "";
+  card.querySelector(".suggestions").hidden = true;
+  paintSelection(card,model,true);
+  paintPoints();
+  save();
+}
+
+function searchGoods(input, card, model, selectedId) {
+  const list = card.querySelector(".suggestions");
+  const words = searchFold(input.value.trim()).replace(/^un(?=\d)/,"un ").split(/\s+/).filter(Boolean);
+  list.replaceChildren();
+  if (!words.length) {
+    list.hidden = true;
+    return;
+  }
+  const matches = options.filter(option => (!selectedId || option.row.id === selectedId)
+    && words.every(word => option.text.includes(word))).slice(0,30);
+  for (const option of matches) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = option.label;
+    button.addEventListener("click", () => {select(card,option.row,option.index);input.focus();});
+    list.append(button);
+  }
+  if (!matches.length) {
+    const no = document.createElement("p");
+    no.className = "no-result";
+    no.textContent = "Ingen valgbare poster. Kontrollér UN-nummeret i stoflisten.";
+    list.append(no);
+  }
+  list.hidden = false;
+}
+rowArea.addEventListener("input", event => {
+  const input = event.target;
+  const card = input.closest(".goods-card");
+  if (!card) return;
+  const model = cards.get(card);
+  if (input.matches(".search")) {
+    model.id = "";
+    model.search = input.value.slice(0,300);
+    paintSelection(card,model,false);
+    searchGoods(input,card,model);
+  } else if (input.dataset.field) {
+    model[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
+  }
+  paintPoints();
+  save();
+});
+rowArea.addEventListener("keydown", event => {
+  const card = event.target.closest(".goods-card");
+  const list = card?.querySelector(".suggestions");
+  if (!list || list.hidden) return;
+  if (event.key === "Escape") {
+    list.hidden = true;
+    card.querySelector(".search").focus();
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const buttons = [...list.querySelectorAll("button")];
+    const current = buttons.indexOf(event.target);
+    const next = event.key === "ArrowDown" ? current+1 : current-1;
+    if (buttons[next]) {
+      event.preventDefault();
+      buttons[next].focus();
+    }
+  } else if (event.key === "Enter" && event.target.matches(".search")) {
+    event.preventDefault();
+    if (list.querySelectorAll("button").length === 1) list.querySelector("button").click();
+  }
+});
+document.addEventListener("click", event => {
+  for (const list of rowArea.querySelectorAll(".suggestions:not([hidden])")) {
+    if (!list.closest(".lookup").contains(event.target)) list.hidden = true;
+  }
+});
+document.querySelector("#add").addEventListener("click", () => {
+  if (draft.rows.length>=30) return;
+  draft.rows.push(defaultRow());
+  paintRows();
+  rowArea.lastElementChild.querySelector(".search").focus();
+  save();
+});
+rowArea.addEventListener("click", event => {
+  if (!event.target.matches("[data-remove]") || draft.rows.length === 1) return;
+  const model = cards.get(event.target.closest(".goods-card"));
+  draft.rows = draft.rows.filter(row => row !== model);
+  draft.rows[0].together = false;
+  paintRows();
+  paintPoints();
+  save();
+});
+for (const key of common) document.getElementById(key).addEventListener("input", event => {
+  const input = event.target;
+  draft[key] = input.type === "checkbox" ? input.checked : input.value;
+  paintPoints();
+  save();
+});
+for (const [value,label] of Object.entries(packNames)) {
+  const option = document.createElement("option");
+  option.value = value;
+  document.querySelector("#packaging").append(option);
+}
+
+function addressChanges(key) {
+  post("draft",{changes:[[key === "sender" ? "afsenderAddresses" : "modtagerAddresses",JSON.stringify(addresses[key])]]});
+}
+for (const button of document.querySelectorAll("[data-save-address]")) button.addEventListener("click", () => {
+  const key = button.dataset.saveAddress;
+  const value = draft[key].trim();
+  if (!value) return document.getElementById(key).focus();
+  if (!addresses[key].includes(value) && addresses[key].length < 150) {
+    addresses[key].push(value);
+    addressChanges(key);
+  }
+  status(addresses[key].includes(value) ? "Adressen er i adressebogen." : "Adressebogen har nået grænsen på 150 adresser.");
+});
+function addressList(key) {
+  const list = document.querySelector("#address-list");
+  list.replaceChildren();
+  if (!addresses[key].length) {
+    const item = document.createElement("li");
+    item.textContent = "Adressebogen er tom.";
+    list.append(item);
+  }
+  addresses[key].forEach((value,index) => {
+    const item = document.createElement("li");
+    const text = document.createElement("p");
+    text.textContent = value;
+    const load = document.createElement("button");
+    load.type = "button";
+    load.textContent = "Brug adresse";
+    load.addEventListener("click", () => {
+      draft[key] = value;
+      document.getElementById(key).value = value;
+      addressDialog.close();
+      save();
+    });
+    const del = document.createElement("button");
+    del.type = "button";
+    del.textContent = "Slet";
+    del.addEventListener("click", () => {
+      addresses[key].splice(index,1);
+      addressChanges(key);
+      addressList(key);
+    });
+    item.append(text, load, del);
+    list.append(item);
+  });
+}
+for (const button of document.querySelectorAll("[data-load-address]")) button.addEventListener("click", () => {
+  const key = button.dataset.loadAddress;
+  document.querySelector("#address-title").textContent = key === "sender" ? "Gemte afsendere" : "Gemte modtagere";
+  addressList(key);
+  addressDialog.showModal();
+});
+document.querySelector("#address-close").addEventListener("click", () => addressDialog.close());
+
+function paintImage(key) {
+  const preview = document.querySelector("#" + key + "-preview");
+  preview.replaceChildren();
+  if (!imageData(draft[key])) return;
+  const img = document.createElement("img");
+  img.alt = key === "logo" ? "Udstederens logo" : "Udstederens signatur";
+  img.src = draft[key];
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "Fjern";
+  remove.addEventListener("click", () => {
+    draft[key] = "";
+    document.querySelector("#" + key + "-input").value = "";
+    paintImage(key);
+    save();
+  });
+  preview.append(img,remove);
+}
+for (const key of ["logo","signature"]) document.querySelector("#" + key + "-input").addEventListener("change", event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 700_000) {
+    status("Vælg en PNG-, JPG- eller WebP-fil på højst 700 kB.",true);
+    event.target.value = "";
+    return;
+  }
+  const reader = new FileReader();
+  reader.addEventListener("load", () => {
+    if (!imageData(reader.result)) return;
+    draft[key] = reader.result;
+    paintImage(key);
+    status("");
+    save();
+  });
+  reader.readAsDataURL(file);
+});
+
+function legacySelection(value) {
+  const un = String(value).match(/^UN (\d{4})\s/i)?.[1];
+  if (!un) return null;
+  const normalized = searchFold(value).replace(/[^a-z0-9]/g,"");
+  const candidates = options.filter(option => {
+    if (option.row.un !== un) return false;
+    const name = searchFold(option.row.names[option.index][0]).replace(/[^a-z0-9]/g,"");
+    const pg = option.row.c["4"];
+    const group = String(value).match(/, (I{1,3})(?:,|$)/)?.[1];
+    return normalized.startsWith("un" + un + name) && (!pg || pg === group);
+  });
+  return candidates.length === 1 ? candidates[0] : null;
+}
+function importLegacy(data) {
+  const result = {...initialDoc(),sender:data.afsender,recipient:data.modtager,issuer:data.virksomhed,
+    issuerName:data.navn, reference:data.reference,additional:data.additionalInfo,rows:[]};
+  for (const [index,suffix] of ["","2","3","4"].entries()) {
+    if (index && ["hide","hidden"].includes(data["no"+(index+1)])) continue;
+    const entry = data["unNumberInput"+suffix];
+    if (index && !entry) continue;
+    const option = legacySelection(entry);
+    result.rows.push({...defaultRow(), id:option?.row.id || "",name:option?.index || 0, search:option ? "" : entry,
+      pack:data["selectBox"+suffix], count:data["number"+suffix], amount:data["quantity"+suffix],unit:data["quantityUnit"+suffix],
+      nem:data["NEMquantity"+suffix],techDa:data["technicalName"+suffix+"DK"],techEn:data["technicalName"+suffix],
+      waste:data["affaldYes"+suffix],env:data["ecotoxicYes"+suffix],empty:data["urensetYes"+suffix],
+      lq:data["lqYes"+suffix],together:data["sammenpakning"+suffix]});
+  }
+  return result;
+}
+function sanitizeImport(source, sameVersion) {
+  const result = initialDoc();
+  for (const key of common) {
+    if (typeof source[key] === typeof result[key]) result[key] = typeof source[key] === "string" ? source[key].slice(0,2500) : source[key];
+  }
+  for (const key of ["logo","signature"]) if (imageData(source[key]) && source[key].length < 1_000_000) result[key] = source[key];
+  if (Array.isArray(source.rows) && source.rows.length) result.rows = source.rows.slice(0,30).map(input => {
+    const model = defaultRow();
+    for (const key of Object.keys(model)) {
+      if (typeof input?.[key]===typeof model[key]) model[key] = typeof input[key] === "string" ? input[key].slice(0,300) : input[key];
+    }
+    if (!sameVersion || !byId.get(model.id)?.names[model.name]) {
+      if (model.id && !model.search) model.search = "UN " + model.id.split("-")[0];
+      model.id = "";
+      model.name = 0;
+    }
+    if (!["kg","L"].includes(model.unit)) model.unit = "kg";
+    return model;
+  });
+  return result;
+}
+document.querySelector("#json-export").addEventListener("click", () => {
+  download(new Blob([JSON.stringify({format:"cantell-adr",version:boot.slot,document:draft},null,2)],
+    {type:"application/json"}),docName("json"));
+});
+document.querySelector("#json-import").addEventListener("click", () => document.querySelector("#import-file").click());
+document.querySelector("#import-file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size>2_200_000) throw new Error("Filen er for stor.");
+    const data = JSON.parse(await file.text());
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Ugyldig kladdefil.");
+    if (data.format === "cantell-adr" && data.document && typeof data.document === "object") {
+      draft = sanitizeImport(data.document,data.version === boot.slot);
+    } else if ("afsender" in data && "unNumberInput" in data) {
+      draft = sanitizeImport(importLegacy(data),true);
+    } else throw new Error("Filen er ikke en transportkladde fra Cantell.");
+    paintForm();
+    save();
+    const unresolved = draft.rows.some(row => row.search && !row.id);
+    status(unresolved ? "Kladde importeret. Vælg de godslinjer igen, der kræver opslag." : "Kladde importeret. Gennemgå godslinjerne før udstedelse.");
+  } catch (error) {
+    status(error.message || "Kladdefilen kunne ikke åbnes.",true);
+  } finally {event.target.value = "";}
+});
+const resetDialog = document.querySelector("#reset-modal");
+document.querySelector("#reset").addEventListener("click", () => {
+  resetDialog.returnValue = "";
+  resetDialog.showModal();
+});
+resetDialog.addEventListener("click", event => {
+  if (event.target.matches("button[value]")) resetDialog.close(event.target.value);
+});
+resetDialog.addEventListener("close", () => {
+  if (resetDialog.returnValue !== "reset") return;
+  draft = {...initialDoc(),issuer:draft.issuer,issuerName:draft.issuerName,logo:draft.logo,signature:draft.signature};
+  paintForm();
+  status("Kladden er ryddet.");
+  save();
+});
+
+function pointsResult() {
+  const totals = new Map();
+  let sum = 0;
+  let incomplete = false;
+  const useOld = boot.slot === "2025" ||
+    (draft.transition && draft.date && draft.date <= "2030-12-31");
+  for (const model of draft.rows) {
+    if (model.lq) continue;
+    const row = byId.get(model.id);
+    const tc = row ? category(row) : null;
+    const amount = Number(row?.cl === "1" ? model.nem : model.amount);
+    if (!row || tc === undefined || model.empty || model.bulk || amount <= 0) {incomplete = true; continue;}
+    if (tc === "0") return {error:"Transportkategori 0 kan ikke medregnes under frimængdereglen."};
+    const factor = {1:useOld && transitional.has(row.un) ? 20 : 50,2:3,3:1,4:0}[tc];
+    const round = value => Math.round(value * 1e6)/1e6;
+    const current = totals.get(tc) || {amount:0,points:0};
+    current.amount = round(current.amount+amount);
+    current.points = round(current.points+amount*factor);
+    totals.set(tc,current);
+    sum = round(sum+amount*factor);
+  }
+  if (incomplete) return {error:"Beregningen kræver en gyldig transportkategori og mængde for hver relevant linje. Tank, bulk og tom, urenset emballage skal vurderes særskilt."};
+  const singleCategory = [...totals.keys()].filter(tc => tc !== "4");
+  if (singleCategory.length === 1 && singleCategory[0] === "2" && totals.get("2").amount > 333) {
+    return {error:"Mængden overstiger 333 for transportkategori 2 efter 1.1.3.6.3."};
+  }
+  return {sum,totals};
+}
+function paintPoints() {
+  const target = document.querySelector("#points-summary");
+  if (!draft.points) {target.textContent = "";return;}
+  const result = pointsResult();
+  target.textContent = result.error || `${result.sum.toLocaleString("da-DK")} point${result.sum>1000 ? " · over 1.000 point" : ""}`;
+}
+
+function validate() {
+  if (!draft.sender.trim() || !draft.recipient.trim()) throw new Error("Udfyld afsender og modtager.");
+  if (!draft.date || !/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) throw new Error("Indtast dato for dokumentet under udsteder.");
+  for (const [index,model] of draft.rows.entries()) {
+    const prefix = "Godslinje " + (index + 1) + " · ";
+    const row = byId.get(model.id);
+    if (!row?.names[model.name]) throw new Error(prefix + "Vælg en post fra stoflisten.");
+    if (model.bulk && !row.c["17"] && !row.c["12"] && !/^T\d/.test(row.c["10"] || "")) {
+      throw new Error(prefix + "Den valgte tabelpost angiver ingen tank- eller bulktransport.");
+    }
+    if (!model.together && !model.bulk && (!Number.isInteger(Number(model.count)) || Number(model.count) < 1 || !model.pack.trim())) {
+      throw new Error(prefix + "Indtast antal kolli og emballage.");
+    }
+    if (!model.empty && row.un !== "3509" && Number(model.amount)<=0) throw new Error(prefix + "Indtast en positiv mængde.");
+    if (row.cl === "1" && !model.empty && Number(model.nem)<=0) throw new Error(prefix + "Indtast NEM i kg.");
+    if (row.c["5"]?.startsWith("Se ") && !/^\d(?:\.\d)?(?: \(\d(?:\.\d)?(?:, \d(?:\.\d)?)*\))?$/.test(model.hazards.trim())) {
+      throw new Error(prefix + "Indtast hovedfare og eventuelle sekundærfarer, fx 3 (8).");
+    }
+    if (/(^|\s)(274|318)(\s|$)/.test(row.c["6"] || "") && (!model.techDa.trim() || !model.techEn.trim())) {
+      throw new Error(prefix + "Indtast teknisk betegnelse på dansk og engelsk.");
+    }
+    if (model.lq && (!row.c["7a"] || row.c["7a"] === "0")) throw new Error(prefix + "ADR tabel A angiver ingen tilladt begrænset mængde.");
+    if (row.un === "3509" && !/^(?:3|4\.1|5\.1|6\.1|8|9)(?:\s*,\s*(?:3|4\.1|5\.1|6\.1|8|9))*$/.test(model.residue.trim())) {
+      throw new Error(prefix + "Angiv resternes klasser og sekundærfarer i feltet til UN 3509.");
+    }
+    if (row.cl === "7" && model.empty) throw new Error(prefix + "Brug den relevante klasse 7-post for tomt udstyr eller undtagelseskolli.");
+    if (row.cl === "7" && !draft.additional.trim()) {
+      throw new Error(prefix + "Udfyld de særlige dokumentoplysninger under Øvrige oplysninger.");
+    }
+  }
+  if (draft.points) {
+    const result = pointsResult();
+    if (result.error || result.sum>1000) throw new Error(result.error || "Over 1.000 point. Fjern frimængdeberegningen fra dokumentet, eller kontrollér mængderne.");
+  }
+}
+
+function goodsText(row, model, lang) {
+  const en = lang === "en";
+  const name = row.names[model.name][en ? 1 : 0];
+  const tech = (en ? model.techEn : model.techDa).trim();
+  const waste = model.waste && row.cl !== "7" && !["3509","3549"].includes(row.un) &&
+    !row.names[model.name][en ? 1 : 0].includes(en ? "WASTE" : "AFFALD");
+  const residue = row.un === "3509" ? " (" + (en ? "WITH RESIDUES OF " : "MED RESTER AF ") +
+    [...new Set(model.residue.split(",").map(value => value.trim()))].sort((a,b) => Number(a)-Number(b)).join(", ") + ")" : "";
+  const description = "UN " + row.un + " " + (waste ? (en ? "WASTE, " : "AFFALD, ") : "") + name +
+    (tech && /(^|\s)(172|274|318)(\s|$)/.test(row.c["6"] || "") ? " (" + tech + ")" : "") + residue;
+  const group = row.c["4"];
+  const restrictions = [[labels(row,model),group].filter(Boolean).join(", "),tunnel(row)].filter(Boolean).join(" ");
+  const empty = model.empty && row.un !== "3509" ? (en ? "EMPTY, UNCLEANED" : "TOM, URENSET") : "";
+  const rest = [model.env && !["3077","3082"].includes(row.un) && (en ? "ENVIRONMENTALLY HAZARDOUS" : "MILJØFARLIGT"),
+    model.lq && (en ? "LIMITED QUANTITY" : "BEGRÆNSET MÆNGDE")].filter(Boolean);
+  return [empty,description,restrictions,...rest].filter(Boolean).join(", ");
+}
+
+function makePdfNode() {
+  const node = document.createElement("div");
+  node.className = "pdf-paper";
+  const contents = draft.rows.map(model => {
+    const row = byId.get(model.id);
+    const pack = model.pack.trim();
+    const englishPack = packNames[pack] || pack;
+    const quantity = !model.empty && row.un !== "3509" && model.amount.trim() ? model.amount + " " + model.unit : "";
+    const nem = row.cl === "1" && model.nem && model.nem + " kg NEM / NEQ";
+    return `<tr><td>${model.together ? "Sammenpakket" : model.bulk ? escapeHtml(pack || "Tank/bulk") : escapeHtml(model.count + " × " + pack)}
+        <span class="pdf-en">${model.together ? "Packed together" : model.bulk ? escapeHtml(englishPack || "Tank/bulk") : escapeHtml(englishPack)}</span></td>
+      <td><strong>${escapeHtml(goodsText(row,model,"da"))}</strong><span class="pdf-en">${escapeHtml(goodsText(row,model,"en"))}</span></td>
+      <td>${escapeHtml(quantity)}${nem ? "<br>" + escapeHtml(nem) : ""}</td></tr>`;
+  }).join("");
+  const points = draft.points ? pointsResult() : null;
+  const pointDetails = points ? [...points.totals.entries()].sort().map(([tc,value]) =>
+    `<p>Transportkategori / transport category ${tc} · ${value.amount} (kg/L) · ${value.points} point(s)</p>`).join("") : "";
+  const image = (data, cls, alt) => imageData(data) ? `<img class="${cls}" src="${data}" alt="${alt}">` : "";
+  const yearOutsidePeriod = (boot.slot === "2027" && draft.date < "2027-01-01") ||
+    (boot.slot === "2025" && draft.date > "2027-06-30");
+  node.innerHTML = `<div class="pdf-top"><div><p class="pdf-sub">ADR ${boot.slot} · Vejtransport / Road transport${yearOutsidePeriod ? " · KLADDE / DRAFT" : ""}</p><h1>Transportdokument</h1>
+    <p class="pdf-sub">Dangerous goods transport document</p></div>${image(draft.logo,"logo","Logo")}</div>
+    <div class="pdf-addresses"><div class="pdf-box"><p class="pdf-label">Afsender / Consignor</p><p class="lines">${escapeHtml(draft.sender)}</p></div>
+    <div class="pdf-box"><p class="pdf-label">Modtager / Consignee</p><p class="lines">${escapeHtml(draft.recipient)}</p></div></div>
+    <h2>Farligt gods / Dangerous goods</h2>
+    <table class="pdf-goods"><thead><tr><th>Kolli / Packages</th><th>Godsidentifikation / Description</th><th>Mængde / Quantity</th></tr></thead><tbody>${contents}</tbody></table>
+    ${points ? `<div class="pdf-notes"><h2>ADR 1.1.3.6</h2>${pointDetails}<p><strong>I alt / Total · ${points.sum} point(s)</strong></p></div>` : ""}
+    ${draft.additional.trim() ? `<div class="pdf-notes"><h2>Øvrige oplysninger / Additional information</h2><p class="lines">${escapeHtml(draft.additional)}</p></div>` : ""}
+    <div class="pdf-footer"><p class="pdf-label">Udstedt af / Issued by</p>
+    <p>${escapeHtml([draft.issuer,draft.issuerName].filter(Boolean).join(" · "))}</p>
+    <p>${escapeHtml(draft.date)}${draft.reference ? " · " + escapeHtml(draft.reference) : ""}</p>
+    ${image(draft.signature,"signature","Signatur")}</div>`;
+  return node;
+}
+const pdfButton = document.querySelector("#pdf");
+pdfButton.addEventListener("click", () => {
+  status("");
+  try {
+    validate();
+    pdfButton.disabled = true;
+    status("Klargør PDF…");
+    post("render",{design:"road",html:makePdfNode().outerHTML,name:docName("pdf")});
+  } catch (error) {
+    status(error.message || "PDF'en kunne ikke oprettes.",true);
+    pdfButton.disabled = false;
+  }
+});
+addEventListener("message", event => {
+  if (event.source !== parent) return;
+  if (event.data?.type === "cantell:save-now") save();
+  if (event.data?.type === "cantell:pdf-result") {
+    pdfButton.disabled = false;
+    status(event.data.error || "PDF klar til gennemsyn.",Boolean(event.data.error));
+  }
+});
+new ResizeObserver(() => post("height",{height:document.body.scrollHeight})).observe(document.body);
+
+paintForm();
+const requested = byId.get(new URLSearchParams(location.search).get("pick"));
+if (requested?.names.length) {
+  if (draft.rows[0].id || draft.rows[0].search) {
+    if (draft.rows.length < 30) draft.rows.push(defaultRow());
+    else status("Kladden har allerede 30 godslinjer. Fjern en godslinje, hvis du vil tilføje flere.");
+  }
+  paintRows();
+  if (requested.names.length === 1 && !draft.rows.at(-1).id) select(rowArea.lastElementChild,requested,0);
+  else {
+    const card = rowArea.lastElementChild;
+    const input = card.querySelector(".search");
+    if (!cards.get(card).id) {
+      input.value = "UN " + requested.un;
+      searchGoods(input,card,cards.get(card),requested.id);
+    }
+  }
+}
