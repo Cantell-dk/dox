@@ -1,0 +1,126 @@
+"""Tests against the real HTTP entry points and the bundled ADR tables."""
+from http.cookiejar import CookieJar
+import json
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+import server
+
+
+class PortalTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.addClassCleanup(setattr, server, "DATA", server.DATA)
+        server.DATA = Path(temp.name)
+        server.init_db()
+        cls.admin_password = secrets.token_urlsafe(24)
+        with server.database() as db:
+            db.execute("INSERT INTO users (email,name,password,role) VALUES (?,?,?,'admin')",
+                       ("admin@example.com", "Testadministrator",
+                        server.encode_password(cls.admin_password)))
+        # Let the operating system choose a free port.
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        cls.origin = f"http://127.0.0.1:{port}"
+        import os
+        process = subprocess.Popen(
+            [sys.executable, str(server.ROOT / "server.py"), "--port", str(port),
+             "--origin", cls.origin],
+            env={**os.environ, "CANTELL_DATA_DIR": temp.name},
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        cls.addClassCleanup(cls.stop, process)
+        for _ in range(40):
+            if process.poll() is not None:
+                raise RuntimeError("Portalen stoppede under opstart.")
+            try:
+                status, _, _ = cls.fetch(cls.browser(), "/api/session")
+                if status == 200:
+                    break
+            except URLError:
+                time.sleep(.1)
+        else:
+            raise RuntimeError("Portalen svarede ikke.")
+
+    @staticmethod
+    def stop(process):
+        process.terminate()
+        try:
+            process.wait(5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    @staticmethod
+    def browser():
+        return build_opener(HTTPCookieProcessor(CookieJar()))
+
+    @classmethod
+    def fetch(cls, browser, path, data=None, origin=None):
+        body = json.dumps(data).encode() if data is not None else None
+        headers = {} if body is None else {
+            "Content-Type": "application/json", "Origin": origin or cls.origin,
+        }
+        try:
+            with browser.open(Request(cls.origin + path, data=body, headers=headers), timeout=3) as reply:
+                return reply.status, reply.read(), reply.headers
+        except HTTPError as reply:
+            return reply.code, reply.read(), reply.headers
+
+    def login_admin(self, browser):
+        return self.fetch(browser, "/api/login",
+                          {"email": "admin@example.com", "password": self.admin_password})
+
+    def test_account_roles_and_draft_isolation(self):
+        admin, user = self.browser(), self.browser()
+        self.assertEqual(self.fetch(user, "/editor?version=2027")[0], 401)
+        self.assertEqual(self.fetch(user, "/api/login", {}, origin="https://example.net")[0], 403)
+
+        status, _, headers = self.login_admin(admin)
+        self.assertEqual(status, 200)
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+        password = secrets.token_urlsafe(24)
+        account = {"action": "create", "role": "user", "name": "Testbruger",
+                   "email": "user@example.com", "password": password}
+        self.assertEqual(self.fetch(admin, "/api/users", account)[0], 200)
+        self.assertEqual(self.fetch(user, "/api/login",
+                                   {"email": account["email"], "password": password})[0], 200)
+        self.assertEqual(self.fetch(user, "/api/users")[0], 403)
+
+        marker = secrets.token_hex(16)
+        self.assertEqual(self.fetch(admin, "/api/draft", {
+            "slot": "2027", "changes": [["roadDocument", marker]],
+        })[0], 200)
+        self.assertIn(marker.encode(), self.fetch(admin, "/editor?version=2027")[1])
+        self.assertNotIn(marker.encode(), self.fetch(user, "/editor?version=2027")[1])
+
+        users = json.loads(self.fetch(admin, "/api/users")[1])["users"]
+        target = next(row["id"] for row in users if row["email"] == account["email"])
+        self.assertEqual(self.fetch(admin, "/api/users", {
+            "action": "active", "id": target, "active": False,
+        })[0], 200)
+        self.assertEqual(self.fetch(user, "/api/catalog?version=2027")[0], 401)
+
+    def test_adr_catalog(self):
+        browser = self.browser()
+        self.assertEqual(self.login_admin(browser)[0], 200)
+        for year, count in (("2025", 2939), ("2027", 2944)):
+            status, body, _ = self.fetch(browser, "/api/catalog?version=" + year)
+            self.assertEqual(status, 200)
+            rows = json.loads(body)
+            self.assertEqual(len(rows), count)
+            self.assertEqual(len({row["id"] for row in rows}), count)
+        numbers = {row["un"] for row in rows}
+        self.assertTrue({"3561", "3562", "3563", "3564"}.issubset(numbers))
+        self.assertNotIn("2941", numbers)
