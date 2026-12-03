@@ -1,6 +1,6 @@
 # Cantell Dox
 
-En dansk portal til ADR-stofopslag og transportdokumenter med egne brugerkonti. Portalen bruger en Python-server og en lokal SQLite-database. Ved lokal brug kræver den Python 3.11 eller nyere og en almindelig browser. JavaScript-biblioteker og billedfiler følger med pakken.
+En dansk portal til ADR-stofopslag og transportdokumenter med egne brugerkonti. Portalen bruger en Python-server med SQLite til lokal brug og PostgreSQL til cloudhosting. Ved lokal brug kræver den Python 3.11 eller nyere og en almindelig browser. JavaScript-biblioteker og billedfiler følger med pakken.
 
 ## Start på Windows
 
@@ -26,6 +26,26 @@ docker compose up -d
 Åbn [http://127.0.0.1:8000](http://127.0.0.1:8000). Docker gemmer SQLite-databasen i den navngivne volumen `dox-data` og gør som standard portalen tilgængelig på den lokale computer. Start administratoren på samme måde ved en ny volumen. Brug `docker compose stop` for at stoppe appen og beholde dataene.
 
 Til drift med HTTPS kan `CANTELL_ORIGIN` sættes til portalens eksterne adresse, fx `https://dox.eksempel.dk`. Lad en HTTPS-proxy på værten videresende til `127.0.0.1:8000`. På en containerplatform bruges port 8000 og et vedvarende, privat drev til `/var/lib/cantell-dox`. Giv procesbruger 10001 skriverettighed til drevet. Kør én app-instans pr. SQLite-database.
+
+## Azure Container Apps
+
+Brug en dedikeret PostgreSQL-database til drift på Azure Container Apps. Gem
+forbindelsesstrengen som en Azure-hemmelighed, og referér til den med
+miljøvariablen `CANTELL_DATABASE_URL`. Brug TLS med certifikat- og værtsnavnekontrol
+(`sslmode=verify-full`) og en app-specifik databasebruger med adgang til appens
+database og skema. Angiv portalens HTTPS-adresse med `--origin`, og brug
+port 8000. Portalen opretter databasetabellerne ved opstart og gemmer konti,
+sessioner, kladder og adressebog i databasen.
+
+Når den nye database er tilsluttet, køres følgende i appens konsol for at
+oprette den første administrator med en selvvalgt adgangskode:
+
+```sh
+python server.py --init-admin cantell@cantell.dk
+```
+
+En eksisterende SQLite-database flyttes ikke automatisk til PostgreSQL.
+Behold den oprindelige database, hvis den indeholder konti eller kladder.
 
 ## GitHub
 

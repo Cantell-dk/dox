@@ -1,6 +1,7 @@
 """Tests against the real HTTP entry points and the bundled ADR tables."""
 from http.cookiejar import CookieJar
 import json
+import os
 from pathlib import Path
 import secrets
 import socket
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
@@ -22,6 +24,10 @@ class PortalTest(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         cls.addClassCleanup(setattr, server, "DATA", server.DATA)
         server.DATA = Path(temp.name)
+        database_url = os.environ.get("CANTELL_TEST_DATABASE_URL", "")
+        env = patch.dict(os.environ, {"CANTELL_DATABASE_URL": database_url})
+        env.start()
+        cls.addClassCleanup(env.stop)
         server.init_db()
         cls.admin_password = secrets.token_urlsafe(24)
         with server.database() as db:
@@ -33,14 +39,19 @@ class PortalTest(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         cls.origin = f"http://127.0.0.1:{port}"
-        import os
+        cls.port = port
+        cls.start_portal()
+
+    @classmethod
+    def start_portal(cls):
         process = subprocess.Popen(
-            [sys.executable, str(server.ROOT / "server.py"), "--port", str(port),
+            [sys.executable, str(server.ROOT / "server.py"), "--port", str(cls.port),
              "--origin", cls.origin],
-            env={**os.environ, "CANTELL_DATA_DIR": temp.name},
+            env={**os.environ, "CANTELL_DATA_DIR": str(server.DATA)},
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         cls.addClassCleanup(cls.stop, process)
+        cls.process = process
         for _ in range(40):
             if process.poll() is not None:
                 raise RuntimeError("Portalen stoppede under opstart.")
@@ -94,6 +105,7 @@ class PortalTest(unittest.TestCase):
         account = {"action": "create", "role": "user", "name": "Testbruger",
                    "email": "user@example.com", "password": password}
         self.assertEqual(self.fetch(admin, "/api/users", account)[0], 200)
+        self.assertEqual(self.fetch(admin, "/api/users", account)[0], 400)
         self.assertEqual(self.fetch(user, "/api/login",
                                    {"email": account["email"], "password": password})[0], 200)
         self.assertEqual(self.fetch(user, "/api/users")[0], 403)
@@ -102,7 +114,11 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.fetch(admin, "/api/draft", {
             "slot": "2027", "changes": [["roadDocument", marker]],
         })[0], 200)
+        self.stop(self.process)
+        type(self).start_portal()
         self.assertIn(marker.encode(), self.fetch(admin, "/editor?version=2027")[1])
+        fresh_admin = self.browser()
+        self.assertEqual(self.login_admin(fresh_admin)[0], 200)
         self.assertNotIn(marker.encode(), self.fetch(user, "/editor?version=2027")[1])
 
         users = json.loads(self.fetch(admin, "/api/users")[1])["users"]
