@@ -1,0 +1,12 @@
+services:
+  dox:
+    build: .
+    command: ["--bind", "0.0.0.0", "--origin", "${CANTELL_ORIGIN:-http://127.0.0.1:8000}"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - dox-data:/var/lib/cantell-dox
+    restart: unless-stopped
+
+volumes:
+  dox-data:

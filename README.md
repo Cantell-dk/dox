@@ -1,1 +1,62 @@
-# dox
+# Cantell Dox
+
+En dansk portal til ADR-stofopslag og transportdokumenter med egne brugerkonti. Portalen bruger en Python-server og en lokal SQLite-database. Ved lokal brug kræver den Python 3.11 eller nyere og en almindelig browser. JavaScript-biblioteker og billedfiler følger med pakken.
+
+## Start på Windows
+
+Åbn PowerShell i projektmappen. Opret den første administrator, og start derefter portalen.
+
+```powershell
+py -3 server.py --init-admin cantell@cantell.dk
+py -3 server.py
+```
+
+Vælg en adgangskode, når programmet beder om den. Åbn [http://127.0.0.1:8000](http://127.0.0.1:8000), og log ind. På macOS og Linux bruges `python3` i stedet for `py -3`. Hvis du allerede har en installation, kan du fortsætte med dens database ved at angive dens datamappe i `CANTELL_DATA_DIR`. Tag backup, før du flytter databasen.
+
+Administratoren kan oprette flere administratorer og almindelige brugere, ændre deres adgangskoder og aktivere eller deaktivere konti. Ved nulstilling eller deaktivering afsluttes den berørte brugers aktive sessioner.
+
+## Start med Docker
+
+```sh
+docker compose build
+docker compose run --rm dox --init-admin cantell@cantell.dk
+docker compose up -d
+```
+
+Åbn [http://127.0.0.1:8000](http://127.0.0.1:8000). Docker gemmer SQLite-databasen i den navngivne volumen `dox-data` og gør som standard portalen tilgængelig på den lokale computer. Start administratoren på samme måde ved en ny volumen. Brug `docker compose stop` for at stoppe appen og beholde dataene.
+
+Til drift med HTTPS kan `CANTELL_ORIGIN` sættes til portalens eksterne adresse, fx `https://dox.eksempel.dk`. Lad en HTTPS-proxy på værten videresende til `127.0.0.1:8000`. På en containerplatform bruges port 8000 og et vedvarende, privat drev til `/var/lib/cantell-dox`. Giv procesbruger 10001 skriverettighed til drevet. Kør én app-instans pr. SQLite-database.
+
+## GitHub
+
+Opret et tomt, privat repository på GitHub, og kør følgende fra den udpakkede projektmappe. Erstat URL’en med din repository-adresse.
+
+```sh
+git init -b main
+git add .
+git commit -m "Initial Cantell Dox release"
+git remote add origin https://github.com/EJER/cantell-dox.git
+git push -u origin main
+```
+
+GitHub Actions kører tests ved push og pull requests. Kontrollér lokalt med `python -m unittest discover -s tests -v`. Databasen, brugerkonti og lokal konfiguration holdes uden for Git.
+
+## Transportdokument og adressebog
+
+Åbn **Transportdokument**, vælg ADR-udgave, og vælg en tabelpost på hver godslinje. Formularen gemmer en kladde pr. udgave på din konto. Adressebogen deles mellem dine kladder. Under **Stofliste** kan du søge på dansk og engelsk, filtrere på klasse og åbne den valgte post direkte i dokumentet.
+
+**Importér JSON** kan åbne en vejtransportkladde eksporteret fra den oprindelige HTML. Poster med tvetydige eller ændrede godsbetegnelser skal vælges igen. Gamle kladder og adresser i den oprindelige browsers lokale lager overføres ikke automatisk. PDF'en indeholder de indtastede oplysninger og de valgte tabeldata. Forsendelsesspecifikke erklæringer og særbestemmelser angives i **Øvrige oplysninger**. Vælg kun frimængdeberegningen, når mængderne er angivet efter ADR 1.1.3.6.3. Formularen anvender faktor 50 for transportkategori 1 som standard i ADR 2027 og kan anvende overgangsbestemmelsen i 1.6.1.61, når den vælges.
+
+Den multimodale formular kan stadig åbnes og eksporteres. Den bruger stofdata fra den oprindelige HTML. Ved en konkret søforsendelse skal oplysningerne kontrolleres mod den relevante IMDG-udgave.
+
+## Datagrundlag
+
+ADR 2025 er bygget fra dansk og engelsk tabel A i kapitel 3.2. ADR 2027 indeholder ændringerne fra UNECE-dokumenterne ECE/TRANS/WP.15/274, Corr.1, Add.1 og Add.1/Corr.1. Ændringerne til tabel A omfatter fire nye UN-numre, to nye varianter ved eksisterende UN-numre og sletning af UN 2941. ADR 2027-listen indeholder 2.944 tabelposter, hvor varianter tælles separat. Nye eller ændrede danske betegnelser er arbejdsoversættelser. Kontrollér dem mod den danske udgave, når den officielle ordlyd skal bruges.
+
+- [Dansk ADR 2025 fra Færdselsstyrelsen og Beredskabsstyrelsen](https://www.brs.dk/da/nyheder-og-publikationer/publikationer2/alle-publikationer/2024/adr-konventionen---2025-udgaven/)
+- [Engelsk ADR 2025, rettelsesblade og ændringer til ADR 2027 hos UNECE](https://unece.org/adr-2025-files)
+- [WP.15-rapport 278, pkt. 38 og 41 om henholdsvis UN 3553 og transportkategorier](https://www.certifico.com/component/attachments/download/66894)
+- [FN’s notifikation om ikrafttræden 1. januar 2027](https://treaties.un.org/doc/Publication/CN/2026/CN.395.2026-Frn.pdf)
+- [Vektor Group, ADR 2027 Table A Synopsis, version 2026.09.1](https://vektorgroup.eu/adr-2027-changes), anvendt til krydstjek ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))
+
+Foto på login-siden af [Jeremi Joseph](https://unsplash.com/photos/a-semi-truck-driving-down-a-road-at-sunset-oILnSnA50-k), [Unsplash-licensen](https://unsplash.com/license). [Cantell-logo med Presto-branding](https://www.cantell.dk/image/catalog/images/logo/cantell_-_presto_logo_2_rgb.png) fra Cantells hjemmeside. Licenser for de medfølgende JavaScript-biblioteker ligger i `licenses`.
