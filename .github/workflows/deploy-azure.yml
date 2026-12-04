@@ -102,3 +102,15 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 10 \
             https://dox.cantell.dk/api/session | python -c \
             'import json, sys; assert json.load(sys.stdin) == {"user": None}'
+
+          login_response=$(mktemp)
+          trap 'rm -f "$login_response"' EXIT
+          login_status=$(curl --silent --show-error --retry 5 --max-time 10 \
+            --output "$login_response" --write-out '%{http_code}' \
+            --header 'Origin: https://dox.cantell.dk' \
+            --header 'Content-Type: application/json' --data '{}' \
+            https://dox.cantell.dk/api/login)
+          if [[ "$login_status" != 400 ]]; then
+            echo "Production login returned HTTP $login_status instead of validating the request." >&2
+            exit 1
+          fi
