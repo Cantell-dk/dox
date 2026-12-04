@@ -125,6 +125,7 @@ const sourceNote = row => row.note || "";
 
 const special = (row, code) => row.c["6"]?.split(/\s+/).includes(String(code));
 const fireworks = row => /^033[3-7]$/.test(row?.un);
+const allowsLq = row => Boolean(row?.c["7a"] && row.c["7a"] !== "0");
 function listedEnvironmental(row) {
   return Boolean(imdgById.get(row?.id)?.marine);
 }
@@ -135,6 +136,8 @@ function paintNetLocation(card, model) {
   adrNet.hidden = !shared;
   const destination = shared ? adrNet : card.querySelector(".multimodal-line");
   const label = card.querySelector(".net-weight");
+  label.hidden = !shared && model.unit !== "kg";
+  label.querySelector("input").disabled = label.hidden;
   if (label.parentElement !== destination) {
     if (shared) adrNet.append(label);
     else destination.querySelector(".flashpoint").before(label);
@@ -200,6 +203,11 @@ function paintTransport(card, model, row) {
   label.hidden = input.disabled;
   label.querySelector("span").textContent = tank && bulk ? "Tank eller bulk" : (tank ? "Tanktransport" : "Bulktransport");
   input.checked = model.bulk && !input.disabled;
+  card.querySelector('[data-field="pack"]').disabled = input.checked;
+  const lq = card.querySelector('[data-field="lq"]');
+  lq.disabled = !allowsLq(row) || model.bulk;
+  lq.closest("label").hidden = lq.disabled;
+  lq.checked = model.lq && !lq.disabled;
 }
 
 function paintSelection(card, model, restoreInput) {
@@ -355,6 +363,7 @@ function select(card, row, nameIndex, product) {
     paintPackaging(card,model);
     applyProductWeights(card,model);
   }
+  if (!allowsLq(row) || model.bulk) model.lq = false;
   model.productName = product?.name || "";
   model.productId = product?.id || "";
   model.source = product ? "products" : "catalog";
@@ -422,6 +431,11 @@ rowArea.addEventListener("input", event => {
       if (!input.value) applyProductWeights(card,model);
     }
     if (input.dataset.field === "amount" || input.dataset.field === "unit") model.amountFromNet = false;
+    if (input.dataset.field === "unit") paintNetLocation(card,model);
+    if (input.dataset.field === "bulk") {
+      if (model.bulk) model.lq = false;
+      paintTransport(card,model,byId.get(model.id));
+    }
     if (["count","net"].includes(input.dataset.field)) applyProductWeights(card,model);
     if (input.dataset.field === "hazards") paintFlashpoint(card,byId.get(model.id),model);
   }
@@ -660,8 +674,10 @@ function sanitizeImport(source, sameVersion) {
     }
     if (!["kg","L"].includes(model.unit)) model.unit = "kg";
     if (!["catalog","products"].includes(model.source)) model.source = "catalog";
-    model.env = model.env || input?.marine === true || listedEnvironmental(byId.get(model.id));
-    if (byId.get(model.id)?.un === "0478") syncPyrotechnicName(model);
+    const row = byId.get(model.id);
+    model.env = model.env || input?.marine === true || listedEnvironmental(row);
+    if (row && (!allowsLq(row) || model.bulk)) model.lq = false;
+    if (row?.un === "0478") syncPyrotechnicName(model);
     return model;
   });
   return result;
@@ -725,7 +741,7 @@ function pointsResult() {
   for (const model of draft.rows) {
     const row = byId.get(model.id);
     if (!row?.names[model.name]) {incomplete = true; continue;}
-    if (model.lq && row.c["7a"] && row.c["7a"] !== "0") continue;
+    if (model.lq && allowsLq(row) && !model.bulk) continue;
     const tc = model.battery376 ? model.batteryCategory : category(row);
     const amount = Number(row.cl === "1" ? model.nem : model.amount);
     const unit = row.cl === "1" ? "kg" : model.unit;
@@ -795,10 +811,11 @@ function validate() {
     }
     if (!model.empty && row.un !== "3509" && Number(model.amount)<=0) throw new Error(prefix + "Indtast en positiv mængde.");
     if (row.cl === "1" && !model.empty && Number(model.nem)<=0) throw new Error(prefix + "Indtast NEM i kg.");
-    if (model.net && model.gross && Number(model.gross) < Number(model.net)) {
+    const net = mode === "multimodal" && model.unit !== "kg" ? "" : model.net;
+    if (net && model.gross && Number(model.gross) < Number(net)) {
       throw new Error(prefix + "Bruttovægten må ikke være mindre end nettovægten.");
     }
-    if (row.cl === "1" && model.net && Number(model.nem) > Number(model.net)) {
+    if (row.cl === "1" && net && Number(model.nem) > Number(net)) {
       throw new Error(prefix + "NEM må ikke være højere end nettovægten.");
     }
     if (row.c["5"]?.startsWith("Se ") && !/^\d(?:\.\d)?(?: \(\d(?:\.\d)?(?:, \d(?:\.\d)?)*\))?$/.test(model.hazards.trim())) {
@@ -814,7 +831,8 @@ function validate() {
     if (fireworks(row) && !/^[A-Z]{1,3}\/\S.+$/i.test(model.firework.trim())) {
       throw new Error(prefix + "Indtast fyrværkerireferencen med landekode, fx DK/…");
     }
-    if (model.lq && (!row.c["7a"] || row.c["7a"] === "0")) throw new Error(prefix + "ADR tabel A angiver ingen tilladt begrænset mængde.");
+    if (model.lq && !allowsLq(row)) throw new Error(prefix + "ADR tabel A angiver ingen tilladt begrænset mængde.");
+    if (model.lq && model.bulk) throw new Error(prefix + "Begrænset mængde kan ikke vælges sammen med tank- eller bulktransport.");
     if (row.un === "3509" && !/^(?:3|4\.1|5\.1|6\.1|8|9)(?:\s*,\s*(?:3|4\.1|5\.1|6\.1|8|9))*$/.test(model.residue.trim())) {
       throw new Error(prefix + "Angiv resternes klasser og sekundærfarer i feltet til UN 3509.");
     }
@@ -858,8 +876,8 @@ function makePdfNode() {
     const pack = packageText(model);
     const englishPack = packageText(model,true);
     const count = model.together || model.bulk ? "" : model.count;
-    const packaging = model.together ? "Sammenpakket" : model.bulk ? pack || "Tank/bulk" : pack;
-    const packagingEn = model.together ? "Packed together" : model.bulk ? englishPack || "Tank/bulk" : englishPack;
+    const packaging = model.bulk ? "Tank/bulk" : model.together ? "Sammenpakket" : pack;
+    const packagingEn = model.bulk ? "Tank/bulk" : model.together ? "Packed together" : englishPack;
     const quantity = !model.empty && row.un !== "3509" && model.amount.trim() ? model.amount + " " + model.unit : "";
     const nem = row.cl === "1" && model.nem && escapeHtml(model.nem) + " kg NEM / <i>NEQ</i>";
     return `<tr><td>${escapeHtml(count)}</td>
@@ -946,16 +964,17 @@ function makeMultimodalPdf() {
     <th>Gross mass (kg)</th><th>Net quantity</th><th>Cube (m³)</th>
     </tr></thead><tbody>${draft.rows.map(model => {
       const row = byId.get(model.id);
-      const packaging = [model.bulk ? "" : model.count, packageText(model,true) || (model.bulk ? "Tank/bulk" : "")].filter(Boolean).join(" × ");
+      const packaging = model.bulk ? "Tank/bulk" :
+        model.together ? "Packed together" : [model.count,packageText(model,true)].filter(Boolean).join(" × ");
       const description = goodsText(row,model,"en",true);
       const ems = imdgById.get(row.id)?.ems;
       const hazard = [hasClassThree(row,model) && model.flashpoint && `${model.flashpoint} °C c.c.`,ems && "EmS: " + ems,
         row.cl === "1" && model.nem && model.nem + " kg NEQ",
         model.battery376 && draft.carriageClause && ("Carriage in accordance with special provision 376" +
           (model.batteryCategory === "0" ? " · Transport category 0" : ""))].filter(Boolean).join(" · ");
-      const quantity = model.net ? model.net + " kg" : [model.amount,model.unit].filter(Boolean).join(" ");
+      const quantity = model.unit === "kg" && model.net ? model.net + " kg" : [model.amount,model.unit].filter(Boolean).join(" ");
       return `<tr><td class="lines">${escapeHtml(model.marks)}</td>
-        <td>${model.together ? "Packed together" : escapeHtml(packaging)}<br><strong>${escapeHtml(description)}</strong>
+        <td>${escapeHtml(packaging)}<br><strong>${escapeHtml(description)}</strong>
         ${hazard ? "<br>" + escapeHtml(hazard) : ""}</td>
         <td>${escapeHtml(model.gross)}</td><td>${escapeHtml(quantity)}</td><td>${escapeHtml(model.volume)}</td></tr>`;
     }).join("")}</tbody></table></div>`;

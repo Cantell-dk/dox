@@ -17,6 +17,7 @@ label input,label select,textarea {margin-top:5px}
 input,textarea,select,button {font:inherit}
 input:not([type=checkbox],[type=file]),textarea,select {display:block;width:100%; min-height:40px;padding:8px 10px;border:1px solid #cbd2dd;border-radius:8px;background:#fff;color:#273445}
 input[type=file] {max-width:100%;display:block}
+input[data-field="pack"]:disabled {background:#e8edf3;color:var(--muted);cursor:default}
 textarea {resize:vertical;min-height:74px}
 :focus-visible {outline:3px solid var(--blue);outline-offset:2px}
 button {border:1px solid #d0d7e1;border-radius:8px;min-height:35px;padding:5px 11px;background:#edf0f5;color:var(--blue);font-weight:700;cursor:pointer}
@@ -119,7 +120,7 @@ dialog::backdrop {background:#293547b5}
 .pdf-multimodal .imdg-title h1 {font-size:14px}
 .pdf-multimodal .imdg-title span {font-size:12px}
 .imdg-top,.imdg-details,.imdg-route,.imdg-container,.imdg-footer {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-.imdg-top {grid-template-columns:2fr 1fr 1fr;grid-template-rows:minmax(29px,auto) repeat(2,minmax(43px,auto))}
+.imdg-top {grid-template-columns:2fr 1fr 1fr;grid-template-rows:minmax(29px,auto) repeat(2,minmax(36px,auto))}
 .imdg-top .imdg-shipper {grid-area:1/1/4/2}
 .imdg-top .imdg-docno {grid-area:1/2/2/4}
 .imdg-top .imdg-paging {grid-area:2/2/4/3}
@@ -143,8 +144,8 @@ dialog::backdrop {background:#293547b5}
 .imdg-goods thead {border-bottom:1px solid #000}
 .imdg-goods th:nth-child(1) {width:23%}
 .imdg-goods th:nth-child(2) {width:44%}
-.imdg-goods th:nth-child(3) {width:13%}
-.imdg-goods th:nth-child(4) {width:12%}
+.imdg-goods th:nth-child(3) {width:14%}
+.imdg-goods th:nth-child(4) {width:11%}
 .imdg-goods th:nth-child(5) {width:8%}
 .imdg-goods th:nth-child(n+3) {white-space:nowrap}
 .imdg-container {grid-template-columns:26% 17% 23% 13% 21%;border-top:1px solid #000}
