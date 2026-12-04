@@ -7,7 +7,8 @@ const imdgById = new Map(
     ids.split(" ").map(id => [id, {ems,marine:Boolean(flags & 1),tank:Boolean(flags & 2),bulk:Boolean(flags & 4)}]))
 );
 const byId = new Map(catalog.map(row => [row.id, row]));
-const packNames = {"Aluminiumdunk(e)": "Aluminum jerrican(s)", "Aluminiumkasse(r)": "Aluminum box(es)", "Aluminiumtromle(r)": "Aluminum drum(s)", "Blikemballage(r)": "Tin packaging(s)", "Bulkcontainer(e)": "Bulk container(s)", "Enhed(er)": "Unit(s)", "Glasbeholder(e)": "Glass container(s)", "Glasflaske(r)": "Glass bottle(s)", "IBC(s)": "IBC(s)", "IBC tank(e)": "IBC tank(s)", "Metaltromle(r)": "Metal drum(s)", "Metalflaske(r)": "Metal bottle(s)", "Metalspand(e)": "Metal pail(s)", "Papkasse(r)": "Fibreboard box(es)", "Paptromle(r)": "Fibreboard drum(s)", "Papirsæk(ke)": "Paper sack(s)", "Plastdunk(e)": "Plastic jerrican(s)", "Plastkasse(r)": "Plastic box(es)", "Plastsæk(ke)": "Plastic bag(s)", "Plasttromle(r)": "Plastic drum(s)", "Storemballage(r)": "Large packaging(s)", "Ståldunk(e)": "Steel jerrican(s)", "Stålflaske(r)": "Steel cylinder(s)", "Stålkasse(r)": "Steel box(es)", "Ståltromle(r)": "Steel drum(s)", "Tank(e)": "Tank(s)", "Trækasse(r)": "Wooden box(es)", "Træpalle(r)": "Wooden pallet(s)", "Trætromle(r)": "Wooden drum(s)", "Uemballeret": "Unpackaged", "Wrapballe(r)": "Wrap bale(s)", "0A1 Blikemballage(r)": "0A1 Tin packaging(s)", "0A2 Blikemballage(r)": "0A2 Tin packaging(s)", "1A1 Ståltromle(r)": "1A1 Steel drum(s)", "1A2 Ståltromle(r)": "1A2 Steel drum(s)", "1B1 Aluminiumtromle(r)": "1B1 Aluminum drum(s)", "1B2 Aluminiumtromle(r)": "1B2 Aluminum drum(s)", "1D Trætromle(r)": "1D Wooden drum(s)", "1G Paptromle(r)": "1G Fibreboard drum(s)", "1H1 Plasttromle(r)": "1H1 Plastic drum(s)", "1H2 Plasttromle(r)": "1H2 Plastic drum(s)", "1N1 Metaltromle(r)": "1N1 Metal drum(s)", "1N2 Metaltromle(r)": "1N2 Metal drum(s)", "31A Stål IBC(s)": "31A Steel IBC(s)", "31B Aluminium IBC(s)": "31B Aluminum IBC(s)", "31H1 Plast IBC(s)": "31H1 Plastic IBC(s)", "31H2 Plast IBC(s)": "31H2 Plastic IBC(s)", "31HA1 IBC tank(e)": "31HA1 IBC tank(s)", "3A1 Ståldunk(e)": "3A1 Steel jerrican(s)", "3A2 Ståldunk(e)": "3A2 Steel jerrican(s)", "3B1 Aluminiumdunk(e)": "3B1 Aluminum jerrican(s)", "3B2 Aluminiumdunk(e)": "3B2 Aluminum jerrican(s)", "3H1 Plastdunk(e)": "3H1 Plastic jerrican(s)", "3H2 Plastdunk(e)": "3H2 Plastic jerrican(s)", "4A Stålkasse(r)": "4A Steel box(es)", "4B Aluminiumkasse(r)": "4B Aluminum box(es)", "4C1 Trækasse(r)": "4C1 Wooden box(es)", "4C2 Trækasse(r)": "4C2 Wooden box(es)", "4D Trækasse(r)": "4D Wooden box(es)", "4G Papkasse(r)": "4G Fibreboard box(es)", "4H1 Plastkasse(r)": "4H1 Plastic box(es)", "4H2 Plastkasse(r)": "4H2 Plastic box(es)", "5H1 Plastsæk(ke)": "5H1 Plastic bag(s)", "5H2 Plastsæk(ke)": "5H2 Plastic bag(s)", "5H3 Plastsæk(ke)": "5H3 Plastic bag(s)", "5H4 Plastsæk(ke)": "5H4 Plastic bag(s)", "5M1 Papirsæk(ke)": "5M1 Paper sack(s)", "5M2 Papirsæk(ke)": "5M2 Paper sack(s)", "50A Stålkasse(r)": "50A Steel box(es)", "50B Aluminiumkasse(r)": "50B Aluminum box(es)", "50C Trækasse(r)": "50C Wooden box(es)", "50D Krydsfinerkasse(r)": "50D Plywood box(es)", "50G Papkasse(r)": "50G Fibreboard box(es)", "50N Metalkasse(r)": "50N Metal box(es)", "51H Plastsæk(ke)": "51H Plastic bag(s)"};
+const packNames = boot.packaging;
+const products = boot.products;
 const rowArea = document.querySelector("#rows");
 const addressDialog = document.querySelector("#address-modal");
 const searchFold = value => String(value ?? "").normalize("NFD").replace(/\p{Diacritic}/gu,"").toLowerCase();
@@ -33,7 +34,7 @@ const common = ["sender","recipient","issuer","issuerName","date","reference","a
 let mode = "adr";
 const transitional = new Set(["0081","0082","0084","0241","0331","0332","0482","1005","1017"]);
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"", techDa:"", techEn:"", firework:"",
-  hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", imdgDescription:"",marks:"",gross:"",net:"",volume:"",flashpoint:"",ems:"",marine:false});
+  hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:"catalog", productName:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",marine:false});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
 const initialDoc = () => ({transportId:transportId(),sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
@@ -93,6 +94,14 @@ function labels(row, model) {
   const standard = main === "9A" ? "9" : (main === "7X" ? "7" : (/^\d/.test(main) ? main : row.cl));
   return standard + (values.length ? " (" + values.join(", ") + ")" : "");
 }
+function hasClassThree(row, model) {
+  return Boolean(row && /(?:^|[ (])3(?=$|[, )])/.test(labels(row,model)));
+}
+function paintFlashpoint(card, row, model) {
+  const field = card.querySelector(".flashpoint");
+  field.hidden = !hasClassThree(row,model);
+  field.querySelector("input").disabled = field.hidden;
+}
 const category = row => (row.c["15"] || "").match(/^[0-4](?=\s|$)/)?.[0];
 const tunnel = row => row.c["15"]?.match(/\([^)]*\)/)?.[0] || "";
 const sourceNote = row => row.note || "";
@@ -113,7 +122,7 @@ function optionText(row, nameIndex) {
   const name = row.names[nameIndex][0];
   const classInfo = row.cl === "1" ? row.c["3b"] : row.c["5"] || row.cl;
   const classification = ["1950","2037"].includes(row.un) ? row.c["3b"] : "";
-  return ["UN " + row.un + " " + name, qualification(row,name), "Kl. " + classInfo,
+  return ["UN " + row.un + " " + name, qualification(row,name), classInfo,
     row.c["4"] && "EG " + row.c["4"],classification].filter(Boolean).join(" · ");
 }
 const options = catalog.flatMap(row => {
@@ -152,7 +161,11 @@ function paintSelection(card, model, restoreInput) {
   const selection = card.querySelector(".selection");
   const notes = card.querySelector(".row-note");
   const search = card.querySelector(".search");
-  if (restoreInput) search.value = valid ? "UN " + row.un + " " + valid[0] : model.search;
+  const ownProduct = model.source === "products";
+  card.querySelector(".goods-source").value = model.source;
+  card.querySelector(".search-label").textContent = ownProduct ? "Produktnavn" : "UN-nummer eller godsbetegnelse";
+  search.placeholder = ownProduct ? "Søg på produktnavn" : "Fx 1203 eller benzin";
+  if (restoreInput) search.value = valid ? model.productName || "UN " + row.un + " " + valid[0] : model.search;
   selection.hidden = !valid;
   notes.hidden = !valid;
   const technical = card.querySelector(".technical");
@@ -164,6 +177,7 @@ function paintSelection(card, model, restoreInput) {
   technical.querySelectorAll("label span").forEach((label,index) => label.textContent = names[index]);
   card.querySelector(".fireworks").hidden = !valid || !fireworks(row);
   paintTransport(card,model,valid ? row : null);
+  paintFlashpoint(card,valid ? row : null,model);
   card.querySelector(".variable").hidden = !valid || !row.c["5"]?.startsWith("Se ");
   const nem = card.querySelector(".nem");
   nem.hidden = !valid || row.cl !== "1";
@@ -184,6 +198,7 @@ function paintRows() {
     const card = document.querySelector("#row-template").content.firstElementChild.cloneNode(true);
     cards.set(card,model);
     card.dataset.selectedId = model.id;
+    card.dataset.productName = model.productName;
     card.querySelector("h3").textContent = "Godslinje " + (index+1);
     card.querySelector("[data-remove]").hidden = draft.rows.length === 1;
     card.querySelector('[data-field="together"]').closest("label").hidden = index === 0;
@@ -220,21 +235,27 @@ function paintForm() {
   paintImage("signature");
   paintPoints();
 }
-function select(card, row, nameIndex) {
+function select(card, row, nameIndex, product) {
   const model = cards.get(card);
   if (card.dataset.selectedId !== row.id) {
     const {tank,bulk} = transportOptions(row);
     if (!tank && !bulk) model.bulk = false;
     const imdg = imdgById.get(row.id);
-    model.ems = imdg?.ems || "";
     model.marine = Boolean(imdg?.marine);
-    model.firework = "";
+    model.firework = model.flashpoint = "";
     model.techDa = model.techEn = "";
-    for (const field of ["ems","firework","techDa","techEn"]) {
+    for (const field of ["firework","flashpoint","techDa","techEn"]) {
       card.querySelector(`[data-field="${field}"]`).value = model[field];
     }
     card.dataset.selectedId = row.id;
   }
+  if (card.dataset.productName !== (product?.name || "")) {
+    if (product) model.pack = product.packaging;
+    paintPackaging(card,model);
+  }
+  model.productName = product?.name || "";
+  model.source = product ? "products" : "catalog";
+  card.dataset.productName = model.productName;
   model.id = row.id;
   model.name = nameIndex;
   model.search = "";
@@ -248,23 +269,30 @@ function searchGoods(input, card, model, selectedId) {
   const list = card.querySelector(".suggestions");
   const words = searchFold(input.value.trim()).replace(/^un(?=\d)/,"un ").split(/\s+/).filter(Boolean);
   list.replaceChildren();
-  if (!words.length) {
+  const productSearch = model.source === "products" && !selectedId;
+  if (!words.length && !productSearch) {
     list.hidden = true;
     return;
   }
-  const matches = options.filter(option => (!selectedId || option.row.id === selectedId)
+  const available = productSearch ? products.flatMap(product => {
+    const row = byId.get(product.classification);
+    return row?.names.length ? [{product,row,index:0,label:product.name + " · " + optionText(row,0),
+      text:searchFold(product.name + " UN " + row.un)}] : [];
+  }) : options;
+  const matches = available.filter(option => (!selectedId || option.row.id === selectedId)
     && words.every(word => option.text.includes(word))).slice(0,30);
   for (const option of matches) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = option.label;
-    button.addEventListener("click", () => {select(card,option.row,option.index);input.focus();});
+    button.addEventListener("click", () => {select(card,option.row,option.index,option.product);input.focus();});
     list.append(button);
   }
   if (!matches.length) {
     const no = document.createElement("p");
     no.className = "no-result";
-    no.textContent = "Ingen valgbare poster. Kontrollér UN-nummeret i stoflisten.";
+    no.textContent = productSearch ? "Ingen produkter fundet. Tilføj produkter under Produktliste." :
+      "Ingen valgbare poster. Kontrollér UN-nummeret i stoflisten.";
     list.append(no);
   }
   list.hidden = false;
@@ -276,21 +304,41 @@ rowArea.addEventListener("input", event => {
   const model = cards.get(card);
   if (input.matches(".search")) {
     model.id = "";
+    model.productName = "";
     model.search = input.value.slice(0,300);
     paintSelection(card,model,false);
     searchGoods(input,card,model);
   } else if (input.dataset.field) {
     model[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
     if (input.dataset.field === "count") paintPackaging(card,model);
+    if (input.dataset.field === "hazards") paintFlashpoint(card,byId.get(model.id),model);
   }
   paintPoints();
   save();
 });
 rowArea.addEventListener("change", event => {
-  if (event.target.dataset.field === "pack") {
-    const card = event.target.closest(".goods-card");
-    paintPackaging(card,cards.get(card));
+  const input = event.target;
+  const card = input.closest(".goods-card");
+  if (!card) return;
+  const model = cards.get(card);
+  if (input.dataset.field === "pack") paintPackaging(card,model);
+  if (input.matches(".goods-source")) {
+    model.source = input.value;
+    model.id = model.search = model.productName = "";
+    paintSelection(card,model,true);
+    const search = card.querySelector(".search");
+    search.focus();
+    searchGoods(search,card,model);
+    paintPoints();
+    save();
   }
+});
+rowArea.addEventListener("focusin", event => {
+  const input = event.target;
+  if (!input.matches(".search")) return;
+  const card = input.closest(".goods-card");
+  const model = cards.get(card);
+  if (model.source === "products" && !model.id) searchGoods(input,card,model);
 });
 rowArea.addEventListener("keydown", event => {
   const card = event.target.closest(".goods-card");
@@ -492,7 +540,7 @@ function sanitizeImport(source, sameVersion) {
     }
     if (!["kg","L"].includes(model.unit)) model.unit = "kg";
     const imdg = imdgById.get(model.id);
-    if (!model.ems && imdg?.ems) model.ems = imdg.ems;
+    if (!["catalog","products"].includes(model.source)) model.source = "catalog";
     if (imdg?.marine) model.marine = true;
     return model;
   });
@@ -766,12 +814,9 @@ function makeMultimodalPdf() {
     </tr></thead><tbody>${draft.rows.map(model => {
       const row = byId.get(model.id);
       const packaging = [model.bulk ? "" : model.count, packageText(model,true) || (model.bulk ? "Tank/bulk" : "")].filter(Boolean).join(" × ");
-      let description = model.imdgDescription.trim() || goodsText(row,model,"en",true);
-      if ((model.marine || imdgById.get(row.id)?.marine) && !/\bMARINE POLLUTANT\b/i.test(description)) {
-        description += ", MARINE POLLUTANT";
-      }
-      const ems = model.ems.trim() || imdgById.get(row.id)?.ems;
-      const hazard = [model.flashpoint && `${model.flashpoint} °C c.c.`,ems && "EmS: " + ems,
+      const description = goodsText(row,model,"en",true);
+      const ems = imdgById.get(row.id)?.ems;
+      const hazard = [hasClassThree(row,model) && model.flashpoint && `${model.flashpoint} °C c.c.`,ems && "EmS: " + ems,
         row.cl === "1" && model.nem && model.nem + " kg NEQ"].filter(Boolean).join(" · ");
       const quantity = model.net ? model.net + " kg" : [model.amount,model.unit].filter(Boolean).join(" ");
       return `<tr><td class="lines">${escapeHtml(model.marks)}</td>

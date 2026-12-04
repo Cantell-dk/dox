@@ -49,13 +49,20 @@ async function renderPages(source, template, continuation) {
     page.querySelector(".pdf-page-number").textContent = `Page ${index + 1} of ${pages.length}`;
   });
 
-  const pdf = await html2pdf().set(settings).from(pages[0]).toPdf().get("pdf");
-  for (const page of pages.slice(1)) {
-    const canvas = await html2pdf().set(settings).from(page).toCanvas().get("canvas");
-    pdf.addPage("a4","portrait");
-    pdf.addImage(canvas.toDataURL("image/jpeg",.96),"JPEG",0,0,210,210 * canvas.height / canvas.width);
+  const first = html2pdf().set(settings).from(pages[0]).toCanvas();
+  const pdf = await first.toPdf().get("pdf");
+  const preview = [];
+  for (const [index,page] of pages.entries()) {
+    const canvas = index === 0 ? await first.get("canvas") :
+      await html2pdf().set(settings).from(page).toCanvas().get("canvas");
+    const image = await new Promise(resolve => canvas.toBlob(resolve,"image/jpeg",.96));
+    if (image) preview.push(image);
+    if (index > 0) {
+      pdf.addPage("a4","portrait");
+      pdf.addImage(canvas.toDataURL("image/jpeg",.96),"JPEG",0,0,210,210 * canvas.height / canvas.width);
+    }
   }
-  return pdf.output("blob");
+  return {blob:pdf.output("blob"),pages:preview.length === pages.length ? preview : []};
 }
 
 addEventListener("message", async event => {
@@ -71,8 +78,8 @@ addEventListener("message", async event => {
     const node = source.querySelector(".pdf-paper:not(.pdf-continuation)");
     const continuation = source.querySelector(".pdf-continuation") || node;
     if (!node) throw new Error("Dokumentindholdet mangler.");
-    const blob = await renderPages(source,node,continuation);
-    parent.postMessage({type:"cantell:render-result",id,blob},location.origin);
+    const result = await renderPages(source,node,continuation);
+    parent.postMessage({type:"cantell:render-result",id,...result},location.origin);
   } catch (error) {
     console.error(error);
     parent.postMessage({type:"cantell:render-result",id,error: error.message === "Godslinjen er for lang til en side." ? error.message : "PDF’en kunne ikke oprettes."},location.origin);

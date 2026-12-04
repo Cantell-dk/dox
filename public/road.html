@@ -38,8 +38,9 @@
           </div>
         </details>
       </section>
-      <section class="section" data-multimodal hidden aria-labelledby="multimodal-heading">
-        <h2 id="multimodal-heading">Multimodale oplysninger</h2>
+      <details class="section multimodal-details" data-multimodal hidden>
+        <summary>Multimodale oplysninger</summary>
+        <p>Kontrollér godsbetegnelsen og søtransportoplysningerne efter IMDG før udstedelse.</p>
         <div class="columns">
           <label>Transportdokumentnr.<input id="documentNumber" maxlength="150"></label>
           <label>Speditørens reference<input id="forwarder" maxlength="150"></label>
@@ -57,7 +58,7 @@
           <label>Udsteders stilling<input id="issuerRole" maxlength="150"></label>
         </div>
         <label class="check"><input type="checkbox" id="carriageClause"> Medtag erklæring om transport efter ADR 1.1.4.2.1</label>
-      </section>
+      </details>
       <section class="section" aria-labelledby="goods">
         <div class="section-head"><h2 id="goods">Farligt gods</h2><button type="button" id="add">+ Tilføj godslinje</button></div>
         <div id="rows"></div>
@@ -101,7 +102,8 @@
     <article class="goods-card">
       <div class="section-head"><h3></h3><button type="button" data-remove class="quiet">Fjern</button></div>
       <div class="lookup">
-        <label>UN-nummer eller godsbetegnelse<input type="search" class="search" placeholder="Fx 1203 eller benzin" autocomplete="off"></label>
+        <label>Vælg gods fra<select class="goods-source" aria-label="Vælg gods fra"><option value="catalog">ADR-stoflisten</option><option value="products">Produktlisten</option></select></label>
+        <label><span class="search-label">UN-nummer eller godsbetegnelse</span><input type="search" class="search" placeholder="Fx 1203 eller benzin" autocomplete="off"></label>
         <div class="suggestions" hidden></div>
       </div>
       <p class="selection" hidden></p>
@@ -124,16 +126,17 @@
         <label>Enhed<select data-field="unit" aria-label="Enhed"><option>kg</option><option>L</option></select></label>
         <label class="nem" hidden>NEM (kg)<input data-field="nem" type="number" min="0" step="any" inputmode="decimal"></label>
       </div>
-      <div class="columns multimodal-line" data-multimodal hidden>
-        <label>IMDG-godsidentifikation, hvis den afviger<input data-field="imdgDescription" maxlength="300"></label>
-        <label>Kollimærker<input data-field="marks" maxlength="150"></label>
-        <label>Bruttovægt (kg)<input data-field="gross" type="number" min="0" step="any"></label>
-        <label>Nettovægt (kg)<input data-field="net" type="number" min="0" step="any"></label>
-        <label>Rumfang (m³)<input data-field="volume" type="number" min="0" step="any"></label>
-        <label>Flammepunkt (°C, lukket kop)<input data-field="flashpoint" type="number" step="any"></label>
-        <label>EmS<input data-field="ems" maxlength="40"></label>
-        <label class="check"><input data-field="marine" type="checkbox"> Miljøfarligt efter IMDG <i>(Marine pollutant)</i></label>
-      </div>
+      <details class="multimodal-details" data-multimodal hidden>
+        <summary>Multimodale oplysninger for godslinjen</summary>
+        <div class="columns multimodal-line">
+          <label>Kollimærker<input data-field="marks" maxlength="150"></label>
+          <label>Bruttovægt (kg)<input data-field="gross" type="number" min="0" step="any"></label>
+          <label>Nettovægt (kg)<input data-field="net" type="number" min="0" step="any"></label>
+          <label>Rumfang (m³)<input data-field="volume" type="number" min="0" step="any"></label>
+          <label class="flashpoint" hidden>Flammepunkt (°C, lukket kop)<input data-field="flashpoint" type="number" step="any"></label>
+          <label class="check"><input data-field="marine" type="checkbox"> Miljøfarligt efter IMDG <i>(Marine pollutant)</i></label>
+        </div>
+      </details>
       <div class="checks">
         <label class="check"><input data-field="waste" type="checkbox"> Affald</label>
         <label class="check"><input data-field="env" type="checkbox"> Miljøfarligt</label>

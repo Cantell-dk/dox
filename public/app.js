@@ -11,6 +11,13 @@ const brand = '<a class="brand" href="/" aria-label="Cantell Dox, forside"><img 
 const adrSource = 'https://unece.org/adr-2025-files';
 const dnaSource = 'https://www.brs.dk/da/nyheder-og-publikationer/publikationer2/alle-publikationer/2024/adr-konventionen---2025-udgaven/';
 let currentUser, toastTimer, displayUrl;
+let previewUrls = [];
+function releasePreview() {
+  if (displayUrl) URL.revokeObjectURL(displayUrl);
+  displayUrl = undefined;
+  for (const url of previewUrls) URL.revokeObjectURL(url);
+  previewUrls = [];
+}
 let flushEditor = async () => {};
 
 async function api(url, data) {
@@ -50,8 +57,7 @@ function bindForm(form, submit) {
 }
 
 function openModal(title, content, preview = false) {
-  if (displayUrl) URL.revokeObjectURL(displayUrl);
-  displayUrl = undefined;
+  releasePreview();
   modal.classList.toggle("preview", preview);
   modal.innerHTML = `<header class="dialog-head"><h2 id="modal-title">${clean(title)}</h2>
     <button class="button secondary small" type="button" aria-label="Luk vindue">Luk</button></header>${content}`;
@@ -59,8 +65,7 @@ function openModal(title, content, preview = false) {
   if (!modal.open) modal.showModal();
 }
 modal.addEventListener("close", () => {
-  if (displayUrl) URL.revokeObjectURL(displayUrl);
-  displayUrl = undefined;
+  releasePreview();
   modal.replaceChildren();
 });
 
@@ -115,7 +120,7 @@ function icon(name) {
 }
 
 function shell(content, editor = false) {
-  const nav = [["/", "Oversigt"], ["/dokument", "Transportdokument"], ["/stoffer", "Stofliste"]];
+  const nav = [["/", "Oversigt"], ["/dokument", "Transportdokument"], ["/stoffer", "Stofliste"], ["/produkter", "Produktliste"]];
   if (currentUser.role === "admin") nav.push(["/administration", "Administration"]);
   const initials = currentUser.name.trim().split(/\s+/).slice(0,2).map(name => [...name][0]).join("").toUpperCase();
   app.innerHTML = `<header class="topbar"><div class="topbar-inner">${brand}
@@ -151,13 +156,23 @@ function shell(content, editor = false) {
   });
 }
 
-function previewPdf(blob, name, previewUrl, onDownload) {
+function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
   openModal("Gennemse transportdokument", `
-    <iframe title="Forhåndsvisning af PDF"></iframe>
-    <div class="modal-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
-    <a class="button" download="${clean(name)}">Download PDF</a></div>`, true);
+    <div class="modal-actions preview-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
+    <a class="button" download="${clean(name)}">Download PDF</a></div>
+    ${pages.length ? '<div class="pdf-preview-pages" aria-label="Forhåndsvisning af PDF"></div>' :
+      '<iframe title="Forhåndsvisning af PDF"></iframe>'}`, true);
   displayUrl = URL.createObjectURL(blob);
-  modal.querySelector("iframe").src = previewUrl || displayUrl;
+  if (pages.length) {
+    const preview = modal.querySelector(".pdf-preview-pages");
+    pages.forEach((page,index) => {
+      const image = document.createElement("img");
+      image.alt = `PDF · Side ${index+1} af ${pages.length}`;
+      image.src = URL.createObjectURL(page);
+      previewUrls.push(image.src);
+      preview.append(image);
+    });
+  } else modal.querySelector("iframe").src = previewUrl || displayUrl;
   modal.querySelector("#open-pdf").href = previewUrl || displayUrl;
   const download = modal.querySelector("[download]");
   download.href = displayUrl;
@@ -261,20 +276,17 @@ function editor() {
     <p class="muted">${historyId ? "Download PDF for at opdatere transportens post i historikken." : "Transportdokumentet gemmes i historikken, når du trykker Download PDF."}</p></header>
     <div class="toolbar"><fieldset class="segment" id="document-mode">
       <legend class="sr-only">Dokumenttype</legend>
-      <label><input type="radio" name="document-mode" value="adr"> <span>ADR</span></label>
-      <label><input type="radio" name="document-mode" value="multimodal"> <span>Multimodalt transportdokument</span></label>
+      <label><input type="radio" name="document-mode" value="adr" aria-label="ADR" title="ADR"> <span aria-hidden="true">🚛</span></label>
+      <label><input type="radio" name="document-mode" value="multimodal" aria-label="Multimodalt transportdokument" title="Multimodalt transportdokument"> <span aria-hidden="true">🚢</span></label>
     </fieldset><a class="button secondary" href="/stoffer">Slå stof op</a></div>
-    <p class="note" id="document-note" hidden>Stofopslaget bruger ADR. Kontrollér godsbetegnelse og oplysninger om søtransport mod den relevante IMDG-udgave før udstedelse.</p>
     <p class="status" id="save-status" role="status">Indlæser kladde…</p>
     <iframe class="editor-frame" id="editor" title="Transportdokumentets felter" sandbox="allow-scripts allow-downloads allow-modals"></iframe>`, true);
 
   const frame = document.querySelector("#editor");
   const status = document.querySelector("#save-status");
   const modeControl = document.querySelector("#document-mode");
-  const modeNote = document.querySelector("#document-note");
   function paintMode() {
     modeControl.querySelector(`input[value="${mode}"]`).checked = true;
-    modeNote.hidden = mode !== "multimodal";
     frame.contentWindow?.postMessage({type:"cantell:mode",mode}, "*");
   }
   modeControl.addEventListener("change", event => {
@@ -391,6 +403,8 @@ function editor() {
       return;
     }
     clearTimeout(job.timer);
+    const pages = Array.isArray(message.pages) ? message.pages.filter(page =>
+      page instanceof Blob && page.type === "image/jpeg") : [];
     previewPdf(message.blob, job.name, undefined, () => {
       const queued = (historySave || Promise.resolve()).then(async () => {
         if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
@@ -400,7 +414,7 @@ function editor() {
       }).catch(error => notify("Historikken kunne ikke gemmes. " + error.message))
         .finally(() => {if (historySave === queued) historySave = undefined;});
       historySave = queued;
-    });
+    }, pages);
     job.finish();
   });
   addEventListener("beforeunload", event => {
@@ -432,6 +446,127 @@ const fields = {
   "16":"Transport i kolli", "17":"Bulktransport", "18":"Pålæsning, aflæsning og håndtering",
   "19":"Transportens gennemførelse", "20":"Farenummer"
 };
+
+async function productList() {
+  shell(`<header class="intro"><h1>Produktliste</h1>
+    <p class="muted">Gem virksomhedens produkter med ADR-klassifikation og standardemballage til transportdokumenter.</p></header>
+    <section class="surface" aria-label="Virksomhedens produkter">
+      <div class="product-toolbar">
+        <label class="field">Søg efter produkt<input class="control" id="product-search" type="search"></label>
+        <button type="button" class="button" id="product-add" disabled>Tilføj produkt</button>
+      </div>
+      <p class="muted" id="product-status" role="status">Indlæser produktlisten…</p>
+      <div class="table-wrap" id="product-table" hidden>
+        <table class="data-table"><thead><tr><th>Produktnavn</th><th>Klassifikation</th><th>Standardemballage</th><th>Handlinger</th></tr></thead>
+          <tbody id="product-rows"></tbody></table>
+      </div>
+    </section>`);
+  const body = document.querySelector("#product-rows");
+  const status = document.querySelector("#product-status");
+  const search = document.querySelector("#product-search");
+  const add = document.querySelector("#product-add");
+  const table = document.querySelector("#product-table");
+  const describe = row => [`UN ${row.un} ${row.da}`,row.cl === "1" ? row.c["3b"] : row.c["5"] || row.cl,
+    row.c["4"] && "EG " + row.c["4"],["1950","2037"].includes(row.un) && row.c["3b"]].filter(Boolean).join(" · ");
+  const singlePackage = name => name.replace(/\([^()]+\)$/, "");
+  let products = [], packages, classified;
+  function paint() {
+    const term = fold(search.value.trim());
+    const filtered = products.filter(product => fold(product.name).includes(term));
+    table.hidden = !filtered.length;
+    body.innerHTML = filtered.map(product => {
+      const classification = classified.get(product.classification);
+      return `<tr><td><strong>${clean(product.name)}</strong></td>
+        <td>${clean(classification?.label || "Vælg en ny klassifikation")}</td>
+        <td>${clean(singlePackage(product.packaging) || "—")}</td>
+        <td><div class="history-actions">
+          <button type="button" class="button secondary small" data-edit="${clean(product.id)}">Rediger</button>
+          <button type="button" class="button secondary small" data-delete="${clean(product.id)}">Slet</button>
+        </div></td></tr>`;
+    }).join("");
+    status.textContent = filtered.length ? `${filtered.length} ${filtered.length === 1 ? "produkt" : "produkter"}` :
+      (term ? "Ingen produkter matcher søgningen." : "Produktlisten er tom.");
+  }
+  async function reload() {
+    ({products} = await api("/api/products"));
+    paint();
+  }
+  function edit(product) {
+    openModal(product ? "Rediger produkt" : "Tilføj produkt", `<form class="stack">
+      <label class="field">Produktnavn<input class="control" name="name" maxlength="150" value="${clean(product?.name)}" required></label>
+      <label class="field">Søg i klassifikationer<input type="search" class="control" id="classification-search" placeholder="Fx 1170, ethanol eller benzin"></label>
+      <label class="field">Klassifikation<select class="control" name="classification" aria-label="Klassifikation" required></select></label>
+      <label class="field">Standardemballage<select class="control" name="packaging" aria-label="Standardemballage">
+        <option value="">Ingen standardemballage</option>${Object.keys(packages).map(key =>
+          `<option value="${clean(key)}">${clean(singlePackage(key))}</option>`).join("")}</select></label>
+      <p class="error" role="alert" hidden></p>
+      <button type="submit" class="button">Gem produkt</button>
+    </form>`);
+    const form = modal.querySelector("form");
+    const dropdown = form.elements.classification;
+    const lookup = form.querySelector("#classification-search");
+    form.elements.packaging.value = product?.packaging || "";
+    function fillClassifications(selected) {
+      const words = fold(lookup.value.trim()).replace(/^un(?=\d)/,"un ").split(/\s+/).filter(Boolean);
+      const matching = [...classified.values()].filter(item => words.every(word => item.text.includes(word)));
+      const choices = matching.slice(0,100);
+      if (selected && classified.has(selected) && !choices.some(item => item.id === selected)) {
+        choices.unshift(classified.get(selected));
+      }
+      const placeholder = !matching.length ? "Ingen match" : matching.length > 100 ?
+        "Vælg klassifikation, eller indsnævr søgningen" : "Vælg klassifikation";
+      dropdown.replaceChildren(new Option(placeholder,""), ...choices.map(item => new Option(item.label,item.id)));
+      dropdown.value = selected && classified.has(selected) ? selected : "";
+    }
+    fillClassifications(product?.classification);
+    lookup.addEventListener("input", () => fillClassifications(dropdown.value));
+    bindForm(form, async data => {
+      await api("/api/products", {...data, action:product ? "update" : "create", id:product?.id});
+      await reload();
+      modal.close();
+      notify("Produktet er gemt.");
+    });
+  }
+  search.addEventListener("input", paint);
+  add.addEventListener("click", () => edit());
+  body.addEventListener("click", async event => {
+    const button = event.target.closest("button");
+    const product = products.find(item => item.id === (button?.dataset.edit || button?.dataset.delete));
+    if (!product) return;
+    if (button.dataset.edit) return edit(product);
+    if (!confirm(`Vil du slette ${product.name} fra produktlisten?`)) return;
+    button.disabled = true;
+    try {
+      await api("/api/products", {action:"delete",id:product.id});
+      await reload();
+      notify("Produktet er slettet.");
+    } catch (error) {
+      notify(error.message);
+    } finally {button.disabled = false;}
+  });
+  try {
+    const [listing,rows] = await Promise.all([api("/api/products"),api("/api/catalog")]);
+    products = listing.products;
+    packages = listing.packaging;
+    const labels = new Map();
+    const entries = rows.filter(row => row.names.length).map(row => {
+      const label = describe(row);
+      labels.set(label,(labels.get(label) || 0)+1);
+      return {id:row.id,row,label,text:fold([label,row.en].join(" "))};
+    });
+    classified = new Map(entries.map(item => {
+      if (labels.get(item.label) > 1) {
+        const c = item.row.c;
+        item.label += " · " + (c["6"]?.match(/\b640[A-Z]\b/)?.[0] || c["15"] || c["8"] || item.id);
+      }
+      return [item.id,item];
+    }));
+    add.disabled = false;
+    paint();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
 
 async function catalog() {
   shell(`<header class="intro"><p class="eyebrow">Tabel A · Kapitel 3.2</p><h1>ADR-stofliste</h1>
@@ -588,6 +723,7 @@ async function start() {
     if (!currentUser) return showLogin();
     if (location.pathname === "/dokument") return editor();
     if (location.pathname === "/stoffer") return await catalog();
+    if (location.pathname === "/produkter") return await productList();
     if (location.pathname === "/administration") return await admin();
     home();
   } catch (error) {

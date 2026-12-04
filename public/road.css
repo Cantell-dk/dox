@@ -40,7 +40,12 @@ button:disabled {opacity:.55;cursor:wait}
 .image-slot img {height:35px;max-width:115px;vertical-align:middle;object-fit:contain;margin-right:8px}
 .goods-card {background:#f4f8fc;border:1px solid #e0e9f4;border-radius:10px;padding:12px;margin-top:9px;display:grid;gap:8px}
 .goods-card .section-head {margin:0}
-.lookup {position:relative}
+.lookup {position:relative;display:grid;grid-template-columns:minmax(130px,1fr) minmax(0,2fr);gap:8px}
+.lookup .suggestions {top:100%}
+.multimodal-details summary {font-weight:700;cursor:pointer;color:#164e9b}
+.multimodal-details[open] summary {margin-bottom:10px}
+.goods-card .multimodal-details {border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+@media(max-width:455px) {.lookup {grid-template-columns:1fr}}
 .suggestions {position:absolute;z-index:3;inset:auto 0 auto;max-height:242px;overflow:auto;background:white;border:1px solid #aebfd8;border-radius:8px;box-shadow:0 12px 25px #0e2b5022}
 .suggestions button {display:block;border:0;border-bottom:1px solid #e6edf5;border-radius:0;text-align:left;background:white;width:100%;font-size:.9rem;padding:8px 10px}
 .suggestions button:hover,.suggestions button:focus-visible {background:#e8f2ff;outline-offset:-3px}
@@ -65,7 +70,7 @@ dialog::backdrop {background:#07192cb5}
 .pdf-paper h2 {font-size:12px;letter-spacing:0;margin:0 0 5px}
 .pdf-paper h2 i {font-weight:normal}
 .pdf-paper .pdf-draft {text-transform:uppercase}
-.pdf-paper .pdf-page-number {font-style:italic}
+.pdf-paper:not(.pdf-multimodal) .pdf-page-number {font-style:italic}
 .pdf-paper .pdf-form {flex:1;min-height:0;display:flex;flex-direction:column;border:1px solid #000}
 .pdf-paper .pdf-addresses {display:grid;grid-template-columns:1fr 1fr}
 .pdf-paper .pdf-addresses > div {min-height:108px;padding:6px 8px;border-bottom:1px solid #000}
@@ -90,7 +95,6 @@ dialog::backdrop {background:#07192cb5}
 .pdf-paper .pdf-goods th:nth-child(3) {width:66%}
 .pdf-paper .pdf-goods th:nth-child(4) {width:12%}
 .pdf-paper .pdf-en {display:block;margin-top:3px;font-style:italic}
-.pdf-paper.pdf-multimodal {font-style:italic}
 .pdf-paper .pdf-notes,.pdf-paper .pdf-footer {border-top:1px solid #000;padding:7px 8px;overflow-wrap:anywhere}
 .pdf-paper .pdf-notes {min-height:115px}
 .pdf-paper .pdf-footer {min-height:88px}

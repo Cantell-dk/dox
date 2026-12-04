@@ -94,6 +94,25 @@ class PortalTest(unittest.TestCase):
         return self.fetch(browser, "/api/login",
                           {"email": "admin@example.com", "password": self.admin_password})
 
+    def test_shared_product_list(self):
+        admin, anonymous = self.browser(), self.browser()
+        self.assertEqual(self.fetch(anonymous, "/api/products")[0], 401)
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        product = {"action": "create", "name": "Eksempelvæske", "classification": "1203-1",
+                   "packaging": "Papkasse(r)"}
+        self.assertEqual(self.fetch(admin, "/api/products", {**product, "classification": "missing"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", {**product, "packaging": "missing"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", product)[0], 200)
+        self.assertEqual(self.fetch(admin, "/api/products", {**product, "name": "EKSEMPELVÆSKE"})[0], 400)
+        saved = json.loads(self.fetch(admin, "/api/products")[1])["products"][0]
+        self.assertEqual(saved["classification"], "1203-1")
+        self.assertEqual(saved["packaging"], "Papkasse(r)")
+        self.assertIn("Eksempelvæske".encode(), self.fetch(admin, "/editor")[1])
+        self.assertEqual(self.fetch(admin, "/api/products", {**saved, "action": "update", "name": "Nyt navn"})[0], 200)
+        self.assertIn(b"Nyt navn", self.fetch(admin, "/editor")[1])
+        self.assertEqual(self.fetch(admin, "/api/products", {"action": "delete", "id": saved["id"]})[0], 200)
+        self.assertEqual(json.loads(self.fetch(admin, "/api/products")[1])["products"], [])
+
     def test_account_roles_and_draft_isolation(self):
         admin, user = self.browser(), self.browser()
         self.assertEqual(self.fetch(user, "/editor?version=2027")[0], 401)

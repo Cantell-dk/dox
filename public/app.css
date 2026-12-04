@@ -156,3 +156,11 @@ dialog.preview {width:min(94vw,920px)}
 .history {margin-top:24px}
 .history h2 {padding:18px 18px 10px;margin:0;font-size:1.24rem}
 .history-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+
+.segment label span {min-width:44px;text-align:center;font-size:1.28rem;padding:5px 10px}
+.product-toolbar {display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;margin-bottom:12px}
+.product-toolbar .field {flex:1;min-width:min(100%,240px);max-width:420px}
+.preview-actions {margin:0 0 12px}
+.pdf-preview-pages {background:#e8eef5;overflow:auto;max-height:62vh;border:1px solid var(--line);border-radius:8px;padding:8px}
+.pdf-preview-pages img {display:block;width:min(100%,793px);height:auto;margin:0 auto 8px;background:white}
+.pdf-preview-pages img:last-child {margin-bottom:0}

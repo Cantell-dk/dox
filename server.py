@@ -3,6 +3,7 @@ import argparse
 import base64
 import binascii
 from contextlib import contextmanager
+from functools import lru_cache
 import getpass
 import hashlib
 from http import cookies
@@ -32,7 +33,7 @@ ASSETS = {"app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
           "login-truck.webp"}
 ADDRESS_KEYS = {"afsenderAddresses", "modtagerAddresses"}
 APP_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; "
-           "img-src 'self'; frame-src 'self' blob:; connect-src 'self'; "
+           "img-src 'self' blob:; frame-src 'self' blob:; connect-src 'self'; "
            "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 EDITOR_CSP = ("sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; "
               "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
@@ -135,6 +136,10 @@ def init_db():
             created BIGINT NOT NULL, snapshot TEXT NOT NULL, pdf BYTEA NOT NULL,
             PRIMARY KEY(user_id, id)
         );
+        CREATE TABLE IF NOT EXISTS products (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+            classification TEXT NOT NULL, packaging TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS documents_user_created ON documents(user_id, created DESC, id);
 
         """
@@ -175,6 +180,23 @@ def clean_name(value):
 
 def export_json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+@lru_cache(maxsize=1)
+def packaging_options():
+    return json.loads((ROOT / "packaging.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def catalog_classifications():
+    catalog = json.loads((ROOT / f"catalog-{ADR_DRAFT_SLOT}.json").read_text(encoding="utf-8"))
+    return frozenset(row["id"] for row in catalog if row["names"])
+
+
+def product_listing(db):
+    return [dict(row) for row in db.execute(
+        "SELECT id, name, classification, packaging FROM products ORDER BY name_key"
+    ).fetchall()]
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "CantellDox"
@@ -230,7 +252,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
-        if path in {"/", "/dokument", "/stoffer", "/administration"}:
+        if path in {"/", "/dokument", "/stoffer", "/produkter", "/administration"}:
             return self.file(ROOT / "public/index.html")
         if path.startswith("/assets/") and path.removeprefix("/assets/") in ASSETS:
             asset = ROOT / "public" / path.removeprefix("/assets/")
@@ -242,6 +264,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, {"user": dict(user) if user else None})
             if not user:
                 return self.json(401, {"error": "Du skal være logget ind."})
+            if path == "/api/products":
+                return self.json(200, {"products": product_listing(db), "packaging": packaging_options()})
             if path == "/api/documents":
                 return self.document_history(db, user["id"], parsed.query)
             pdf_route = re.fullmatch(r"/api/documents/([a-f0-9]{32})/pdf", path)
@@ -280,7 +304,8 @@ class Handler(BaseHTTPRequestHandler):
                     html = html.replace("__CANTELL_CATALOG__", catalog.replace("<", "\\u003c"))
                     imdg = (ROOT / "imdg-defaults.json").read_text(encoding="utf-8")
                     html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
-                    bootstrap = {"draft": draft, "historyId": history_id, "previousMultimodal": previous_multimodal}
+                    bootstrap = {"draft": draft, "historyId": history_id, "previousMultimodal": previous_multimodal,
+                                 "products": product_listing(db), "packaging": packaging_options()}
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if slot != "multimodal":
@@ -336,6 +361,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.save_document(db, user["id"], data)
             elif path == "/api/documents/delete":
                 self.delete_document(db, user["id"], data.get("id"))
+            elif path == "/api/products":
+                self.manage_product(db, data)
             elif path == "/api/users":
                 if user["role"] != "admin":
                     return self.json(403, {"error": "Kræver administratoradgang."})
@@ -475,6 +502,44 @@ class Handler(BaseHTTPRequestHandler):
         self.write_draft(db, user_id, slot, draft)
         if addresses != previous_addresses:
             self.write_draft(db, user_id, "addresses", addresses)
+
+    @staticmethod
+    def manage_product(db, data):
+        action = data.get("action")
+        product_id = data.get("id")
+        if action in ("update", "delete"):
+            if not isinstance(product_id, str) or not DOCUMENT_ID.fullmatch(product_id):
+                raise ValueError("Vælg et gyldigt produkt.")
+            if action == "delete":
+                db.execute("DELETE FROM products WHERE id=?", (product_id,))
+                return
+        elif action == "create":
+            product_id = None
+        else:
+            raise ValueError("Ukendt produkthandling.")
+
+        name = data.get("name")
+        classification = data.get("classification")
+        packaging = data.get("packaging", "")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 150:
+            raise ValueError("Indtast et produktnavn på højst 150 tegn.")
+        if not isinstance(classification, str) or classification not in catalog_classifications():
+            raise ValueError("Vælg en klassifikation fra stoflisten.")
+        if not isinstance(packaging, str) or (packaging and packaging not in packaging_options()):
+            raise ValueError("Vælg en standardemballage fra listen.")
+        name = name.strip()
+        name_key = name.casefold()
+        existing = db.execute("SELECT id FROM products WHERE name_key=?", (name_key,)).fetchone()
+        if existing and existing["id"] != product_id:
+            raise ValueError("Der findes allerede et produkt med det navn.")
+        values = (name, name_key, classification, packaging)
+        if action == "create":
+            db.execute("INSERT INTO products VALUES (?,?,?,?,?)", (secrets.token_hex(16), *values))
+        else:
+            result = db.execute("UPDATE products SET name=?,name_key=?,classification=?,packaging=? WHERE id=?",
+                                (*values, product_id))
+            if not result.rowcount:
+                raise ValueError("Produktet blev ikke fundet.")
 
     @staticmethod
     def manage_user(db, actor, data):
