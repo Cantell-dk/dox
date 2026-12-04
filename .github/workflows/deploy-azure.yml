@@ -1,0 +1,100 @@
+name: Deploy Cantell Dox to Azure
+
+on:
+  workflow_run:
+    workflows: ["Cantell Dox CI"]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cantell-dox-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      vars.AZURE_DOX_DEPLOY_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      REGISTRY: ca4b46d5e117acr.azurecr.io
+      IMAGE: ca4b46d5e117acr.azurecr.io/cantell-dox:git-${{ github.event.workflow_run.head_sha }}
+      RESOURCE_GROUP: cantell-dox-rg
+      CONTAINER_APP: cantell-dox
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Confirm this is the current main commit
+        id: release
+        run: |
+          current=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$current" == "$(git rev-parse HEAD)" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "A newer commit is already on main. Skipping deployment."
+          fi
+
+      - name: Build and push the verified commit
+        if: steps.release.outputs.current == 'true'
+        id: image
+        env:
+          ACR_TOKEN_PASSWORD: ${{ secrets.AZURE_DOX_ACR_TOKEN_PASSWORD }}
+        run: |
+          printf '%s' "$ACR_TOKEN_PASSWORD" | docker login "$REGISTRY" \
+            --username cantell-dox-github --password-stdin
+          docker build --tag "$IMAGE" .
+          docker push "$IMAGE"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          echo "ref=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Sign in to Azure
+        if: steps.release.outputs.current == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_DOX_DEPLOY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_DOX_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_DOX_SUBSCRIPTION_ID }}
+
+      - name: Deploy and check the production revision
+        if: steps.release.outputs.current == 'true'
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          current=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$current" != "$(git rev-parse HEAD)" ]]; then
+            echo "A newer commit is already on main. Skipping deployment."
+            exit 0
+          fi
+
+          revision=$(az containerapp update --resource-group "$RESOURCE_GROUP" \
+            --name "$CONTAINER_APP" --container-name "$CONTAINER_APP" \
+            --image "$IMAGE_REF" --query properties.latestRevisionName -o tsv)
+
+          for attempt in {1..30}; do
+            ready=$(az containerapp show --resource-group "$RESOURCE_GROUP" \
+              --name "$CONTAINER_APP" --query properties.latestReadyRevisionName -o tsv)
+            if [[ "$ready" == "$revision" ]]; then
+              break
+            fi
+            sleep 10
+          done
+
+          if [[ -z "$revision" || "$ready" != "$revision" ]]; then
+            echo "The new revision did not become ready: $revision" >&2
+            exit 1
+          fi
+
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 10 \
+            https://dox.cantell.dk/api/session | python -c \
+            'import json, sys; assert json.load(sys.stdin) == {"user": None}'
