@@ -30,8 +30,11 @@ ADR_DRAFT_SLOT = "2027"
 DOCUMENT_SLOTS = {"adr": ADR_DRAFT_SLOT, "2027": ADR_DRAFT_SLOT, "multimodal": "multimodal"}
 ASSETS = {"app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
           "html2pdf.js", "pdf-render.js", "purify.js", "logo.png", "logo-dark.webp", "favicon.png",
-          "login-truck.webp"}
+          "login-truck.webp", "uploads.css"}
 ADDRESS_KEYS = {"afsenderAddresses", "modtagerAddresses"}
+USER_DEFAULT_FIELDS = ("issuer", "issuerName", "issuerPlace", "issuerRole", "emergencyPhone")
+USER_DEFAULT_SLOT = "user-defaults"
+DOCUMENT_IMAGE = re.compile(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)\Z")
 APP_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; "
            "img-src 'self' blob:; frame-src 'self' blob:; connect-src 'self'; "
            "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
@@ -343,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
-        if path in {"/", "/dokument", "/stoffer", "/produkter", "/administration"}:
+        if path in {"/", "/dokument", "/stoffer", "/produkter", "/indstillinger", "/administration"}:
             return self.file(ROOT / "public/index.html")
         if path.startswith("/assets/") and path.removeprefix("/assets/") in ASSETS:
             asset = ROOT / "public" / path.removeprefix("/assets/")
@@ -355,6 +358,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, {"user": dict(user) if user else None})
             if not user:
                 return self.json(401, {"error": "Du skal være logget ind."})
+            if path == "/api/settings":
+                return self.json(200, self.read_draft(db, user["id"], USER_DEFAULT_SLOT))
             if path == "/api/products":
                 return self.json(200, {"products": product_listing(db, user["police"]), "packaging": packaging_options(),
                                        "environmentalClassifications": sorted(environmental_classifications())})
@@ -401,7 +406,8 @@ class Handler(BaseHTTPRequestHandler):
                     html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
                     bootstrap = {"draft": draft, "historyId": history_id, "previousMultimodal": previous_multimodal,
                                  "products": product_listing(db, user["police"]), "police": user["police"],
-                                 "packaging": packaging_options()}
+                                 "packaging": packaging_options(),
+                                 "defaults": self.read_draft(db, user["id"], USER_DEFAULT_SLOT)}
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if slot != "multimodal":
@@ -453,6 +459,8 @@ class Handler(BaseHTTPRequestHandler):
                            (user["id"], token_hash(self.session_token())))
             elif path == "/api/draft":
                 self.save_draft(db, user["id"], data)
+            elif path == "/api/settings":
+                self.save_user_defaults(db, user["id"], data)
             elif path == "/api/documents":
                 self.save_document(db, user["id"], data)
             elif path == "/api/documents/delete":
@@ -563,6 +571,33 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Kladden er for stor. Reducér størrelsen på billederne.")
         db.execute("INSERT INTO drafts VALUES (?,?,?) ON CONFLICT(user_id,slot) DO UPDATE SET data=excluded.data",
                    (user_id, slot, encoded))
+
+    def save_user_defaults(self, db, user_id, data):
+        defaults = {}
+        for key in USER_DEFAULT_FIELDS:
+            value = data.get(key, "")
+            if not isinstance(value, str) or len(value) > 150:
+                raise ValueError("Tekstfelter må højst have 150 tegn.")
+            if value.strip():
+                defaults[key] = value.strip()
+        for key in ("logo", "signature"):
+            value = data.get(key, "")
+            if value == "":
+                continue
+            match = DOCUMENT_IMAGE.fullmatch(value) if isinstance(value, str) and len(value) < 1_000_000 else None
+            try:
+                raw = base64.b64decode(match[2], validate=True) if match else b""
+            except binascii.Error:
+                raw = b""
+            if not raw or len(raw) > 700_000:
+                raise ValueError("Vælg en PNG-, JPG- eller WebP-fil på højst 700 kB.")
+            kind = match[1]
+            valid = {"png": raw.startswith(b"\x89PNG\r\n\x1a\n"), "jpeg": raw.startswith(b"\xff\xd8\xff"),
+                     "webp": raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"}
+            if not valid[kind]:
+                raise ValueError("Billedets indhold svarer ikke til filtypen.")
+            defaults[key] = value
+        self.write_draft(db, user_id, USER_DEFAULT_SLOT, defaults)
 
     def save_draft(self, db, user_id, data):
         slot, changes = DOCUMENT_SLOTS.get(data["slot"]), data["changes"]

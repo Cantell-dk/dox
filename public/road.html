@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Vejtransport · Cantell Dox</title>
   <link rel="stylesheet" href="/assets/road.css">
+  <link rel="stylesheet" href="/assets/uploads.css">
   <script type="application/json" id="bootstrap">__CANTELL_BOOTSTRAP__</script>
   <script type="application/json" id="catalog">__CANTELL_CATALOG__</script>
   <script type="application/json" id="imdg-defaults">__CANTELL_IMDG_DEFAULTS__</script>
@@ -33,9 +34,10 @@
             <label>Udstedt af<input id="issuerName" type="text" maxlength="150"></label>
             <label>Dato<input id="date" type="date"></label>
             <label>Forsendelsesreference<input id="reference" type="text" maxlength="150"></label>
-            <div><label for="logo-input">Logo</label><input id="logo-input" type="file" accept="image/png,image/jpeg,image/webp"><div class="image-slot" id="logo-preview"></div></div>
-            <div><label for="signature-input">Signatur</label><input id="signature-input" type="file" accept="image/png,image/jpeg,image/webp"><div class="image-slot" id="signature-preview"></div></div>
+            <div><label for="logo-input">Logo</label><input class="image-upload" id="logo-input" type="file" accept="image/png,image/jpeg,image/webp"><div class="image-slot" id="logo-preview"></div></div>
+            <div><label for="signature-input">Signatur</label><input class="image-upload" id="signature-input" type="file" accept="image/png,image/jpeg,image/webp"><div class="image-slot" id="signature-preview"></div></div>
           </div>
+          <div class="buttons line-buttons"><button type="button" id="apply-defaults" hidden>Brug mine standardoplysninger</button></div>
         </details>
       </section>
       <details class="section multimodal-details" data-multimodal hidden>
@@ -87,7 +89,7 @@
   </dialog>
   <dialog id="reset-modal" aria-labelledby="reset-title">
     <div class="section-head"><h2 id="reset-title">Ryd kladden</h2></div>
-    <p>Adresser i adressebogen samt udsteder, logo og signatur bliver bevaret.</p>
+    <p>En ny kladde åbnes med dine gemte standardoplysninger. Adressebogen bevares.</p>
     <div class="buttons line-buttons">
       <button type="button" value="cancel">Annuller</button>
       <button type="button" value="reset" class="primary">Ryd kladde</button>

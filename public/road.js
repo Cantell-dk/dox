@@ -55,12 +55,14 @@ const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
 const initialDoc = () => ({transportId:transportId(),sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
   additional:"", logo:"", signature:"",
   ...Object.fromEntries(multimodalFields.map(key => [key, key === "carriageClause" ? false : ""])), rows:[defaultRow()]});
+const userDefaults = boot.defaults || {};
+const newDocument = () => ({...initialDoc(),...userDefaults});
 const load = (key, fallback) => {
   try {return JSON.parse(boot.draft[key]) ?? fallback;}
   catch {return fallback;}
 };
 const savedDraft = load("roadDocument",{});
-let draft = sanitizeImport(savedDraft,true);
+let draft = boot.draft.roadDocument ? sanitizeImport(savedDraft,true) : newDocument();
 if (boot.historyId && !/^[a-f0-9]{32}$/.test(savedDraft.transportId)) draft.transportId = boot.historyId;
 let storedDocument = boot.draft.roadDocument;
 const addresses = {sender:load("afsenderAddresses",[]),recipient:load("modtagerAddresses",[])};
@@ -289,9 +291,19 @@ function paintForm() {
     else node.value = draft[key];
   }
   paintRows();
-  paintImage("logo");
-  paintImage("signature");
+  for (const key of ["logo","signature"]) {
+    document.querySelector("#" + key + "-input").value = "";
+    paintImage(key);
+  }
 }
+const applyDefaults = document.querySelector("#apply-defaults");
+applyDefaults.hidden = !Object.keys(userDefaults).length;
+applyDefaults.addEventListener("click", () => {
+  Object.assign(draft,userDefaults);
+  paintForm();
+  save();
+  status("Dine standardoplysninger er indsat.");
+});
 function select(card, row, nameIndex, product) {
   const model = cards.get(card);
   const productChanged = card.dataset.productId !== (product?.id || "");
@@ -557,21 +569,23 @@ function paintImage(key) {
   preview.append(img,remove);
 }
 for (const key of ["logo","signature"]) document.querySelector("#" + key + "-input").addEventListener("change", event => {
-  const file = event.target.files[0];
+  const input = event.currentTarget;
+  const file = input.files[0];
   if (!file) return;
   if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 700_000) {
     status("Vælg en PNG-, JPG- eller WebP-fil på højst 700 kB.",true);
-    event.target.value = "";
+    input.value = "";
     return;
   }
   const reader = new FileReader();
   reader.addEventListener("load", () => {
-    if (!imageData(reader.result)) return;
+    if (input.files[0] !== file || !imageData(reader.result)) return;
     draft[key] = reader.result;
     paintImage(key);
     status("");
     save();
   });
+  reader.addEventListener("error", () => status("Billedet kunne ikke læses.",true));
   reader.readAsDataURL(file);
 });
 
@@ -679,7 +693,7 @@ resetDialog.addEventListener("click", event => {
 });
 resetDialog.addEventListener("close", () => {
   if (resetDialog.returnValue !== "reset") return;
-  draft = {...initialDoc(),issuer:draft.issuer,issuerName:draft.issuerName,logo:draft.logo,signature:draft.signature};
+  draft = newDocument();
   paintForm();
   status("Kladden er ryddet.");
   save();
@@ -814,6 +828,10 @@ function goodsText(row, model, lang, multimodal = false) {
   return [empty,description,restrictions,...rest].filter(Boolean).join(", ");
 }
 
+function pdfImage(value, cls, alt) {
+  return imageData(value) ? `<img class="${cls}" src="${value}" alt="${alt}">` : "";
+}
+
 function makePdfNode() {
   const node = document.createElement("div");
   node.className = "pdf-paper";
@@ -837,7 +855,6 @@ function makePdfNode() {
   const pointDetails = points.eligible ? [...points.totals].sort().map(([tc,value]) =>
     `<p>Transportkategori / <i>Transport category</i> ${tc} · ${quantityText(value.quantities,formatPoint)} · ${formatPoint(value.points)} point</p>`).join("") : "";
   const fireworksNotes = fireworkNotes();
-  const image = (data, cls, alt) => imageData(data) ? `<img class="${cls}" src="${data}" alt="${alt}">` : "";
   node.innerHTML = `<header class="pdf-top"><h1>Transportdokument / <i>Transport document</i></h1>
     <span class="pdf-page-number"></span></header>
     <div class="pdf-form">
@@ -845,7 +862,7 @@ function makePdfNode() {
         <div class="pdf-box"><p class="pdf-label">Afsender <i>Shipper</i></p><p class="lines">${escapeHtml(draft.sender)}</p></div>
         <div class="pdf-adr"><span class="pdf-adr-mark" role="img" aria-label="ADR"></span></div>
         <div class="pdf-box"><p class="pdf-label">Modtager <i>Consignee</i></p><p class="lines">${escapeHtml(draft.recipient)}</p></div>
-        <div class="pdf-brand">${image(draft.logo,"logo","Logo") || '<img class="logo" src="/assets/logo.png" alt="Cantell, Part of Presto Group">'}</div>
+        <div class="pdf-brand">${pdfImage(draft.logo,"logo","Logo")}</div>
       </div>
       <div class="pdf-goods-box">
         <table class="pdf-goods"><thead><tr>
@@ -865,7 +882,7 @@ function makePdfNode() {
             <p>Navn / <i>Name:</i> ${escapeHtml(draft.issuerName)}</p>
             ${draft.reference ? `<p>Reference: ${escapeHtml(draft.reference)}</p>` : ""}</div>
           <div><p>Dato / <i>Date:</i> ${escapeHtml(draft.date)}</p>
-            <p class="pdf-signature">Underskrift / <i>Signature:</i> ${image(draft.signature,"signature","Signatur")}</p></div>
+            <p class="pdf-signature">Underskrift / <i>Signature:</i> ${pdfImage(draft.signature,"signature","Signatur")}</p></div>
         </div>
       </footer>
     </div>`;
@@ -877,10 +894,6 @@ function makeMultimodalPdf() {
     `<div class="imdg-field ${cls}"><span>${label}</span><p class="lines">${escapeHtml(value)}</p></div>`;
   const header = continuation => `<header class="pdf-top imdg-title">
     <h1>Multimodal dangerous goods form</h1>${continuation ? "<span>Continuation Sheet</span>" : ""}</header>`;
-  const image = (value, css, fallback = "") => {
-    const src = imageData(value) ? value : fallback;
-    return src ? `<img class="${css}" src="${src}" alt="">` : "";
-  };
   const top = `<div class="imdg-top">
     ${field("1. Shipper / Consignor / Sender",draft.sender,"imdg-shipper")}
     ${field("2. Transport document number",draft.documentNumber,"imdg-docno")}
@@ -895,7 +908,7 @@ function makeMultimodalPdf() {
   const details = `<div class="imdg-details">
     ${field("6. Consignee",draft.recipient)}
     ${field("7. Carrier (to be completed by the carrier)")}
-    <div class="imdg-field imdg-logo">${image(draft.logo,"logo","/assets/logo.png")}</div>
+    <div class="imdg-field imdg-logo">${pdfImage(draft.logo,"logo","Logo")}</div>
     <div class="imdg-field imdg-declaration"><strong>SHIPPER’S DECLARATION</strong>
     <p>I hereby declare that the contents of this consignment are fully and accurately described below by the proper shipping name, and are classified, packaged, marked and labelled/placarded, and are in all respects in proper condition for transport according to the applicable international and national governmental regulations.</p></div>
     <div class="imdg-route"><div class="imdg-field imdg-air"><span>8. This shipment is within the limitations prescribed for:</span><p>PASSENGER AND CARGO AIRCRAFT &nbsp; / &nbsp; CARGO AIRCRAFT ONLY</p></div>
@@ -935,7 +948,7 @@ function makeMultimodalPdf() {
     ${field("20. Name of company")}${field("Haulier’s name")}${field("22. Name of company (of shipper preparing this note)",draft.issuer)}
     ${field("Name / Status of declarant")}${field("Vehicle reg. no.")}${field("Name / Status of declarant",[draft.issuerName,draft.issuerRole].filter(Boolean).join(" · "))}
     ${field("Place and date")}${field("Signature and date")}${field("Place and date",[draft.issuerPlace,draft.date].filter(Boolean).join(" · "))}
-    ${field("Signature of declarant")}${field("Driver’s signature")}<div class="imdg-field"><span>Signature of declarant</span>${image(draft.signature,"signature")}</div></div>`;
+    ${field("Signature of declarant")}${field("Driver’s signature")}<div class="imdg-field"><span>Signature of declarant</span>${pdfImage(draft.signature,"signature","Signature")}</div></div>`;
   documentPages.innerHTML = `<div class="pdf-paper pdf-multimodal">${header(false)}
     <div class="pdf-form">${top}${details}${goods}${footer}</div></div>
     <div class="pdf-paper pdf-multimodal pdf-continuation">${header(true)}

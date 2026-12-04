@@ -1,0 +1,21 @@
+.image-upload {
+  display:block;
+  max-width:100%;
+  margin-top:5px;
+  color:var(--muted);
+  font-size:.875rem;
+  font-weight:400;
+}
+.image-upload::file-selector-button {
+  min-height:36px;
+  margin-inline-end:10px;
+  padding:6px 12px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:#edf0f5;
+  color:var(--blue);
+  font:inherit;
+  font-weight:700;
+  cursor:pointer;
+}
+.image-upload::file-selector-button:hover {background:#dce2eb}

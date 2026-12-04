@@ -126,7 +126,8 @@ function shell(content, editor = false) {
     <nav class="nav" aria-label="Hovedmenu">${nav.map(([href,label]) =>
       `<a href="${href}" ${location.pathname === href ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
     <details class="account"><summary aria-label="Min konto"><span class="avatar">${clean(initials)}</span><span class="account-name">${clean(currentUser.name)}</span></summary>
-      <div class="account-menu"><p>${clean(currentUser.email)}</p><button class="button secondary small" id="account-password">Skift adgangskode</button>
+      <div class="account-menu"><p>${clean(currentUser.email)}</p><a class="button secondary small" href="/indstillinger">Indstillinger</a>
+      <button class="button secondary small" id="account-password">Skift adgangskode</button>
       <button class="button secondary small" id="logout">Log ud</button></div></details>
     </div></header><main class="shell ${editor ? "edit-shell" : ""}">${content}</main>`;
   document.querySelector("#logout").addEventListener("click", async event => {
@@ -178,12 +179,107 @@ function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
   if (onDownload) download.addEventListener("click", onDownload);
 }
 
-function readPdf(blob) {
+function readDataUrl(blob, errorMessage) {
   return new Promise((resolve,reject) => {
     const reader = new FileReader();
-    reader.addEventListener("load", () => resolve(reader.result.split(",")[1]));
-    reader.addEventListener("error", () => reject(new Error("PDF-filen kunne ikke læses.")));
+    reader.addEventListener("load", () => resolve(reader.result));
+    reader.addEventListener("error", () => reject(new Error(errorMessage)));
     reader.readAsDataURL(blob);
+  });
+}
+
+async function readPdf(blob) {
+  return (await readDataUrl(blob,"PDF-filen kunne ikke læses.")).split(",")[1];
+}
+
+async function settings() {
+  shell(`<header class="intro"><h1>Indstillinger</h1>
+    <p class="muted">Dine standardoplysninger indsættes i nye transportdokumenter.</p></header>
+    <section class="surface admin-form settings-panel" aria-label="Dokumentstandarder">
+      <p class="muted" role="status">Indlæser indstillinger…</p>
+    </section>`);
+  const panel = document.querySelector(".settings-panel");
+  let defaults;
+  try {
+    defaults = await api("/api/settings");
+  } catch (error) {
+    panel.querySelector("[role=status]").textContent = error.message;
+    return;
+  }
+  const fields = [
+    ["issuer","Udstedende virksomhed"], ["issuerName","Udstedt af"],
+    ["issuerPlace","Udstedelsessted"], ["issuerRole","Stilling"], ["emergencyPhone","Nødtelefonnummer"]
+  ];
+  const images = [["logo","Standardlogo"], ["signature","Standardsignatur"]];
+  panel.innerHTML = `<form class="stack">
+    <fieldset class="settings-fields stack">
+      <div class="settings-grid">${fields.map(([name,label]) =>
+        `<label class="field">${label}<input class="control" name="${name}" value="${clean(defaults[name])}" maxlength="150"></label>`).join("")}</div>
+      <div class="settings-grid">${images.map(([key,label]) =>
+        `<div class="stack" data-image="${key}">
+          <label class="field">${label}<input class="image-upload" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <div class="settings-image"><img hidden alt="${label}"><button type="button" class="button secondary small" hidden>Fjern ${label.toLowerCase()}</button></div>
+        </div>`).join("")}</div>
+      <p class="muted">PNG, JPG eller WebP · Højst 700 kB pr. billede</p>
+    </fieldset>
+    <p class="error" hidden role="alert"></p>
+    <div><button class="button" type="submit">Gem indstillinger</button></div>
+  </form>`;
+  const form = panel.querySelector("form");
+  const fieldsGroup = form.querySelector("fieldset");
+  const imageControls = images.map(([key]) => {
+    const area = form.querySelector(`[data-image="${key}"]`);
+    const input = area.querySelector("input");
+    const preview = area.querySelector("img");
+    const remove = area.querySelector("button");
+    let saved = defaults[key] || "";
+    let url = "";
+    const paint = () => {
+      if (url) URL.revokeObjectURL(url);
+      let blob = input.files[0];
+      if (!blob && saved) {
+        const [header,data] = saved.split(",");
+        const bytes = Uint8Array.from(atob(data), byte => byte.charCodeAt(0));
+        blob = new Blob([bytes], {type:header.slice(5,header.indexOf(";"))});
+      }
+      url = blob ? URL.createObjectURL(blob) : "";
+      if (url) preview.src = url;
+      else preview.removeAttribute("src");
+      preview.hidden = remove.hidden = preview.parentElement.hidden = !url;
+    };
+    input.addEventListener("change", () => {
+      const file = input.files[0];
+      const error = form.querySelector(".error");
+      error.hidden = true;
+      if (file && (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 700_000)) {
+        error.textContent = "Vælg en PNG-, JPG- eller WebP-fil på højst 700 kB.";
+        error.hidden = false;
+        input.value = "";
+      }
+      paint();
+    });
+    remove.addEventListener("click", () => {
+      saved = "";
+      input.value = "";
+      paint();
+    });
+    paint();
+    return {
+      key,
+      read: () => input.files[0] ? readDataUrl(input.files[0],"Billedet kunne ikke læses.") : saved,
+      store(value) {saved = value; input.value = ""; paint();}
+    };
+  });
+  bindForm(form, async data => {
+    fieldsGroup.disabled = true;
+    try {
+      for (const control of imageControls) data[control.key] = await control.read();
+      await api("/api/settings", data);
+      for (const control of imageControls) control.store(data[control.key]);
+      notify("Indstillingerne er gemt.");
+    } finally {
+      fieldsGroup.disabled = false;
+    }
   });
 }
 
@@ -792,6 +888,7 @@ async function start() {
     if (location.pathname === "/dokument") return editor();
     if (location.pathname === "/stoffer") return await catalog();
     if (location.pathname === "/produkter") return await productList();
+    if (location.pathname === "/indstillinger") return await settings();
     if (location.pathname === "/administration") return await admin();
     home();
   } catch (error) {
