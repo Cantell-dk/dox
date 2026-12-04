@@ -8,6 +8,7 @@ const clean = value => String(value ?? "").replace(/[&<>"']/g, ch =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[ch]));
 const fold = value => String(value).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 const brand = '<a class="brand" href="/" aria-label="Cantell Dox, forside"><img src="/assets/logo-dark.webp" alt="Cantell, Part of Presto Group"><span>Dox</span></a>';
+const tagline = "Lav transportdokumenter · Gem transportdokumentation · Opslag i stoflisten";
 const adrSource = 'https://unece.org/adr-2025-files';
 const dnaSource = 'https://www.brs.dk/da/nyheder-og-publikationer/publikationer2/alle-publikationer/2024/adr-konventionen---2025-udgaven/';
 let currentUser, toastTimer, displayUrl;
@@ -74,7 +75,7 @@ function showLogin() {
     <section class="login-hero">
       <div>${brand}</div>
       <div class="hero-copy"><h1>Cantell Dox</h1>
-        <p>Lav transportdokumenter · Gem transportdokumentation · Opslag i stoflisten</p></div>
+        <p>${tagline}</p></div>
     </section>
     <section class="login-right" aria-labelledby="login-title">
       <div class="login-panel">
@@ -247,10 +248,10 @@ function documentHistory() {
 function home() {
   const cards = [
     ["file","Transportdokument","Udfyld én kladde til ADR eller multimodal transport, og hent den færdige PDF.","/dokument","Åbn dokument"],
-    ["search","ADR-stofliste","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
+    ["search","Opslag i stoflisten","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
   ];
   shell(`<section class="dash-hero"><div><h1>Cantell Dox</h1>
-    <p>Lav transportdokumenter · Gem transportdokumentation · Opslag i stoflisten</p><a class="button" href="/dokument">Åbn transportdokument</a></div>
+    <p>${tagline}</p></div>
     <div class="adr-sign" aria-hidden="true"><div>ADR</div></div></section>
     <section class="cards" aria-label="Værktøjer">${cards.map(([symbol,title,desc,href,label]) =>
       `<article class="card">${icon(symbol)}<h2>${title}</h2><p class="muted">${desc}</p><a class="button subtle" href="${href}">${label}</a></article>`).join("")}</section>
@@ -296,7 +297,7 @@ function editor() {
     paintMode();
   });
   paintMode();
-  let pending = [], timer, request, ready = false;
+  let pending = [], timer, loadTimeout, request, ready = false;
   let reset = false;
   let renderRequest;
 
@@ -337,6 +338,11 @@ function editor() {
   };
   function startFrame(withSelection) {
     ready = false;
+    status.textContent = "Indlæser kladde…";
+    clearTimeout(loadTimeout);
+    loadTimeout = setTimeout(() => {
+      if (!ready) status.textContent = "Kladden kunne ikke indlæses. Genindlæs siden for at prøve igen.";
+    }, 12000);
     const pick = withSelection ? query.get("pick") : "";
     const params = new URLSearchParams();
     if (historyId) params.set("history",historyId);
@@ -350,6 +356,7 @@ function editor() {
       frame.style.height = Math.min(8500, Math.max(680, message.height + 8)) + "px";
       if (!ready) {
         ready = true;
+        clearTimeout(loadTimeout);
         paintMode();
         if (query.has("pick")) {
           query.delete("pick");
@@ -448,15 +455,17 @@ const fields = {
 async function productList() {
   shell(`<header class="intro"><h1>Produktliste</h1>
     <p class="muted">Gem virksomhedens produkter med ADR-klassifikation, standardemballage og vægte til transportdokumenter.</p></header>
-    <section class="surface" aria-label="Virksomhedens produkter">
+    <section class="surface products-surface" aria-label="Virksomhedens produkter">
       <div class="product-toolbar">
         <label class="field">Søg efter produkt<input class="control" id="product-search" type="search"></label>
         <button type="button" class="button" id="product-add" disabled>Tilføj produkt</button>
+        <p class="muted" id="product-status" role="status">Indlæser produktlisten…</p>
       </div>
-      <p class="muted" id="product-status" role="status">Indlæser produktlisten…</p>
       <div class="table-wrap" id="product-table" hidden>
-        <table class="data-table"><thead><tr><th>Produktnavn</th><th>Klassifikation</th><th>Standarder</th><th>Handlinger</th></tr></thead>
-          <tbody id="product-rows"></tbody></table>
+        <table class="data-table products-table" role="table"><thead role="rowgroup"><tr role="row">
+          <th scope="col">Produktnavn</th><th scope="col">Klassifikation</th><th scope="col">Standarder</th><th scope="col">Handlinger</th>
+        </tr></thead>
+          <tbody id="product-rows" role="rowgroup"></tbody></table>
       </div>
     </section>`);
   const body = document.querySelector("#product-rows");
@@ -478,11 +487,11 @@ async function productList() {
       const standards = [singlePackage(product.packaging),kg(product.net,"Netto"),kg(product.gross,"Brutto"),
         kg(product.nem,"NEM"),product.nemFactor && "NEM-faktor " + Number(product.nemFactor).toLocaleString("da-DK",{maximumFractionDigits:9})]
         .filter(Boolean);
-      return `<tr><td><strong>${clean(product.name)}</strong>
+      return `<tr role="row"><td role="cell"><strong>${clean(product.name)}</strong>
         ${product.environmental || environmentalClassifications.has(product.classification) ? '<span class="muted product-environmental">Miljøfarligt</span>' : ""}</td>
-        <td>${clean(classification?.label || "Vælg en ny klassifikation")}</td>
-        <td>${standards.length ? standards.map(clean).join("<br>") : "—"}</td>
-        <td><div class="history-actions">
+        <td role="cell"><span class="product-cell-label" aria-hidden="true">Klassifikation</span>${clean(classification?.label || "Vælg en ny klassifikation")}</td>
+        <td role="cell"><span class="product-cell-label" aria-hidden="true">Standarder</span>${standards.length ? standards.map(clean).join("<br>") : "—"}</td>
+        <td role="cell"><div class="history-actions">
           <button type="button" class="button secondary small" data-edit="${clean(product.id)}">Rediger</button>
           <button type="button" class="button secondary small" data-delete="${clean(product.id)}">Slet</button>
         </div></td></tr>`;
@@ -614,16 +623,14 @@ async function productList() {
 }
 
 async function catalog() {
-  shell(`<header class="intro"><p class="eyebrow">Tabel A · Kapitel 3.2</p><h1>ADR-stofliste</h1>
+  shell(`<header class="intro"><p class="eyebrow">Tabel A · Kapitel 3.2</p><h1>Opslag i stoflisten</h1>
     <p class="muted">Søg på UN-nummer eller dansk og engelsk godsbetegnelse.</p></header>
-    <p class="note">De danske godsbetegnelser følger det danske ADR-udkast.</p>
     <section class="surface" aria-label="Stofopslag">
       <div class="filters">
         <label class="field">Søg i stoflisten<input type="search" class="control" id="search" placeholder="Fx 1203, benzin eller sodium ion"></label>
         <label class="field">Klasse<select class="control" id="class-filter"><option value="">Alle klasser</option>
           ${["1","2","3","4.1","4.2","4.3","5.1","5.2","6.1","6.2","7","8","9"].map(c => `<option value="${c}">Klasse ${c}</option>`).join("")}
         </select></label>
-        <label class="check"><input type="checkbox" id="changed"> Kun ændringer i tabel A</label>
       </div>
       <div class="table-wrap">
         <table class="data-table"><thead><tr><th>UN-nr.</th><th>Godsbetegnelse og beskrivelse</th><th>Klasse</th><th>EG</th><th>Faresedler</th><th></th></tr></thead>
@@ -650,7 +657,6 @@ async function catalog() {
   }
   const previous = document.querySelector("#prev"), next = document.querySelector("#next");
   const search = document.querySelector("#search"), classFilter = document.querySelector("#class-filter");
-  const changed = document.querySelector("#changed");
   const searchable = rows.map(row => ({row, text:fold("UN " + row.un + " " + row.da + " " + row.en)}));
   const size = 25;
   let page = 0;
@@ -669,13 +675,12 @@ async function catalog() {
   function filter() {
     const words = fold(search.value.trim()).replace(/^un(?=\d)/, "un ").split(/\s+/);
     filtered = searchable.filter(item => (!classFilter.value || item.row.cl === classFilter.value)
-      && (!changed?.checked || item.row.changed) && words.every(word => item.text.includes(word))).map(item => item.row);
+      && words.every(word => item.text.includes(word))).map(item => item.row);
     page = 0;
     paint();
   }
   search.addEventListener("input", filter);
   classFilter.addEventListener("change", filter);
-  changed?.addEventListener("change", filter);
   previous.addEventListener("click", () => {page -= 1; paint();});
   next.addEventListener("click", () => {page += 1; paint();});
   const byId = new Map(rows.map(row => [row.id, row]));
