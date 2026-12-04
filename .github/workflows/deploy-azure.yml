@@ -11,7 +11,11 @@ permissions:
 
 concurrency:
   group: cantell-dox-production
-  cancel-in-progress: false
+  queue: max
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   deploy:
