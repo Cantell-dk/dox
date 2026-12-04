@@ -254,6 +254,24 @@ class PortalTest(unittest.TestCase):
         })[0], 200)
         self.assertEqual(self.fetch(user, "/api/catalog?version=2027")[0], 401)
 
+    def test_six_character_passwords_across_account_flows(self):
+        admin, user = self.browser(), self.browser()
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        email = "short-password@example.com"
+        account = {"action": "create", "role": "user", "name": "Kort adgangskode", "email": email}
+        self.assertEqual(self.fetch(admin, "/api/users", {**account, "password": "abcde"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/users", {**account, "password": "abcdef"})[0], 200)
+        self.assertEqual(self.fetch(user, "/api/login", {"email": email, "password": "abcdef"})[0], 200)
+        self.assertEqual(self.fetch(user, "/api/password", {"previous": "abcdef", "password": "12345"})[0], 400)
+        self.assertEqual(self.fetch(user, "/api/password", {"previous": "abcdef", "password": "123456"})[0], 200)
+        self.assertEqual(self.fetch(self.browser(), "/api/login", {"email": email, "password": "123456"})[0], 200)
+        users = json.loads(self.fetch(admin, "/api/users")[1])["users"]
+        target_id = next(row["id"] for row in users if row["email"] == email)
+        reset = {"action": "reset", "id": target_id}
+        self.assertEqual(self.fetch(admin, "/api/users", {**reset, "password": "zzzzz"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/users", {**reset, "password": "zzzzzz"})[0], 200)
+        self.assertEqual(self.fetch(self.browser(), "/api/login", {"email": email, "password": "zzzzzz"})[0], 200)
+
     def test_adr_catalog(self):
         browser = self.browser()
         self.assertEqual(self.login_admin(browser)[0], 200)
