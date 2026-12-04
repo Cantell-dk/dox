@@ -7,11 +7,26 @@ const imdgById = new Map(
     ids.split(" ").map(id => [id, {ems,marine:Boolean(flags & 1),tank:Boolean(flags & 2),bulk:Boolean(flags & 4)}]))
 );
 const byId = new Map(catalog.map(row => [row.id, row]));
+const pyrotechnicNames = new Map([
+  ["Signalblus", "Signal flares"],
+  ["Signalpatroner", "Signal cartridges"],
+  ["Raketter, linebærende", "Line-throwing rockets"],
+  ["Nødsignaler", "Distress signals"],
+  ["Røgsignaler", "Smoke signals"]
+]);
+const pyrotechnicOptions = document.querySelector("#row-template").content.querySelector(".pyrotechnic-name");
+for (const name of pyrotechnicNames.keys()) pyrotechnicOptions.add(new Option(name,name));
 const packNames = boot.packaging;
 const products = boot.products;
 const rowArea = document.querySelector("#rows");
 const addressDialog = document.querySelector("#address-modal");
 const searchFold = value => String(value ?? "").normalize("NFD").replace(/\p{Diacritic}/gu,"").toLowerCase();
+function syncPyrotechnicName(model) {
+  const name = [...pyrotechnicNames.keys()].find(value => searchFold(value) === searchFold(model.techDa.trim()));
+  if (!name) return;
+  model.techDa = name;
+  model.techEn = pyrotechnicNames.get(name);
+}
 const inflectPackaging = (text, plural) => text.replace(/\(([^()]+)\)$/, (_, ending) => plural ? ending : "");
 const packageKeys = new Map(Object.keys(packNames).flatMap(key =>
   [key,inflectPackaging(key,false),inflectPackaging(key,true)].map(value => [searchFold(value),key])));
@@ -205,6 +220,17 @@ function paintSelection(card, model, restoreInput) {
   const names = is274 ? ["Teknisk betegnelse på dansk","Teknisk betegnelse på engelsk"] :
     ["Smitstof på dansk (SP 318)","Smitstof på engelsk (SP 318)"];
   technical.querySelectorAll("label span").forEach((label,index) => label.textContent = names[index]);
+  const usePyrotechnicNames = Boolean(valid && row.un === "0478");
+  const picker = technical.querySelector(".pyrotechnic-name");
+  const danish = technical.querySelector('[data-field="techDa"]');
+  const english = technical.querySelector('[data-field="techEn"]');
+  picker.closest("label").hidden = picker.disabled = !usePyrotechnicNames;
+  danish.closest("label").hidden = danish.disabled = usePyrotechnicNames;
+  english.readOnly = usePyrotechnicNames;
+  if (usePyrotechnicNames) {
+    picker.value = pyrotechnicNames.has(model.techDa) ? model.techDa : "";
+    english.value = pyrotechnicNames.get(picker.value) || "";
+  }
   card.querySelector(".fireworks").hidden = !valid || !fireworks(row);
   card.querySelector(".battery-condition").hidden = !valid || !model.battery376;
   paintTransport(card,model,valid ? row : null);
@@ -277,6 +303,7 @@ function select(card, row, nameIndex, product) {
     model.flashpoint = "";
     model.techDa = product?.techDa || "";
     model.techEn = product?.techEn || "";
+    if (row.un === "0478") syncPyrotechnicName(model);
     model.productNote = product?.note || "";
     model.battery376 = Boolean(product?.special376);
     model.batteryCategory = "";
@@ -375,6 +402,12 @@ rowArea.addEventListener("change", event => {
   const card = input.closest(".goods-card");
   if (!card) return;
   const model = cards.get(card);
+  if (input.matches(".pyrotechnic-name")) {
+    model.techDa = input.value;
+    model.techEn = pyrotechnicNames.get(input.value) || "";
+    card.querySelector('[data-field="techEn"]').value = model.techEn;
+    save();
+  }
   if (input.dataset.field === "pack") paintPackaging(card,model);
   if (input.matches(".goods-source")) {
     model.source = input.value;
@@ -596,6 +629,7 @@ function sanitizeImport(source, sameVersion) {
     if (!["kg","L"].includes(model.unit)) model.unit = "kg";
     if (!["catalog","products"].includes(model.source)) model.source = "catalog";
     model.env = model.env || input?.marine === true || listedEnvironmental(byId.get(model.id));
+    if (byId.get(model.id)?.un === "0478") syncPyrotechnicName(model);
     return model;
   });
   return result;
@@ -737,6 +771,9 @@ function validate() {
     }
     if (row.c["5"]?.startsWith("Se ") && !/^\d(?:\.\d)?(?: \(\d(?:\.\d)?(?:, \d(?:\.\d)?)*\))?$/.test(model.hazards.trim())) {
       throw new Error(prefix + "Indtast hovedfare og eventuelle sekundærfarer, fx 3 (8).");
+    }
+    if (row.un === "0478" && !pyrotechnicNames.has(model.techDa)) {
+      throw new Error(prefix + "Vælg en teknisk betegnelse i menuen.");
     }
     if ((special(row,274) || special(row,318)) && (!model.techDa.trim() || !model.techEn.trim())) {
       throw new Error(prefix + (special(row,274) ? "Indtast teknisk betegnelse på dansk og engelsk." :
