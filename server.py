@@ -24,6 +24,7 @@ DATA = Path(os.environ.get("CANTELL_DATA_DIR", ROOT / "data")).resolve()
 SESSION_SECONDS = 8 * 60 * 60
 MAX_BODY = 5_000_000
 MAX_PDF = 9_000_000
+MIN_PASSWORD_LENGTH = 6
 DOCUMENT_ID = re.compile(r"[a-f0-9]{32}\Z")
 EMAIL = re.compile(r"[^\s@]{1,100}@[^\s@]{1,150}\.[^\s@]{1,30}\Z")
 ADR_DRAFT_SLOT = "2027"
@@ -175,8 +176,8 @@ def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 def validate_password(value):
-    if not isinstance(value, str) or not 12 <= len(value) <= 128:
-        raise ValueError("Adgangskoden skal have 12–128 tegn.")
+    if not isinstance(value, str) or not MIN_PASSWORD_LENGTH <= len(value) <= 128:
+        raise ValueError(f"Adgangskoden skal have {MIN_PASSWORD_LENGTH}–128 tegn.")
     return value
 
 def clean_email(value):
@@ -801,7 +802,7 @@ def main():
     if args.init_admin:
         try:
             email = clean_email(args.init_admin)
-            password = validate_password(getpass.getpass("Adgangskode (mindst 12 tegn): "))
+            password = validate_password(getpass.getpass(f"Adgangskode (mindst {MIN_PASSWORD_LENGTH} tegn): "))
             if getpass.getpass("Gentag adgangskoden: ") != password:
                 raise ValueError("Adgangskoderne er forskellige.")
             with database() as db:

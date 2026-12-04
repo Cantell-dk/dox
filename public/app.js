@@ -805,7 +805,8 @@ async function catalog() {
 }
 
 function newPasswordField(label) {
-  return `<label class="field">${label}<input class="control" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>`;
+  const minimumLength = 6;
+  return `<label class="field">${label} (mindst ${minimumLength} tegn)<input class="control" name="password" type="password" autocomplete="new-password" minlength="${minimumLength}" maxlength="128" required></label>`;
 }
 
 async function admin() {
@@ -820,7 +821,7 @@ async function admin() {
         <label class="field">E-mail<input class="control" name="email" type="email" maxlength="250" required></label>
         <label class="field">Rolle<select class="control" name="role"><option value="user">Bruger</option><option value="admin">Administrator</option></select></label>
         <label class="check"><input name="police" type="checkbox"> Politi-profil</label>
-        ${newPasswordField("Adgangskode (mindst 12 tegn)")}
+        ${newPasswordField("Adgangskode")}
         <p class="error" hidden role="alert"></p><button class="button" type="submit">Opret bruger</button>
       </form></section>
       <section class="surface admin-table table-wrap" aria-label="Brugere">
@@ -866,7 +867,7 @@ async function admin() {
     }
     if (action === "reset") {
       openModal("Ny adgangskode", `<form class="stack"><p class="muted">${clean(user.email)}</p>
-        ${newPasswordField("Ny adgangskode (mindst 12 tegn)")}<p class="error" hidden role="alert"></p>
+        ${newPasswordField("Ny adgangskode")}<p class="error" hidden role="alert"></p>
         <button class="button" type="submit">Gem adgangskode</button></form>`);
       bindForm(modal.querySelector("form"), async data => {
         await api("/api/users", {...data, action, id:user.id});
