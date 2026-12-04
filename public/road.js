@@ -117,7 +117,9 @@ const sourceNote = row => row.note || "";
 
 const special = (row, code) => row.c["6"]?.split(/\s+/).includes(String(code));
 const fireworks = row => /^033[3-7]$/.test(row?.un);
-const allowsLq = row => Boolean(row?.c["7a"] && row.c["7a"] !== "0");
+function allowsLq(row) {
+  return Boolean(row?.c["7a"] && row.c["7a"] !== "0");
+}
 function listedEnvironmental(row) {
   return Boolean(imdgById.get(row?.id)?.marine);
 }
