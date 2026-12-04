@@ -109,7 +109,9 @@ const sourceNote = row => row.note || "";
 
 const special = (row, code) => row.c["6"]?.split(/\s+/).includes(String(code));
 const fireworks = row => /^033[3-7]$/.test(row?.un);
-const listedEnvironmental = row => Boolean(imdgById.get(row?.id)?.marine);
+function listedEnvironmental(row) {
+  return Boolean(imdgById.get(row?.id)?.marine);
+}
 const weightText = value => value > 0 && Number.isFinite(value) ? String(Number(value.toPrecision(14))) : "";
 function paintNetLocation(card, model) {
   const adrNet = card.querySelector(".adr-net");
@@ -494,7 +496,11 @@ for (const button of document.querySelectorAll("[data-load-address]")) button.ad
   const key = button.dataset.loadAddress;
   document.querySelector("#address-title").textContent = key === "sender" ? "Gemte afsendere" : "Gemte modtagere";
   addressList(key);
+  // The frame spans the full form, so centre the address book on its opener.
+  const buttonTop = button.getBoundingClientRect().top;
   addressDialog.showModal();
+  const height = addressDialog.offsetHeight;
+  addressDialog.style.top = Math.max(0, Math.min(innerHeight - height, buttonTop - height / 2)) + "px";
 });
 document.querySelector("#address-close").addEventListener("click", () => addressDialog.close());
 

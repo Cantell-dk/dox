@@ -249,8 +249,8 @@ function home() {
     ["file","Transportdokument","Udfyld én kladde til ADR eller multimodal transport, og hent den færdige PDF.","/dokument","Åbn dokument"],
     ["search","ADR-stofliste","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
   ];
-  shell(`<section class="dash-hero"><div><p class="eyebrow">Vejtransport af farligt gods</p><h1>Cantell Dox</h1>
-    <p>Transportdokumenter, stofopslag og gemte adresser.</p><a class="button" href="/dokument">Åbn transportdokument</a></div>
+  shell(`<section class="dash-hero"><div><h1>Cantell Dox</h1>
+    <p>Lav transportdokumenter · Gem transportdokumentation · Opslag i stoflisten</p><a class="button" href="/dokument">Åbn transportdokument</a></div>
     <div class="adr-sign" aria-hidden="true"><div>ADR</div></div></section>
     <section class="cards" aria-label="Værktøjer">${cards.map(([symbol,title,desc,href,label]) =>
       `<article class="card">${icon(symbol)}<h2>${title}</h2><p class="muted">${desc}</p><a class="button subtle" href="${href}">${label}</a></article>`).join("")}</section>

@@ -55,6 +55,7 @@ button:disabled {opacity:.55;cursor:wait}
 .message {margin-top:9px;color:#23486e}
 .message[data-error=true] {background:#fff1f0;border-left:3px solid #bf3b35;padding:7px 10px;color:#a42e28;border-radius:5px}
 dialog {width:min(90vw,540px);max-height:75vh;border:1px solid var(--line);border-radius:14px;padding:17px;color:#142943}
+#address-modal {bottom:auto;margin-block:0}
 dialog::backdrop {background:#07192cb5}
 #address-list {padding:0;list-style:none}
 #address-list li {border-top:1px solid var(--line);white-space:pre-line;padding:8px 0;overflow-wrap:anywhere}
