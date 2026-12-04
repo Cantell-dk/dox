@@ -151,15 +151,17 @@ function shell(content, editor = false) {
   });
 }
 
-function previewPdf(blob, name, previewUrl) {
+function previewPdf(blob, name, previewUrl, onDownload) {
   openModal("Gennemse transportdokument", `
-    ${previewUrl ? '<iframe title="Forhåndsvisning af PDF"></iframe>' : ""}
+    <iframe title="Forhåndsvisning af PDF"></iframe>
     <div class="modal-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
     <a class="button" download="${clean(name)}">Download PDF</a></div>`, true);
   displayUrl = URL.createObjectURL(blob);
-  if (previewUrl) modal.querySelector("iframe").src = previewUrl;
+  modal.querySelector("iframe").src = previewUrl || displayUrl;
   modal.querySelector("#open-pdf").href = previewUrl || displayUrl;
-  modal.querySelector("[download]").href = displayUrl;
+  const download = modal.querySelector("[download]");
+  download.href = displayUrl;
+  if (onDownload) download.addEventListener("click", onDownload);
 }
 
 function readPdf(blob) {
@@ -186,6 +188,7 @@ function documentHistory() {
     try {
       const result = await api("/api/documents?page=" + page);
       documents = result.documents;
+      if (!documents.length && page > 1) {page--; return load();}
       list.innerHTML = documents.map(doc => {
         const mode = doc.mode === "multimodal" ? "Multimodal" : "ADR";
         const id = encodeURIComponent(doc.id);
@@ -193,10 +196,11 @@ function documentHistory() {
           <td>${date.format(doc.created * 1000)}</td><td><div class="history-actions">
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
           <a class="button secondary small" href="/dokument?history=${id}${doc.mode === "multimodal" ? "&amp;version=multimodal" : ""}">Genåbn</a>
+          <button type="button" class="button secondary small" data-delete="${id}">Slet</button>
           </div></td></tr>`;
       }).join("");
       panel.querySelector(".table-wrap").hidden = !documents.length;
-      status.textContent = documents.length ? "Side " + page : "Du har endnu ikke genereret transportdokumenter.";
+      status.textContent = documents.length ? "Side " + page : "Du har endnu ikke downloadet transportdokumenter.";
       next.disabled = !result.more;
     } catch (error) {
       status.textContent = error.message;
@@ -205,11 +209,18 @@ function documentHistory() {
   previous.addEventListener("click", () => {page--; load();});
   next.addEventListener("click", () => {page++; load();});
   list.addEventListener("click", async event => {
-    const button = event.target.closest("button[data-pdf]");
-    const doc = documents.find(entry => entry.id === button?.dataset.pdf);
+    const button = event.target.closest("button[data-pdf],button[data-delete]");
+    const doc = documents.find(entry => entry.id === (button?.dataset.pdf || button?.dataset.delete));
     if (!doc) return;
+    if (button.dataset.delete && !confirm(`Vil du slette ${doc.name} fra historikken?`)) return;
     button.disabled = true;
     try {
+      if (button.dataset.delete) {
+        await api("/api/documents/delete", {id:doc.id});
+        await load();
+        notify("Dokumentet er slettet fra historikken.");
+        return;
+      }
       const url = "/api/documents/" + encodeURIComponent(doc.id) + "/pdf";
       const response = await fetch(url);
       if (!response.ok) throw new Error("PDF’en kunne ikke åbnes.");
@@ -244,13 +255,14 @@ function home() {
 
 function editor() {
   const historyId = query.get("history");
+  let historySave;
   let mode = query.get("version") === "multimodal" ? "multimodal" : "adr";
   shell(`<header class="intro"><h1>Transportdokument</h1>
-    <p class="muted">${historyId ? "Du arbejder i en kopi af det genererede dokument." : "Historikken gemmer en kopi, hver gang du genererer en PDF."}</p></header>
+    <p class="muted">${historyId ? "Download PDF for at opdatere transportens post i historikken." : "Transportdokumentet gemmes i historikken, når du trykker Download PDF."}</p></header>
     <div class="toolbar"><fieldset class="segment" id="document-mode">
       <legend class="sr-only">Dokumenttype</legend>
       <label><input type="radio" name="document-mode" value="adr"> <span>ADR</span></label>
-      <label><input type="radio" name="document-mode" value="multimodal"> <span>Multimodal</span></label>
+      <label><input type="radio" name="document-mode" value="multimodal"> <span>Multimodalt transportdokument</span></label>
     </fieldset><a class="button secondary" href="/stoffer">Slå stof op</a></div>
     <p class="note" id="document-note" hidden>Stofopslaget bruger ADR. Kontrollér godsbetegnelse og oplysninger om søtransport mod den relevante IMDG-udgave før udstedelse.</p>
     <p class="status" id="save-status" role="status">Indlæser kladde…</p>
@@ -343,7 +355,8 @@ function editor() {
     } else if (message.type === "cantell:render" && !renderRequest) {
       if (!["road","multimodal"].includes(message.design) ||
           typeof message.html !== "string" || message.html.length > 4_500_000 ||
-          typeof message.snapshot !== "string" || message.snapshot.length > 3_000_000) {
+          typeof message.snapshot !== "string" || message.snapshot.length > 3_000_000 ||
+          !/^[a-f0-9]{32}$/.test(message.transportId)) {
         frame.contentWindow.postMessage({type:"cantell:pdf-result",error:"PDF-indholdet kunne ikke læses."},"*");
         return;
       }
@@ -360,7 +373,7 @@ function editor() {
         renderRequest = undefined;
       };
       renderRequest = {name:String(message.name || "Transportdokument.pdf").slice(0,200),
-        renderer,id,finish,snapshot:message.snapshot,mode:message.design === "multimodal" ? "multimodal" : "adr",timer:setTimeout(() => finish("PDF’en blev ikke oprettet inden for tidsgrænsen."),25000)};
+        renderer,id,finish,transportId:message.transportId,snapshot:message.snapshot,mode:message.design === "multimodal" ? "multimodal" : "adr",timer:setTimeout(() => finish("PDF’en blev ikke oprettet inden for tidsgrænsen."),25000)};
       renderer.addEventListener("load", () => {
         renderer.contentWindow.postMessage({type:"cantell:render",id,html:message.html,design:message.design},location.origin);
       },{once:true});
@@ -378,19 +391,20 @@ function editor() {
       return;
     }
     clearTimeout(job.timer);
-    let warning, previewUrl;
-    try {
-      if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
-      await api("/api/documents", {id:job.id,name:job.name,mode:job.mode,snapshot:job.snapshot,pdf:await readPdf(message.blob)});
-      previewUrl = "/api/documents/" + encodeURIComponent(job.id) + "/pdf";
-    } catch (error) {
-      warning = "PDF’en blev oprettet, men historikken kunne ikke gemmes. " + error.message;
-    }
-    previewPdf(message.blob, job.name, previewUrl);
-    job.finish(warning);
+    previewPdf(message.blob, job.name, undefined, () => {
+      const queued = (historySave || Promise.resolve()).then(async () => {
+        if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
+        await api("/api/documents", {id:job.transportId,name:job.name,mode:job.mode,
+          snapshot:job.snapshot,pdf:await readPdf(message.blob)});
+        notify("Transportdokumentet er gemt i historikken.");
+      }).catch(error => notify("Historikken kunne ikke gemmes. " + error.message))
+        .finally(() => {if (historySave === queued) historySave = undefined;});
+      historySave = queued;
+    });
+    job.finish();
   });
   addEventListener("beforeunload", event => {
-    if (!pending.length && !request && !renderRequest) return;
+    if (!pending.length && !request && !renderRequest && !historySave) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -400,6 +414,7 @@ function editor() {
     event.preventDefault();
     try {
       await flushEditor();
+      await historySave;
       location.href = link.href;
     } catch (error) {
       notify(error.message);

@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/assets/road.css">
   <script type="application/json" id="bootstrap">__CANTELL_BOOTSTRAP__</script>
   <script type="application/json" id="catalog">__CANTELL_CATALOG__</script>
+  <script type="application/json" id="imdg-defaults">__CANTELL_IMDG_DEFAULTS__</script>
   <script src="/assets/road.js" defer></script>
 </head>
 <body>
@@ -67,7 +68,6 @@
         <textarea id="additional" maxlength="2500" rows="3"></textarea>
         <details class="issuer" data-adr><summary>Frimængdeberegning efter ADR 1.1.3.6</summary>
           <p>Brug enhederne i 1.1.3.6.3. Angiv fx vandkapacitet i liter for komprimeret gas og NEM i kg for klasse 1.</p>
-          <label class="check"><input type="checkbox" id="points"> Medtag frimængdeberegning på PDF</label>
           <label class="check" id="transition-label"><input type="checkbox" id="transition"> Brug overgangsbestemmelse 1.6.1.61 (faktor 20 for de omfattede UN-numre til og med 31. december 2030)</label>
           <p id="points-summary" role="status"></p>
         </details>
@@ -107,9 +107,10 @@
       <p class="selection" hidden></p>
       <p class="row-note" hidden></p>
       <div class="columns technical" hidden>
-        <label>Teknisk betegnelse på dansk<input data-field="techDa" maxlength="240"></label>
-        <label>Teknisk betegnelse på engelsk<input data-field="techEn" maxlength="240"></label>
+        <label><span>Teknisk betegnelse på dansk</span><input data-field="techDa" maxlength="240"></label>
+        <label><span>Teknisk betegnelse på engelsk</span><input data-field="techEn" maxlength="240"></label>
       </div>
+      <label class="fireworks" hidden>Fyrværkerireference (fx DK/…)<input data-field="firework" maxlength="160"></label>
       <div class="columns variable" hidden>
         <label>Hoved- og sekundærfare, fx 3 (8)<input data-field="hazards" maxlength="50"></label>
       </div>
@@ -118,7 +119,7 @@
       </div>
       <div class="amounts">
         <label>Antal kolli<input data-field="count" type="number" min="1" step="1" inputmode="numeric"></label>
-        <label>Emballage<input data-field="pack" list="packaging" maxlength="100" placeholder="Vælg eller indtast"></label>
+        <label>Emballage<input data-field="pack" list="packaging-single" maxlength="100" placeholder="Vælg eller indtast"></label>
         <label>Mængde<input data-field="amount" type="number" min="0" step="any" inputmode="decimal"></label>
         <label>Enhed<select data-field="unit" aria-label="Enhed"><option>kg</option><option>L</option></select></label>
         <label class="nem" hidden>NEM (kg)<input data-field="nem" type="number" min="0" step="any" inputmode="decimal"></label>
@@ -131,18 +132,19 @@
         <label>Rumfang (m³)<input data-field="volume" type="number" min="0" step="any"></label>
         <label>Flammepunkt (°C, lukket kop)<input data-field="flashpoint" type="number" step="any"></label>
         <label>EmS<input data-field="ems" maxlength="40"></label>
-        <label class="check"><input data-field="marine" type="checkbox"> Marine pollutant</label>
+        <label class="check"><input data-field="marine" type="checkbox"> Miljøfarligt efter IMDG <i>(Marine pollutant)</i></label>
       </div>
       <div class="checks">
         <label class="check"><input data-field="waste" type="checkbox"> Affald</label>
         <label class="check"><input data-field="env" type="checkbox"> Miljøfarligt</label>
         <label class="check"><input data-field="empty" type="checkbox"> Tom, urenset</label>
         <label class="check"><input data-field="lq" type="checkbox"> Begrænset mængde (LQ)</label>
-        <label class="check"><input data-field="bulk" type="checkbox"> Tank eller bulk</label>
+        <label class="check" hidden><input data-field="bulk" type="checkbox"><span>Tank eller bulk</span></label>
         <label class="check"><input data-field="together" type="checkbox"> Sammenpakket med foregående</label>
       </div>
     </article>
   </template>
-  <datalist id="packaging"></datalist>
+  <datalist id="packaging-single"></datalist>
+  <datalist id="packaging-many"></datalist>
 </body>
 </html>

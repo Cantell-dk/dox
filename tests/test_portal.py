@@ -144,6 +144,20 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn(marker.encode(), self.fetch(admin, f"/editor?history={document_id}")[1])
         self.assertIn(marker.encode(), self.fetch(admin, "/editor")[1])
 
+        updated_entry = {**history_entry, "name": "Opdateret.pdf", "mode": "adr",
+                         "snapshot": json.dumps({"sender": "Ny afsender"})}
+        self.assertEqual(self.fetch(admin, "/api/documents", updated_entry)[0], 200)
+        saved = json.loads(self.fetch(admin, "/api/documents")[1])["documents"]
+        self.assertEqual([(doc["id"], doc["name"], doc["mode"]) for doc in saved],
+                         [(document_id, "Opdateret.pdf", "adr")])
+        self.assertIn(b"Ny afsender", self.fetch(admin, f"/editor?history={document_id}")[1])
+        self.assertEqual(self.fetch(user, "/api/documents/delete", {"id": document_id})[0], 200)
+        self.assertEqual(self.fetch(admin, f"/api/documents/{document_id}/pdf")[0], 200)
+        self.assertEqual(self.fetch(admin, "/api/documents/delete", {"id": document_id})[0], 200)
+        self.assertEqual(self.fetch(admin, f"/api/documents/{document_id}/pdf")[0], 404)
+        self.assertEqual(self.fetch(admin, f"/editor?history={document_id}")[0], 404)
+        self.assertEqual(json.loads(self.fetch(admin, "/api/documents")[1])["documents"], [])
+
         users = json.loads(self.fetch(admin, "/api/users")[1])["users"]
         target = next(row["id"] for row in users if row["email"] == account["email"])
         self.assertEqual(self.fetch(admin, "/api/users", {

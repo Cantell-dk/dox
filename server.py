@@ -278,7 +278,9 @@ class Handler(BaseHTTPRequestHandler):
                     html = (ROOT / "public/road.html").read_text(encoding="utf-8")
                     catalog = (ROOT / f"catalog-{ADR_DRAFT_SLOT}.json").read_text(encoding="utf-8")
                     html = html.replace("__CANTELL_CATALOG__", catalog.replace("<", "\\u003c"))
-                    bootstrap = {"draft": draft, "previousMultimodal": previous_multimodal}
+                    imdg = (ROOT / "imdg-defaults.json").read_text(encoding="utf-8")
+                    html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
+                    bootstrap = {"draft": draft, "historyId": history_id, "previousMultimodal": previous_multimodal}
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if slot != "multimodal":
@@ -332,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.save_draft(db, user["id"], data)
             elif path == "/api/documents":
                 self.save_document(db, user["id"], data)
+            elif path == "/api/documents/delete":
+                self.delete_document(db, user["id"], data.get("id"))
             elif path == "/api/users":
                 if user["role"] != "admin":
                     return self.json(403, {"error": "Kræver administratoradgang."})
@@ -410,9 +414,19 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("PDF-filen kunne ikke gemmes.")
         db.execute(
             "INSERT INTO documents (user_id,id,name,mode,created,snapshot,pdf) VALUES (?,?,?,?,?,?,?) "
-            "ON CONFLICT (user_id,id) DO NOTHING",
+            "ON CONFLICT (user_id,id) DO UPDATE SET name=excluded.name, mode=excluded.mode, "
+            "created=excluded.created, snapshot=excluded.snapshot, pdf=excluded.pdf",
             (user_id, document_id, name, mode, int(time.time()), snapshot, pdf),
         )
+
+        db.execute("DELETE FROM drafts WHERE user_id=? AND slot=?", (user_id, "history:" + document_id))
+
+    @staticmethod
+    def delete_document(db, user_id, document_id):
+        if not isinstance(document_id, str) or not DOCUMENT_ID.fullmatch(document_id):
+            raise ValueError("Ugyldigt transportdokument.")
+        db.execute("DELETE FROM drafts WHERE user_id=? AND slot=?", (user_id, "history:" + document_id))
+        db.execute("DELETE FROM documents WHERE user_id=? AND id=?", (user_id, document_id))
 
     @staticmethod
     def read_draft(db, user_id, slot):
