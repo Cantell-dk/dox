@@ -1,6 +1,8 @@
 """Tests against the real HTTP entry points and the bundled ADR tables."""
 from http.cookiejar import CookieJar
+import base64
 import json
+import os
 from pathlib import Path
 import secrets
 import socket
@@ -9,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
@@ -22,6 +25,13 @@ class PortalTest(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         cls.addClassCleanup(setattr, server, "DATA", server.DATA)
         server.DATA = Path(temp.name)
+        database_url = os.environ.get("CANTELL_TEST_DATABASE_URL", "")
+        env = patch.dict(os.environ, {"CANTELL_DATABASE_URL": database_url})
+        env.start()
+        cls.enterClassContext(patch.dict(os.environ, {"CANTELL_POLICE_PRODUCTS": json.dumps([
+            {"name": "Eksempel til Politi-profil", "classification": "1203-1", "packaging": "Papkasse(r)"}
+        ])}))
+        cls.addClassCleanup(env.stop)
         server.init_db()
         cls.admin_password = secrets.token_urlsafe(24)
         with server.database() as db:
@@ -33,14 +43,19 @@ class PortalTest(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         cls.origin = f"http://127.0.0.1:{port}"
-        import os
+        cls.port = port
+        cls.start_portal()
+
+    @classmethod
+    def start_portal(cls):
         process = subprocess.Popen(
-            [sys.executable, str(server.ROOT / "server.py"), "--port", str(port),
+            [sys.executable, str(server.ROOT / "server.py"), "--port", str(cls.port),
              "--origin", cls.origin],
-            env={**os.environ, "CANTELL_DATA_DIR": temp.name},
+            env={**os.environ, "CANTELL_DATA_DIR": str(server.DATA)},
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         cls.addClassCleanup(cls.stop, process)
+        cls.process = process
         for _ in range(40):
             if process.poll() is not None:
                 raise RuntimeError("Portalen stoppede under opstart.")
@@ -82,6 +97,84 @@ class PortalTest(unittest.TestCase):
         return self.fetch(browser, "/api/login",
                           {"email": "admin@example.com", "password": self.admin_password})
 
+    def test_shared_product_list(self):
+        admin, anonymous = self.browser(), self.browser()
+        self.assertEqual(self.fetch(anonymous, "/api/products")[0], 401)
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        product = {"action": "create", "name": "Eksempelvæske", "classification": "1203-1",
+                   "packaging": "Papkasse(r)", "net": "2,5", "gross": "3", "environmental": True}
+        self.assertEqual(self.fetch(admin, "/api/products", {**product, "classification": "missing"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", {**product, "packaging": "missing"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", product)[0], 200)
+        self.assertEqual(self.fetch(admin, "/api/products", {**product, "name": "EKSEMPELVÆSKE"})[0], 400)
+        saved = json.loads(self.fetch(admin, "/api/products")[1])["products"][0]
+        self.assertEqual(saved["classification"], "1203-1")
+        self.assertEqual(saved["packaging"], "Papkasse(r)")
+        self.assertEqual((saved["net"], saved["gross"], saved["environmental"]), ("2.5", "3", True))
+        self.assertEqual(self.fetch(admin, "/api/products", {**saved, "action": "update", "gross": "2"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", {**saved, "action": "update", "nem": "1"})[0], 400)
+        fireworks = {**saved, "action": "update", "classification": "0336-1", "nemFactor": "0.25",
+                     "firework": "DK/DEMO1234"}
+        self.assertEqual(self.fetch(admin, "/api/products", {**fireworks, "nem": "1"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", {**fireworks, "nemFactor": "2"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", fireworks)[0], 200)
+        updated = json.loads(self.fetch(admin, "/api/products")[1])["products"][0]
+        self.assertEqual((updated["nemFactor"], updated["firework"]), ("0.25", "DK/DEMO1234"))
+        fixed = {**fireworks, "nemFactor": "", "nem": "0.75"}
+        self.assertEqual(self.fetch(admin, "/api/products", fixed)[0], 200)
+        updated = json.loads(self.fetch(admin, "/api/products")[1])["products"][0]
+        self.assertEqual((updated["nem"], updated["nemFactor"]), ("0.75", ""))
+        self.assertIn("Eksempelvæske".encode(), self.fetch(admin, "/editor")[1])
+        self.assertEqual(self.fetch(admin, "/api/products", {**saved, "action": "update", "name": "Nyt navn"})[0], 200)
+        self.assertIn(b"Nyt navn", self.fetch(admin, "/editor")[1])
+        self.assertEqual(self.fetch(admin, "/api/products", {"action": "delete", "id": saved["id"]})[0], 200)
+        self.assertEqual(json.loads(self.fetch(admin, "/api/products")[1])["products"], [])
+
+    def test_danish_draft_names(self):
+        admin = self.browser()
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        rows = {row["id"]: row for row in json.loads(self.fetch(admin, "/api/catalog")[1])}
+        self.assertEqual(len(rows), 2944)
+        self.assertEqual(rows["3358-1"]["names"][1][0], "VARMEAGGREGATER")
+        self.assertIn("partikler som kan indåndes", rows["2862-2"]["da"])
+        self.assertTrue(rows["3560-1"]["names"][0][0].startswith("TETRAMETHYLAMMONIUM"))
+        self.assertIn(b"VARMEAGGREGATER", self.fetch(admin, "/editor")[1])
+
+    def test_police_profile_scopes_presets_and_keeps_shared_products(self):
+        admin, user, standard = self.browser(), self.browser(), self.browser()
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        marker = "Eksempel til Politi-profil"
+        ordinary = {"action": "create", "role": "user", "name": "Standardbruger", "password": secrets.token_urlsafe(24)}
+        police = {**ordinary, "name": "Profilbruger", "email": "profil@example.com", "police": True}
+        standard_data = {**ordinary, "email": "standardprofile@example.com"}
+        for data, browser in ((police, user), (standard_data, standard)):
+            self.assertEqual(self.fetch(admin, "/api/users", data)[0], 200)
+            self.assertEqual(self.fetch(browser, "/api/login",
+                                        {key: data[key] for key in ("email", "password")})[0], 200)
+        users = json.loads(self.fetch(admin, "/api/users")[1])["users"]
+        target = next(item for item in users if item["email"] == police["email"])
+        self.assertTrue(target["police"])
+        self.assertEqual(self.fetch(user, "/api/users",
+                                   {"action": "police", "id": target["id"], "police": False})[0], 403)
+
+        shared = {"action": "create", "name": "Fælles eksempel", "classification": "1648-1", "packaging": ""}
+        self.assertEqual(self.fetch(admin, "/api/products", shared)[0], 200)
+        products = json.loads(self.fetch(user, "/api/products")[1])["products"]
+        self.assertEqual([item["name"] for item in products], [marker, shared["name"]])
+        self.assertIn(marker.encode(), self.fetch(user, "/editor")[1])
+        self.assertNotIn(marker.encode(), self.fetch(standard, "/editor")[1])
+        self.assertNotIn(marker.encode(), self.fetch(standard, "/api/products")[1])
+        self.assertEqual(self.fetch(user, "/api/products", {"action": "delete", "id": products[0]["id"]})[0], 400)
+
+        self.assertEqual(self.fetch(admin, "/api/users",
+                                   {"action": "police", "id": target["id"], "police": False})[0], 200)
+        self.assertNotIn(marker.encode(), self.fetch(user, "/api/products")[1])
+        self.assertEqual(self.fetch(admin, "/api/users",
+                                   {"action": "police", "id": target["id"], "police": True})[0], 200)
+        self.assertIn(marker.encode(), self.fetch(user, "/api/products")[1])
+        self.assertEqual(self.fetch(admin, "/api/products",
+                                   {"action": "delete", "id": products[1]["id"]})[0], 200)
+
     def test_account_roles_and_draft_isolation(self):
         admin, user = self.browser(), self.browser()
         self.assertEqual(self.fetch(user, "/editor?version=2027")[0], 401)
@@ -94,6 +187,7 @@ class PortalTest(unittest.TestCase):
         account = {"action": "create", "role": "user", "name": "Testbruger",
                    "email": "user@example.com", "password": password}
         self.assertEqual(self.fetch(admin, "/api/users", account)[0], 200)
+        self.assertEqual(self.fetch(admin, "/api/users", account)[0], 400)
         self.assertEqual(self.fetch(user, "/api/login",
                                    {"email": account["email"], "password": password})[0], 200)
         self.assertEqual(self.fetch(user, "/api/users")[0], 403)
@@ -102,8 +196,48 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.fetch(admin, "/api/draft", {
             "slot": "2027", "changes": [["roadDocument", marker]],
         })[0], 200)
+        self.stop(self.process)
+        type(self).start_portal()
         self.assertIn(marker.encode(), self.fetch(admin, "/editor?version=2027")[1])
+        fresh_admin = self.browser()
+        self.assertEqual(self.login_admin(fresh_admin)[0], 200)
         self.assertNotIn(marker.encode(), self.fetch(user, "/editor?version=2027")[1])
+
+        document_id = secrets.token_hex(16)
+        sample_pdf = b"%PDF-1.4\n%%EOF\n"
+        history_entry = {"id": document_id, "name": "Transportdokument.pdf", "mode": "multimodal",
+                         "pdf": base64.b64encode(sample_pdf).decode(), "snapshot": json.dumps({"sender": marker})}
+        self.assertEqual(self.fetch(admin, "/api/documents", history_entry)[0], 200)
+        self.assertEqual(self.fetch(admin, "/api/documents", history_entry)[0], 200)
+        self.stop(self.process)
+        type(self).start_portal()
+        history = json.loads(self.fetch(admin, "/api/documents")[1])
+        self.assertEqual([doc["id"] for doc in history["documents"]], [document_id])
+        status, body, headers = self.fetch(admin, f"/api/documents/{document_id}/pdf")
+        self.assertEqual((status, body), (200, sample_pdf))
+        self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
+        self.assertEqual(json.loads(self.fetch(user, "/api/documents")[1])["documents"], [])
+        self.assertEqual(self.fetch(user, f"/api/documents/{document_id}/pdf")[0], 404)
+        self.assertEqual(self.fetch(user, f"/editor?history={document_id}")[0], 404)
+        self.assertIn(marker.encode(), self.fetch(admin, f"/editor?history={document_id}")[1])
+        self.assertEqual(self.fetch(admin, "/api/draft", {"slot": "adr", "historyId": document_id,
+                         "changes": [["roadDocument", "{}"]]} )[0], 200)
+        self.assertNotIn(marker.encode(), self.fetch(admin, f"/editor?history={document_id}")[1])
+        self.assertIn(marker.encode(), self.fetch(admin, "/editor")[1])
+
+        updated_entry = {**history_entry, "name": "Opdateret.pdf", "mode": "adr",
+                         "snapshot": json.dumps({"sender": "Ny afsender"})}
+        self.assertEqual(self.fetch(admin, "/api/documents", updated_entry)[0], 200)
+        saved = json.loads(self.fetch(admin, "/api/documents")[1])["documents"]
+        self.assertEqual([(doc["id"], doc["name"], doc["mode"]) for doc in saved],
+                         [(document_id, "Opdateret.pdf", "adr")])
+        self.assertIn(b"Ny afsender", self.fetch(admin, f"/editor?history={document_id}")[1])
+        self.assertEqual(self.fetch(user, "/api/documents/delete", {"id": document_id})[0], 200)
+        self.assertEqual(self.fetch(admin, f"/api/documents/{document_id}/pdf")[0], 200)
+        self.assertEqual(self.fetch(admin, "/api/documents/delete", {"id": document_id})[0], 200)
+        self.assertEqual(self.fetch(admin, f"/api/documents/{document_id}/pdf")[0], 404)
+        self.assertEqual(self.fetch(admin, f"/editor?history={document_id}")[0], 404)
+        self.assertEqual(json.loads(self.fetch(admin, "/api/documents")[1])["documents"], [])
 
         users = json.loads(self.fetch(admin, "/api/users")[1])["users"]
         target = next(row["id"] for row in users if row["email"] == account["email"])
@@ -115,12 +249,13 @@ class PortalTest(unittest.TestCase):
     def test_adr_catalog(self):
         browser = self.browser()
         self.assertEqual(self.login_admin(browser)[0], 200)
-        for year, count in (("2025", 2939), ("2027", 2944)):
-            status, body, _ = self.fetch(browser, "/api/catalog?version=" + year)
-            self.assertEqual(status, 200)
-            rows = json.loads(body)
-            self.assertEqual(len(rows), count)
-            self.assertEqual(len({row["id"] for row in rows}), count)
+        status, body, _ = self.fetch(browser, "/api/catalog")
+        self.assertEqual(status, 200)
+        rows = json.loads(body)
+        self.assertEqual(len(rows), 2944)
+        self.assertEqual(len({row["id"] for row in rows}), 2944)
+        for endpoint in ("/api/catalog", "/editor"):
+            self.assertEqual(self.fetch(browser, endpoint + "?version=2025")[0], 400)
         numbers = {row["un"] for row in rows}
         self.assertTrue({"3561", "3562", "3563", "3564"}.issubset(numbers))
         self.assertNotIn("2941", numbers)

@@ -1,6 +1,6 @@
 # Cantell Dox
 
-En dansk portal til ADR-stofopslag og transportdokumenter med egne brugerkonti. Portalen bruger en Python-server og en lokal SQLite-database. Ved lokal brug kræver den Python 3.11 eller nyere og en almindelig browser. JavaScript-biblioteker og billedfiler følger med pakken.
+En dansk portal til ADR-stofopslag og transportdokumenter med egne brugerkonti. Portalen bruger en Python-server med SQLite til lokal brug og PostgreSQL til cloudhosting. Ved lokal brug kræver den Python 3.11 eller nyere og en almindelig browser. JavaScript-biblioteker og billedfiler følger med pakken.
 
 ## Start på Windows
 
@@ -27,6 +27,30 @@ docker compose up -d
 
 Til drift med HTTPS kan `CANTELL_ORIGIN` sættes til portalens eksterne adresse, fx `https://dox.eksempel.dk`. Lad en HTTPS-proxy på værten videresende til `127.0.0.1:8000`. På en containerplatform bruges port 8000 og et vedvarende, privat drev til `/var/lib/cantell-dox`. Giv procesbruger 10001 skriverettighed til drevet. Kør én app-instans pr. SQLite-database.
 
+## Azure Container Apps
+
+Brug en dedikeret PostgreSQL-database og TLS med certifikat- og
+værtsnavnekontrol (`sslmode=verify-full`). Med en brugertildelt administreret
+Azure-identitet angives dens klient-id i `CANTELL_DATABASE_AZURE_CLIENT_ID`.
+Angiv databaseværten, databasen og PostgreSQL-rollen i `CANTELL_DATABASE_URL`.
+Appen henter selv et Microsoft Entra-token. Rollen skal have adgang til appens
+database og skema. Ved adgangskodebaseret autentificering gemmes
+forbindelsesstrengen som en Azure-hemmelighed.
+
+Angiv portalens HTTPS-adresse med `--origin`, og brug port 8000. Portalen
+opretter tabellerne ved opstart og gemmer konti, sessioner, kladder og adressebog
+i databasen.
+
+Når den nye database er tilsluttet, køres følgende i appens konsol for at
+oprette den første administrator med en selvvalgt adgangskode:
+
+```sh
+python server.py --init-admin cantell@cantell.dk
+```
+
+En eksisterende SQLite-database flyttes ikke automatisk til PostgreSQL.
+Behold den oprindelige database, hvis den indeholder konti eller kladder.
+
 ## GitHub
 
 Opret et tomt, privat repository på GitHub, og kør følgende fra den udpakkede projektmappe. Erstat URL’en med din repository-adresse.
@@ -43,15 +67,23 @@ GitHub Actions kører tests ved push og pull requests. Kontrollér lokalt med `p
 
 ## Transportdokument og adressebog
 
-Åbn **Transportdokument**, vælg ADR-udgave, og vælg en tabelpost på hver godslinje. Formularen gemmer en kladde pr. udgave på din konto. Adressebogen deles mellem dine kladder. Under **Stofliste** kan du søge på dansk og engelsk, filtrere på klasse og åbne den valgte post direkte i dokumentet.
+Åbn **Transportdokument**, og skift mellem ADR og Multimodal øverst i editoren. Adresser, godslinjer og udsteder deles. Skiftet viser eller skjuler de ekstra felter til multimodal transport uden at fjerne deres værdier. En tidligere separat multimodal kladde kan indlæses fra editoren.
+
+Når en PDF genereres, gemmes PDF-filen og transportdataene i kontoens historik på **Oversigt**. **Genåbn** åbner en redigerbar kopi af det genererede dokument uden at overskrive den aktuelle kladde.
 
 **Importér JSON** kan åbne en vejtransportkladde eksporteret fra den oprindelige HTML. Poster med tvetydige eller ændrede godsbetegnelser skal vælges igen. Gamle kladder og adresser i den oprindelige browsers lokale lager overføres ikke automatisk. PDF'en indeholder de indtastede oplysninger og de valgte tabeldata. Forsendelsesspecifikke erklæringer og særbestemmelser angives i **Øvrige oplysninger**. Vælg kun frimængdeberegningen, når mængderne er angivet efter ADR 1.1.3.6.3. Formularen anvender faktor 50 for transportkategori 1 som standard i ADR 2027 og kan anvende overgangsbestemmelsen i 1.6.1.61, når den vælges.
 
-Den multimodale formular kan stadig åbnes og eksporteres. Den bruger stofdata fra den oprindelige HTML. Ved en konkret søforsendelse skal oplysningerne kontrolleres mod den relevante IMDG-udgave.
+Det fælles stofopslag bruger ADR. Det multimodale dokument henter EmS fra stofopslaget. Formularen markerer angivne marine pollutants og viser mulighederne for tank og bulk fra IMDG-kodens Dangerous Goods List ([MSC.556(108), ændring 42‑24](https://wwwcdn.imo.org/localresources/en/KnowledgeCentre/IndexofIMOResolutions/MSCResolutions/MSC.556%28108%29.pdf)). `imdg-defaults.json` grupperer ADR-posternes ID'er efter EmS-kode og oplysninger om marine pollutant (1), tank (2) og bulk (4). Oplysninger udelades, hvis matchende IMDG-poster er uenige. Blandinger og konkrete transportbetingelser kan kræve en særskilt vurdering.
+
+Produktlisten deles af portalens brugerkonti. Hvert produkt knyttes til en post i ADR-stoflisten og kan få standardemballage, en miljøfaremarkering og standardvægte pr. kolli. For klasse 1 kan produktet have fast NEM pr. kolli eller en faktor, der ganges med godslinjens nettovægt. Fyrværkeriprodukter kan have en fast klassifikationsreference. Produktets standarder kopieres til godslinjen ved valg.
+
+En administrator kan slå **Politi-profil** til ved oprettelse eller fra brugerens profil i Administration. Profilen giver adgang til de konfigurerede standardprodukter sammen med de fælles produkter. Sæt `CANTELL_POLICE_PRODUCTS` til en JSON-liste på serveren. Hver post har et `name`, et `classification`-ID fra stoflisten og et `packaging`-valg fra `packaging.json` eller en tom streng. De valgfri felter er `environmental`, `nameIndex`, `techDa`, `techEn`, `note` og `special376`. Brug en hemmelighed i Azure Container Apps til listen.
+
+Frimængdeberegningen medtages automatisk, når transporten kan beregnes efter ADR 1.1.3.6 og holder sig inden for grænsen. Historikken gemmer PDF'en, når brugeren vælger **Download PDF**. Gentagne downloads fra samme transport erstatter PDF og oplysninger i den eksisterende post. Ryd kladden for at starte en ny transport.
 
 ## Datagrundlag
 
-ADR 2025 er bygget fra dansk og engelsk tabel A i kapitel 3.2. ADR 2027 indeholder ændringerne fra UNECE-dokumenterne ECE/TRANS/WP.15/274, Corr.1, Add.1 og Add.1/Corr.1. Ændringerne til tabel A omfatter fire nye UN-numre, to nye varianter ved eksisterende UN-numre og sletning af UN 2941. ADR 2027-listen indeholder 2.944 tabelposter, hvor varianter tælles separat. Nye eller ændrede danske betegnelser er arbejdsoversættelser. Kontrollér dem mod den danske udgave, når den officielle ordlyd skal bruges.
+ADR 2025 er bygget fra dansk og engelsk tabel A i kapitel 3.2. ADR 2027 indeholder ændringerne fra UNECE-dokumenterne ECE/TRANS/WP.15/274, Corr.1, Add.1 og Add.1/Corr.1. Ændringerne til tabel A omfatter fire nye UN-numre, to nye varianter ved eksisterende UN-numre og sletning af UN 2941. ADR 2027-listen indeholder 2.944 tabelposter, hvor varianter tælles separat. De danske betegnelser og beskrivelser er afstemt mod tabel A i det danske udkast. De fem forskelle i ordlyd indlæses fra `catalog-da-draft.json`. Posternes ID’er og rækkefølgen af betegnelsesvalg bevares for gemte dokumenter.
 
 - [Dansk ADR 2025 fra Færdselsstyrelsen og Beredskabsstyrelsen](https://www.brs.dk/da/nyheder-og-publikationer/publikationer2/alle-publikationer/2024/adr-konventionen---2025-udgaven/)
 - [Engelsk ADR 2025, rettelsesblade og ændringer til ADR 2027 hos UNECE](https://unece.org/adr-2025-files)

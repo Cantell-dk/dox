@@ -9,7 +9,9 @@ RUN groupadd --system --gid 10001 dox \
     && install -d -o dox -g dox -m 0700 /var/lib/cantell-dox
 
 WORKDIR /app
-COPY server.py catalog-2025.json catalog-2027.json ./
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY server.py catalog-2027.json catalog-da-draft.json imdg-defaults.json packaging.json ./
 COPY public ./public
 COPY licenses ./licenses
 

@@ -3,17 +3,22 @@
 const app = document.querySelector("#app");
 const modal = document.querySelector("#modal");
 const query = new URLSearchParams(location.search);
-const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Copenhagen"}).format(new Date());
-const currentVersion = today < "2027-01-01" ? "2025" : "2027";
-const version = ["2025", "2027", "multimodal"].includes(query.get("version")) ? query.get("version") :
-  (location.pathname === "/dokument" ? currentVersion : "2027");
+
 const clean = value => String(value ?? "").replace(/[&<>"']/g, ch =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[ch]));
 const fold = value => String(value).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-const brand = '<a class="brand" href="/" aria-label="Cantell Dox, forside"><img src="/assets/logo.png" alt="Cantell, Part of Presto Group"><span>Dox</span></a>';
+const brand = '<a class="brand" href="/" aria-label="Cantell Dox, forside"><img src="/assets/logo-dark.webp" alt="Cantell, Part of Presto Group"><span>Dox</span></a>';
+const tagline = "Lav transportdokumenter · Gem transportdokumentation · Opslag i stoflisten";
 const adrSource = 'https://unece.org/adr-2025-files';
 const dnaSource = 'https://www.brs.dk/da/nyheder-og-publikationer/publikationer2/alle-publikationer/2024/adr-konventionen---2025-udgaven/';
 let currentUser, toastTimer, displayUrl;
+let previewUrls = [];
+function releasePreview() {
+  if (displayUrl) URL.revokeObjectURL(displayUrl);
+  displayUrl = undefined;
+  for (const url of previewUrls) URL.revokeObjectURL(url);
+  previewUrls = [];
+}
 let flushEditor = async () => {};
 
 async function api(url, data) {
@@ -53,8 +58,7 @@ function bindForm(form, submit) {
 }
 
 function openModal(title, content, preview = false) {
-  if (displayUrl) URL.revokeObjectURL(displayUrl);
-  displayUrl = undefined;
+  releasePreview();
   modal.classList.toggle("preview", preview);
   modal.innerHTML = `<header class="dialog-head"><h2 id="modal-title">${clean(title)}</h2>
     <button class="button secondary small" type="button" aria-label="Luk vindue">Luk</button></header>${content}`;
@@ -62,8 +66,7 @@ function openModal(title, content, preview = false) {
   if (!modal.open) modal.showModal();
 }
 modal.addEventListener("close", () => {
-  if (displayUrl) URL.revokeObjectURL(displayUrl);
-  displayUrl = undefined;
+  releasePreview();
   modal.replaceChildren();
 });
 
@@ -71,10 +74,8 @@ function showLogin() {
   app.innerHTML = `<main class="login">
     <section class="login-hero">
       <div>${brand}</div>
-      <div class="hero-copy"><span class="eyebrow">Cantells transportportal</span>
-        <h1>Cantell Dox</h1>
-        <p>Slå stoffer op, udarbejd transportdokumenter og hent dem som PDF.</p></div>
-      <p class="hero-footer">Transportdokumenter · ADR-stofopslag · Adressebog</p>
+      <div class="hero-copy"><h1>Cantell Dox</h1>
+        <p>${tagline}</p></div>
     </section>
     <section class="login-right" aria-labelledby="login-title">
       <div class="login-panel">
@@ -118,12 +119,12 @@ function icon(name) {
 }
 
 function shell(content, editor = false) {
-  const nav = [["/", "Oversigt"], ["/dokument", "Transportdokument"], ["/stoffer", "Stofliste"]];
+  const nav = [["/", "Oversigt"], ["/dokument", "Transportdokument"], ["/stoffer", "Stofliste"], ["/produkter", "Produktliste"]];
   if (currentUser.role === "admin") nav.push(["/administration", "Administration"]);
   const initials = currentUser.name.trim().split(/\s+/).slice(0,2).map(name => [...name][0]).join("").toUpperCase();
   app.innerHTML = `<header class="topbar"><div class="topbar-inner">${brand}
     <nav class="nav" aria-label="Hovedmenu">${nav.map(([href,label]) =>
-      `<a href="${href}${href === "/dokument" ? `?version=${currentVersion}` : ""}" ${location.pathname === href ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+      `<a href="${href}" ${location.pathname === href ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
     <details class="account"><summary aria-label="Min konto"><span class="avatar">${clean(initials)}</span><span class="account-name">${clean(currentUser.name)}</span></summary>
       <div class="account-menu"><p>${clean(currentUser.email)}</p><button class="button secondary small" id="account-password">Skift adgangskode</button>
       <button class="button secondary small" id="logout">Log ud</button></div></details>
@@ -154,44 +155,149 @@ function shell(content, editor = false) {
   });
 }
 
-function home() {
-  const cards = [
-    ["file","Transportdokument","Udfyld et dokument til vejtransport. Gem kladden og hent den færdige PDF.",`/dokument?version=${currentVersion}`,"Åbn dokument"],
-    ["search","ADR-stofliste","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
-    ["ship","Multimodalt dokument","Åbn den oprindelige multimodale formular til søtransport.","/dokument?version=multimodal","Åbn formular"]
-  ];
-  shell(`<section class="dash-hero"><div><p class="eyebrow">Vejtransport af farligt gods</p><h1>Cantell Dox</h1>
-    <p>Transportdokumenter, stofopslag og gemte adresser.</p><a class="button" href="/dokument?version=${currentVersion}">Åbn transportdokument</a></div>
-    <div class="adr-sign" aria-hidden="true"><div>ADR<small>2027</small></div></div></section>
-    <section class="cards" aria-label="Værktøjer">${cards.map(([symbol,title,desc,href,label]) =>
-      `<article class="card">${icon(symbol)}<h2>${title}</h2><p class="muted">${desc}</p><a class="button subtle" href="${href}">${label}</a></article>`).join("")}</section>
-    <p class="note"><strong>ADR 2027</strong> træder i kraft 1. januar 2027. ADR 2025 kan som hovedregel anvendes til og med 30. juni 2027.</p>`);
+function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
+  openModal("Gennemse transportdokument", `
+    <div class="modal-actions preview-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
+    <a class="button" download="${clean(name)}">Download PDF</a></div>
+    ${pages.length ? '<div class="pdf-preview-pages" aria-label="Forhåndsvisning af PDF"></div>' :
+      '<iframe title="Forhåndsvisning af PDF"></iframe>'}`, true);
+  displayUrl = URL.createObjectURL(blob);
+  if (pages.length) {
+    const preview = modal.querySelector(".pdf-preview-pages");
+    pages.forEach((page,index) => {
+      const image = document.createElement("img");
+      image.alt = `PDF · Side ${index+1} af ${pages.length}`;
+      image.src = URL.createObjectURL(page);
+      previewUrls.push(image.src);
+      preview.append(image);
+    });
+  } else modal.querySelector("iframe").src = previewUrl || displayUrl;
+  modal.querySelector("#open-pdf").href = previewUrl || displayUrl;
+  const download = modal.querySelector("[download]");
+  download.href = displayUrl;
+  if (onDownload) download.addEventListener("click", onDownload);
 }
 
-function selector(path, multimodal = false) {
-  const options = multimodal ? ["2025","2027","multimodal"] : ["2025","2027"];
-  return `<nav class="segment" aria-label="Vælg udgave">${options.map(option =>
-    `<a href="${path}?version=${option}" aria-current="${version === option}">${option === "multimodal" ? "Multimodal" : "ADR " + option}</a>`).join("")}</nav>`;
+function readPdf(blob) {
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => resolve(reader.result.split(",")[1]));
+    reader.addEventListener("error", () => reject(new Error("PDF-filen kunne ikke læses.")));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function documentHistory() {
+  const panel = document.querySelector("#documents");
+  const list = panel.querySelector("tbody");
+  const status = panel.querySelector("[role=status]");
+  const date = new Intl.DateTimeFormat("da-DK",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Copenhagen"});
+  const previous = panel.querySelector("#history-prev");
+  const next = panel.querySelector("#history-next");
+  let page = 1;
+  let documents = [];
+  async function load() {
+    previous.disabled = true;
+    next.disabled = true;
+    try {
+      const result = await api("/api/documents?page=" + page);
+      documents = result.documents;
+      if (!documents.length && page > 1) {page--; return load();}
+      list.innerHTML = documents.map(doc => {
+        const mode = doc.mode === "multimodal" ? "Multimodal" : "ADR";
+        const id = encodeURIComponent(doc.id);
+        return `<tr><td>${clean(doc.name.replace(/\.pdf$/i,""))}</td><td>${mode}</td>
+          <td>${date.format(doc.created * 1000)}</td><td><div class="history-actions">
+          <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
+          <a class="button secondary small" href="/dokument?history=${id}${doc.mode === "multimodal" ? "&amp;version=multimodal" : ""}">Genåbn</a>
+          <button type="button" class="button secondary small" data-delete="${id}">Slet</button>
+          </div></td></tr>`;
+      }).join("");
+      panel.querySelector(".table-wrap").hidden = !documents.length;
+      status.textContent = documents.length ? "Side " + page : "Du har endnu ikke downloadet transportdokumenter.";
+      next.disabled = !result.more;
+    } catch (error) {
+      status.textContent = error.message;
+    } finally { previous.disabled = page === 1; }
+  }
+  previous.addEventListener("click", () => {page--; load();});
+  next.addEventListener("click", () => {page++; load();});
+  list.addEventListener("click", async event => {
+    const button = event.target.closest("button[data-pdf],button[data-delete]");
+    const doc = documents.find(entry => entry.id === (button?.dataset.pdf || button?.dataset.delete));
+    if (!doc) return;
+    if (button.dataset.delete && !confirm(`Vil du slette ${doc.name} fra historikken?`)) return;
+    button.disabled = true;
+    try {
+      if (button.dataset.delete) {
+        await api("/api/documents/delete", {id:doc.id});
+        await load();
+        notify("Dokumentet er slettet fra historikken.");
+        return;
+      }
+      const url = "/api/documents/" + encodeURIComponent(doc.id) + "/pdf";
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("PDF’en kunne ikke åbnes.");
+      previewPdf(await response.blob(), doc.name, url);
+    } catch (error) { notify(error.message); }
+    finally {button.disabled = false;}
+  });
+  load();
+}
+
+function home() {
+  const cards = [
+    ["file","Transportdokument","Udfyld én kladde til ADR eller multimodal transport, og hent den færdige PDF.","/dokument","Åbn dokument"],
+    ["search","Opslag i stoflisten","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
+  ];
+  shell(`<section class="dash-hero"><div><h1>Cantell Dox</h1>
+    <p>${tagline}</p></div>
+    <div class="adr-sign" aria-hidden="true"><div>ADR</div></div></section>
+    <section class="cards" aria-label="Værktøjer">${cards.map(([symbol,title,desc,href,label]) =>
+      `<article class="card">${icon(symbol)}<h2>${title}</h2><p class="muted">${desc}</p><a class="button subtle" href="${href}">${label}</a></article>`).join("")}</section>
+    <section class="surface history" id="documents" aria-labelledby="history-heading">
+      <h2 id="history-heading">Historik over genererede transportdokumenter</h2>
+      <div class="table-wrap" hidden><table class="data-table">
+        <thead><tr><th>Dokument</th><th>Type</th><th>Genereret</th><th>Handlinger</th></tr></thead><tbody></tbody>
+      </table></div>
+      <div class="table-foot"><span class="muted" role="status">Indlæser historik…</span>
+        <div class="pager"><button class="button secondary small" id="history-prev" disabled>Forrige</button>
+          <button class="button secondary small" id="history-next" disabled>Næste</button></div></div>
+    </section>`);
+  documentHistory();
 }
 
 function editor() {
-  const multimodal = version === "multimodal";
-  const note = multimodal
-    ? "Multimodal formular med den oprindelige stofliste. Bekræft godsbeskrivelsen og kravene i den relevante IMDG-udgave før brug."
-    : version === "2027"
-      ? "ADR 2027 gælder fra 1. januar 2027. Kontrollér forsendelsesspecifikke oplysninger og relevante særbestemmelser, før du udsteder dokumentet."
-      : "ADR 2025 kan som hovedregel anvendes til og med 30. juni 2027. Kontrollér forsendelsen mod den valgte regeludgave.";
-  shell(`<header class="intro"><p class="eyebrow">${multimodal ? "Søtransport" : "Vejtransport"}</p>
-    <h1>${multimodal ? "Multimodalt transportdokument" : "Transportdokument"}</h1>
-    <p class="muted">Udfyld kladden og gennemse PDF'en, før du downloader den.</p></header>
-    <div class="toolbar">${selector("/dokument", true)}<a class="button secondary" href="/stoffer?version=${multimodal ? "2027" : version}">Slå stof op</a></div>
-    <p class="note">${note}</p>
+  const historyId = query.get("history");
+  let historySave;
+  let mode = query.get("version") === "multimodal" ? "multimodal" : "adr";
+  shell(`<header class="intro"><h1>Transportdokument</h1>
+    <p class="muted">${historyId ? "Download PDF for at opdatere transportens post i historikken." : "Transportdokumentet gemmes i historikken, når du trykker Download PDF."}</p></header>
+    <div class="toolbar"><fieldset class="segment" id="document-mode">
+      <legend class="sr-only">Dokumenttype</legend>
+      <label><input type="radio" name="document-mode" value="adr" aria-label="ADR" title="ADR"> <span aria-hidden="true">🚛</span></label>
+      <label><input type="radio" name="document-mode" value="multimodal" aria-label="Multimodalt transportdokument" title="Multimodalt transportdokument"> <span aria-hidden="true">🚢</span></label>
+    </fieldset><a class="button secondary" href="/stoffer">Slå stof op</a></div>
     <p class="status" id="save-status" role="status">Indlæser kladde…</p>
     <iframe class="editor-frame" id="editor" title="Transportdokumentets felter" sandbox="allow-scripts allow-downloads allow-modals"></iframe>`, true);
 
   const frame = document.querySelector("#editor");
   const status = document.querySelector("#save-status");
-  let pending = [], timer, request, ready = false;
+  const modeControl = document.querySelector("#document-mode");
+  function paintMode() {
+    modeControl.querySelector(`input[value="${mode}"]`).checked = true;
+    frame.contentWindow?.postMessage({type:"cantell:mode",mode}, "*");
+  }
+  modeControl.addEventListener("change", event => {
+    mode = event.target.value;
+    if (mode === "multimodal") query.set("version", mode);
+    else query.delete("version");
+    const params = query.toString();
+    history.replaceState(null,"",location.pathname + (params ? "?" + params : ""));
+    paintMode();
+  });
+  paintMode();
+  let pending = [], timer, loadTimeout, request, ready = false;
   let reset = false;
   let renderRequest;
 
@@ -209,7 +315,7 @@ function editor() {
     pending = [];
     if (!batch.length) return;
     status.textContent = "Gemmer kladde…";
-    request = api("/api/draft", {slot:version, changes:batch});
+    request = api("/api/draft", {slot:"adr", changes:batch, historyId});
     try {
       await request;
       status.textContent = "Kladde gemt på din konto";
@@ -232,8 +338,16 @@ function editor() {
   };
   function startFrame(withSelection) {
     ready = false;
+    status.textContent = "Indlæser kladde…";
+    clearTimeout(loadTimeout);
+    loadTimeout = setTimeout(() => {
+      if (!ready) status.textContent = "Kladden kunne ikke indlæses. Genindlæs siden for at prøve igen.";
+    }, 12000);
     const pick = withSelection ? query.get("pick") : "";
-    frame.src = "/editor?version=" + version + (pick ? "&pick=" + encodeURIComponent(pick) : "");
+    const params = new URLSearchParams();
+    if (historyId) params.set("history",historyId);
+    if (pick) params.set("pick",pick);
+    frame.src = "/editor" + (params.size ? "?" + params : "");
   }
   addEventListener("message", event => {
     if (event.source !== frame.contentWindow || event.origin !== "null" || !event.data) return;
@@ -242,9 +356,11 @@ function editor() {
       frame.style.height = Math.min(8500, Math.max(680, message.height + 8)) + "px";
       if (!ready) {
         ready = true;
+        clearTimeout(loadTimeout);
+        paintMode();
         if (query.has("pick")) {
           query.delete("pick");
-          history.replaceState(null,"",location.pathname + "?" + query.toString());
+          history.replaceState(null,"",location.pathname + (query.size ? "?" + query.toString() : ""));
         }
         status.textContent = "Kladden gemmes automatisk på din konto";
       }
@@ -254,8 +370,10 @@ function editor() {
       clearTimeout(timer);
       timer = setTimeout(() => persist().catch(() => {}), reset ? 0 : 240);
     } else if (message.type === "cantell:render" && !renderRequest) {
-      if (message.design !== (multimodal ? "multimodal" : "road") ||
-          typeof message.html !== "string" || message.html.length > 3_000_000) {
+      if (!["road","multimodal"].includes(message.design) ||
+          typeof message.html !== "string" || message.html.length > 4_500_000 ||
+          typeof message.snapshot !== "string" || message.snapshot.length > 3_000_000 ||
+          !/^[a-f0-9]{32}$/.test(message.transportId)) {
         frame.contentWindow.postMessage({type:"cantell:pdf-result",error:"PDF-indholdet kunne ikke læses."},"*");
         return;
       }
@@ -264,7 +382,7 @@ function editor() {
       renderer.title = "PDF-rendering";
       renderer.setAttribute("aria-hidden","true");
       renderer.tabIndex = -1;
-      const id = Math.random().toString(36);
+      const id = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2,"0")).join("");
       const finish = error => {
         frame.contentWindow.postMessage({type:"cantell:pdf-result",error},"*");
         clearTimeout(renderRequest.timer);
@@ -272,7 +390,7 @@ function editor() {
         renderRequest = undefined;
       };
       renderRequest = {name:String(message.name || "Transportdokument.pdf").slice(0,200),
-        renderer,id,finish,timer:setTimeout(() => finish("PDF’en blev ikke oprettet inden for tidsgrænsen."),25000)};
+        renderer,id,finish,transportId:message.transportId,snapshot:message.snapshot,mode:message.design === "multimodal" ? "multimodal" : "adr",timer:setTimeout(() => finish("PDF’en blev ikke oprettet inden for tidsgrænsen."),25000)};
       renderer.addEventListener("load", () => {
         renderer.contentWindow.postMessage({type:"cantell:render",id,html:message.html,design:message.design},location.origin);
       },{once:true});
@@ -280,24 +398,32 @@ function editor() {
       document.body.append(renderer);
     }
   });
-  addEventListener("message", event => {
+  addEventListener("message", async event => {
     const message = event.data;
     const job = renderRequest;
     if (!job || event.origin !== location.origin || event.source !== job.renderer.contentWindow ||
         message?.type !== "cantell:render-result" || message.id !== job.id) return;
     if (!(message.blob instanceof Blob) || message.blob.type !== "application/pdf") {
-      job.finish("PDF’en kunne ikke oprettes.");
+      job.finish(typeof message.error === "string" ? message.error : "PDF’en kunne ikke oprettes.");
       return;
     }
-    openModal("Gennemse transportdokument", `<iframe title="Forhåndsvisning af PDF"></iframe>
-      <a class="button" download="${clean(job.name)}">Download PDF</a>`, true);
-    displayUrl = URL.createObjectURL(message.blob);
-    modal.querySelector("iframe").src = displayUrl;
-    modal.querySelector("a").href = displayUrl;
+    clearTimeout(job.timer);
+    const pages = Array.isArray(message.pages) ? message.pages.filter(page =>
+      page instanceof Blob && page.type === "image/jpeg") : [];
+    previewPdf(message.blob, job.name, undefined, () => {
+      const queued = (historySave || Promise.resolve()).then(async () => {
+        if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
+        await api("/api/documents", {id:job.transportId,name:job.name,mode:job.mode,
+          snapshot:job.snapshot,pdf:await readPdf(message.blob)});
+        notify("Transportdokumentet er gemt i historikken.");
+      }).catch(error => notify("Historikken kunne ikke gemmes. " + error.message))
+        .finally(() => {if (historySave === queued) historySave = undefined;});
+      historySave = queued;
+    }, pages);
     job.finish();
   });
   addEventListener("beforeunload", event => {
-    if (!pending.length && !request) return;
+    if (!pending.length && !request && !renderRequest && !historySave) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -307,6 +433,7 @@ function editor() {
     event.preventDefault();
     try {
       await flushEditor();
+      await historySave;
       location.href = link.href;
     } catch (error) {
       notify(error.message);
@@ -325,20 +452,187 @@ const fields = {
   "19":"Transportens gennemførelse", "20":"Farenummer"
 };
 
+async function productList() {
+  shell(`<header class="intro"><h1>Produktliste</h1>
+    <p class="muted">Gem virksomhedens produkter med ADR-klassifikation, standardemballage og vægte til transportdokumenter.</p></header>
+    <section class="surface products-surface" aria-label="Virksomhedens produkter">
+      <div class="product-toolbar">
+        <label class="field">Søg efter produkt<input class="control" id="product-search" type="search"></label>
+        <button type="button" class="button" id="product-add" disabled>Tilføj produkt</button>
+        <p class="muted" id="product-status" role="status">Indlæser produktlisten…</p>
+      </div>
+      <div class="table-wrap" id="product-table" hidden>
+        <table class="data-table products-table" role="table"><thead role="rowgroup"><tr role="row">
+          <th scope="col">Produktnavn</th><th scope="col">Klassifikation</th><th scope="col">Standarder</th><th scope="col">Handlinger</th>
+        </tr></thead>
+          <tbody id="product-rows" role="rowgroup"></tbody></table>
+      </div>
+    </section>`);
+  const body = document.querySelector("#product-rows");
+  const status = document.querySelector("#product-status");
+  const search = document.querySelector("#product-search");
+  const add = document.querySelector("#product-add");
+  const table = document.querySelector("#product-table");
+  const describe = row => [`UN ${row.un} ${row.da}`,row.cl === "1" ? row.c["3b"] : row.c["5"] || row.cl,
+    row.c["4"] && "EG " + row.c["4"],["1950","2037"].includes(row.un) && row.c["3b"]].filter(Boolean).join(" · ");
+  const singlePackage = (name = "") => name.replace(/\([^()]+\)$/, "");
+  let products = [], packages, classified, environmentalClassifications;
+  const kg = (value,label) => value ? label + ": " + Number(value).toLocaleString("da-DK",{maximumFractionDigits:9}) + " kg" : "";
+  function paint() {
+    const term = fold(search.value.trim());
+    const filtered = products.filter(product => fold(product.name).includes(term));
+    table.hidden = !filtered.length;
+    body.innerHTML = filtered.map(product => {
+      const classification = classified.get(product.classification);
+      const standards = [singlePackage(product.packaging),kg(product.net,"Netto"),kg(product.gross,"Brutto"),
+        kg(product.nem,"NEM"),product.nemFactor && "NEM-faktor " + Number(product.nemFactor).toLocaleString("da-DK",{maximumFractionDigits:9})]
+        .filter(Boolean);
+      return `<tr role="row"><td role="cell"><strong>${clean(product.name)}</strong>
+        ${product.police ? '<span class="muted product-environmental">Politi</span>' : ""}
+        ${product.environmental || environmentalClassifications.has(product.classification) ? '<span class="muted product-environmental">Miljøfarligt</span>' : ""}</td>
+        <td role="cell"><span class="product-cell-label" aria-hidden="true">Klassifikation</span>${clean(classification?.label || "Vælg en ny klassifikation")}
+          ${product.note ? `<span class="muted product-environmental">${clean(product.note)}</span>` : ""}</td>
+        <td role="cell"><span class="product-cell-label" aria-hidden="true">Standarder</span>${standards.length ? standards.map(clean).join("<br>") : "—"}</td>
+        <td role="cell">${product.police ? '<span class="muted">Standardprodukt</span>' : `<div class="history-actions">
+          <button type="button" class="button secondary small" data-edit="${clean(product.id)}">Rediger</button>
+          <button type="button" class="button secondary small" data-delete="${clean(product.id)}">Slet</button>
+        </div>`}</td></tr>`;
+    }).join("");
+    status.textContent = filtered.length ? `${filtered.length} ${filtered.length === 1 ? "produkt" : "produkter"}` :
+      (term ? "Ingen produkter matcher søgningen." : "Produktlisten er tom.");
+  }
+  async function reload() {
+    ({products} = await api("/api/products"));
+    paint();
+  }
+  function edit(product) {
+    const numberField = (field,label,max = "") => `<label class="field">${label}
+      <input class="control" name="${field}" type="number" step="any" min="0.000000001" ${max ? 'max="' + max + '"' : ""}
+        inputmode="decimal" value="${clean(product?.[field])}"></label>`;
+    openModal(product ? "Rediger produkt" : "Tilføj produkt", `<form class="stack">
+      <label class="field">Produktnavn<input class="control" name="name" maxlength="150" value="${clean(product?.name)}" required></label>
+      <label class="field">Søg i klassifikationer<input type="search" class="control" id="classification-search" placeholder="Fx 1170, ethanol eller benzin"></label>
+      <label class="field">Klassifikation<select class="control" name="classification" aria-label="Klassifikation" required></select></label>
+      <label class="field">Standardemballage<select class="control" name="packaging" aria-label="Standardemballage">
+        <option value="">Ingen standardemballage</option>${Object.keys(packages).map(key =>
+          `<option value="${clean(key)}">${clean(singlePackage(key))}</option>`).join("")}</select></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="product-weights">
+        ${numberField("net","Standardnettovægt pr. kolli (kg)")}
+        ${numberField("gross","Standardbruttovægt pr. kolli (kg)")}
+      </div>
+      <label class="check"><input type="checkbox" name="environmental"> Miljøfarligt</label>
+      <fieldset class="stack product-nem" hidden>
+        <legend>NEM</legend>
+        <label class="field">Beregningsmetode<select class="control" name="nemMethod" aria-label="Beregningsmetode">
+          <option value="">Angiv NEM i dokumentet</option><option value="fixed">Fast NEM pr. kolli</option>
+          <option value="factor">Omregningsfaktor fra nettovægt</option></select></label>
+        ${numberField("nem","Standard-NEM pr. kolli (kg)")}
+        ${numberField("nemFactor","NEM-faktor (fx 0,25 for 25 % af nettovægten)","1")}
+      </fieldset>
+      <label class="field product-firework" hidden>Standardfyrværkerireference
+        <input class="control" name="firework" maxlength="160" placeholder="Fx DK/…" value="${clean(product?.firework)}"></label>
+      <button type="submit" class="button">Gem produkt</button>
+    </form>`);
+    const form = modal.querySelector("form");
+    const dropdown = form.elements.classification;
+    const lookup = form.querySelector("#classification-search");
+    form.elements.packaging.value = product?.packaging || "";
+    const {environmental,nemMethod,nem,nemFactor,firework} = form.elements;
+    let manualEnvironmental = Boolean(product?.environmental) && !environmentalClassifications.has(product?.classification);
+    nemMethod.value = product?.nemFactor ? "factor" : product?.nem ? "fixed" : "";
+    function paintStandards() {
+      const row = classified.get(dropdown.value)?.row;
+      const isClassOne = row?.cl === "1";
+      const automatic = environmentalClassifications.has(dropdown.value);
+      environmental.disabled = automatic;
+      environmental.checked = automatic || manualEnvironmental;
+      form.querySelector(".product-nem").hidden = !isClassOne;
+      for (const [input,type] of [[nem,"fixed"],[nemFactor,"factor"]]) {
+        input.disabled = !isClassOne || nemMethod.value !== type;
+        input.required = !input.disabled;
+        input.closest("label").hidden = input.disabled;
+      }
+      firework.disabled = !/^033[3-7]$/.test(row?.un);
+      firework.closest("label").hidden = firework.disabled;
+    }
+    environmental.addEventListener("change", () => {manualEnvironmental = environmental.checked;});
+    dropdown.addEventListener("change", paintStandards);
+    nemMethod.addEventListener("change", paintStandards);
+    function fillClassifications(selected) {
+      const words = fold(lookup.value.trim()).replace(/^un(?=\d)/,"un ").split(/\s+/).filter(Boolean);
+      const matching = [...classified.values()].filter(item => words.every(word => item.text.includes(word)));
+      const choices = matching.slice(0,100);
+      if (selected && classified.has(selected) && !choices.some(item => item.id === selected)) {
+        choices.unshift(classified.get(selected));
+      }
+      const placeholder = !matching.length ? "Ingen match" : matching.length > 100 ?
+        "Vælg klassifikation, eller indsnævr søgningen" : "Vælg klassifikation";
+      dropdown.replaceChildren(new Option(placeholder,""), ...choices.map(item => new Option(item.label,item.id)));
+      dropdown.value = selected && classified.has(selected) ? selected : "";
+    }
+    fillClassifications(product?.classification);
+    paintStandards();
+    lookup.addEventListener("input", () => fillClassifications(dropdown.value));
+    bindForm(form, async data => {
+      await api("/api/products", {...data, environmental:environmental.checked,
+        action:product ? "update" : "create", id:product?.id});
+      await reload();
+      modal.close();
+      notify("Produktet er gemt.");
+    });
+  }
+  search.addEventListener("input", paint);
+  add.addEventListener("click", () => edit());
+  body.addEventListener("click", async event => {
+    const button = event.target.closest("button");
+    const product = products.find(item => item.id === (button?.dataset.edit || button?.dataset.delete));
+    if (!product) return;
+    if (button.dataset.edit) return edit(product);
+    if (!confirm(`Vil du slette ${product.name} fra produktlisten?`)) return;
+    button.disabled = true;
+    try {
+      await api("/api/products", {action:"delete",id:product.id});
+      await reload();
+      notify("Produktet er slettet.");
+    } catch (error) {
+      notify(error.message);
+    } finally {button.disabled = false;}
+  });
+  try {
+    const [listing,rows] = await Promise.all([api("/api/products"),api("/api/catalog")]);
+    products = listing.products;
+    packages = listing.packaging;
+    environmentalClassifications = new Set(listing.environmentalClassifications);
+    const labels = new Map();
+    const entries = rows.filter(row => row.names.length).map(row => {
+      const label = describe(row);
+      labels.set(label,(labels.get(label) || 0)+1);
+      return {id:row.id,row,label,text:fold([label,row.en].join(" "))};
+    });
+    classified = new Map(entries.map(item => {
+      if (labels.get(item.label) > 1) {
+        const c = item.row.c;
+        item.label += " · " + (c["6"]?.match(/\b640[A-Z]\b/)?.[0] || c["15"] || c["8"] || item.id);
+      }
+      return [item.id,item];
+    }));
+    add.disabled = false;
+    paint();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
 async function catalog() {
-  const year = version === "multimodal" ? "2027" : version;
-  shell(`<header class="intro"><p class="eyebrow">Tabel A · Kapitel 3.2</p><h1>ADR-stofliste</h1>
+  shell(`<header class="intro"><p class="eyebrow">Tabel A · Kapitel 3.2</p><h1>Opslag i stoflisten</h1>
     <p class="muted">Søg på UN-nummer eller dansk og engelsk godsbetegnelse.</p></header>
-    <div class="toolbar">${selector("/stoffer")}</div>
-    <p class="note">${year === "2027" ? "Opdateret efter UNECE’s vedtagne ændringer. Nye og ændrede danske betegnelser er arbejdsoversættelser." :
-      "Tabel A fra ADR 2025. De officielle kilder ligger nederst på siden."}</p>
     <section class="surface" aria-label="Stofopslag">
       <div class="filters">
         <label class="field">Søg i stoflisten<input type="search" class="control" id="search" placeholder="Fx 1203, benzin eller sodium ion"></label>
         <label class="field">Klasse<select class="control" id="class-filter"><option value="">Alle klasser</option>
           ${["1","2","3","4.1","4.2","4.3","5.1","5.2","6.1","6.2","7","8","9"].map(c => `<option value="${c}">Klasse ${c}</option>`).join("")}
         </select></label>
-        ${year === "2027" ? '<label class="check"><input type="checkbox" id="changed"> Kun ændringer i tabel A</label>' : ""}
       </div>
       <div class="table-wrap">
         <table class="data-table"><thead><tr><th>UN-nr.</th><th>Godsbetegnelse og beskrivelse</th><th>Klasse</th><th>EG</th><th>Faresedler</th><th></th></tr></thead>
@@ -350,22 +644,21 @@ async function catalog() {
         <button class="button secondary small" type="button" id="next" disabled>Næste</button></div></div>
     </section>
     <details class="source-list"><summary>Kilder og datagrundlag</summary><ul>
-      <li><a href="${dnaSource}" target="_blank" rel="noopener">Færdselsstyrelsen og Beredskabsstyrelsen · Dansk ADR 2025</a></li>
-      <li><a href="${adrSource}" target="_blank" rel="noopener">UNECE · ADR 2025 og ændringsdokumenterne til ADR 2027</a></li>
+      <li><a href="${dnaSource}" target="_blank" rel="noopener">Færdselsstyrelsen og Beredskabsstyrelsen · Dansk grundudgave</a></li>
+      <li><a href="${adrSource}" target="_blank" rel="noopener">UNECE · Grundudgave og vedtagne ADR-ændringer</a></li>
       <li><a href="https://treaties.un.org/doc/Publication/CN/2026/CN.395.2026-Frn.pdf" target="_blank" rel="noopener">FN’s notifikation om ikrafttræden</a></li>
     </ul></details>`);
   const results = document.querySelector("#results");
   const count = document.querySelector("#count");
   let rows;
   try {
-    rows = await api("/api/catalog?version=" + year);
+    rows = await api("/api/catalog");
   } catch (error) {
     count.textContent = error.message;
     return;
   }
   const previous = document.querySelector("#prev"), next = document.querySelector("#next");
   const search = document.querySelector("#search"), classFilter = document.querySelector("#class-filter");
-  const changed = document.querySelector("#changed");
   const searchable = rows.map(row => ({row, text:fold("UN " + row.un + " " + row.da + " " + row.en)}));
   const size = 25;
   let page = 0;
@@ -384,13 +677,12 @@ async function catalog() {
   function filter() {
     const words = fold(search.value.trim()).replace(/^un(?=\d)/, "un ").split(/\s+/);
     filtered = searchable.filter(item => (!classFilter.value || item.row.cl === classFilter.value)
-      && (!changed?.checked || item.row.changed) && words.every(word => item.text.includes(word))).map(item => item.row);
+      && words.every(word => item.text.includes(word))).map(item => item.row);
     page = 0;
     paint();
   }
   search.addEventListener("input", filter);
   classFilter.addEventListener("change", filter);
-  changed?.addEventListener("change", filter);
   previous.addEventListener("click", () => {page -= 1; paint();});
   next.addEventListener("click", () => {page += 1; paint();});
   const byId = new Map(rows.map(row => [row.id, row]));
@@ -401,7 +693,7 @@ async function catalog() {
       .map(([key,title]) => `<div><dt>${key} · ${title}</dt><dd>${clean(row.c[key])}</dd></div>`).join("");
     openModal(`UN ${row.un} · Klasse ${row.cl}`, `<p><strong>${clean(row.da)}</strong></p><p class="muted">${clean(row.en)}</p>
       ${row.note ? `<p class="note">${clean(row.note)}</p>` : ""}<dl class="detail-grid">${detail}</dl>
-      ${row.names.length ? `<div class="modal-actions"><a class="button" href="/dokument?version=${year}&amp;pick=${row.id}">Brug i dokument</a></div>` : ""}`);
+      ${row.names.length ? `<div class="modal-actions"><a class="button" href="/dokument?pick=${row.id}">Brug i dokument</a></div>` : ""}`);
   });
   paint();
 }
@@ -420,11 +712,12 @@ async function admin() {
       <form class="stack" id="create-user"><label class="field">Navn<input class="control" name="name" maxlength="100" required></label>
         <label class="field">E-mail<input class="control" name="email" type="email" maxlength="250" required></label>
         <label class="field">Rolle<select class="control" name="role"><option value="user">Bruger</option><option value="admin">Administrator</option></select></label>
+        <label class="check"><input name="police" type="checkbox"> Politi-profil</label>
         ${newPasswordField("Adgangskode (mindst 12 tegn)")}
         <p class="error" hidden role="alert"></p><button class="button" type="submit">Opret bruger</button>
       </form></section>
       <section class="surface admin-table table-wrap" aria-label="Brugere">
-        <table class="data-table"><thead><tr><th>Bruger</th><th>Rolle</th><th>Status</th><th>Handlinger</th></tr></thead>
+        <table class="data-table"><thead><tr><th>Bruger</th><th>Rolle</th><th>Status</th><th>Profil</th><th>Handlinger</th></tr></thead>
         <tbody id="users"></tbody></table>
       </section></div>`);
   const list = document.querySelector("#users");
@@ -433,12 +726,14 @@ async function admin() {
     ({users} = await api("/api/users"));
     list.innerHTML = users.map(user => `<tr><td><strong>${clean(user.name)}</strong><br><span class="muted">${clean(user.email)}</span></td>
      <td>${user.role === "admin" ? "Administrator" : "Bruger"}</td><td>${user.active ? "Aktiv" : "Deaktiveret"}</td>
+     <td><button class="button secondary small" type="button" data-id="${user.id}" data-action="police"
+       aria-pressed="${Boolean(user.police)}">${user.police ? "Politi" : "Standard"}</button></td>
      <td>${user.id === currentUser.id ? "Din konto" : `<div class="admin-actions">
        <button class="button secondary small" type="button" data-id="${user.id}" data-action="reset">Ny adgangskode</button>
        <button class="button secondary small" type="button" data-id="${user.id}" data-action="active">${user.active ? "Deaktiver" : "Aktivér"}</button></div>`}</td></tr>`).join("");
   }
   bindForm(document.querySelector("#create-user"), async data => {
-    await api("/api/users", {...data, action:"create"});
+    await api("/api/users", {...data, police: data.police === "on", action:"create"});
     document.querySelector("#create-user").reset();
     await refresh();
     notify("Brugeren er oprettet.");
@@ -448,6 +743,20 @@ async function admin() {
     const user = users.find(candidate => candidate.id === Number(button?.dataset.id));
     if (!user) return;
     const action = button.dataset.action;
+    if (action === "police") {
+      const enable = !user.police;
+      const title = enable ? "Aktivér Politi-profil" : "Slå Politi-profil fra";
+      openModal(title, `<form class="stack"><p>${clean(user.name)} ${enable ?
+        "får Politiets standardprodukter i produktlisten." : "får den almindelige produktliste."}</p>
+        <p class="error" hidden role="alert"></p><button class="button" type="submit">${title}</button></form>`);
+      bindForm(modal.querySelector("form"), async () => {
+        await api("/api/users", {action, id:user.id, police:enable});
+        await refresh();
+        modal.close();
+        notify("Brugerens profil er opdateret.");
+      });
+      return;
+    }
     if (action === "reset") {
       openModal("Ny adgangskode", `<form class="stack"><p class="muted">${clean(user.email)}</p>
         ${newPasswordField("Ny adgangskode (mindst 12 tegn)")}<p class="error" hidden role="alert"></p>
@@ -473,7 +782,7 @@ async function admin() {
   try {
     await refresh();
   } catch (error) {
-    list.innerHTML = `<tr><td colspan="4">${clean(error.message)}</td></tr>`;
+    list.innerHTML = `<tr><td colspan="5">${clean(error.message)}</td></tr>`;
   }
 }
 
@@ -483,6 +792,7 @@ async function start() {
     if (!currentUser) return showLogin();
     if (location.pathname === "/dokument") return editor();
     if (location.pathname === "/stoffer") return await catalog();
+    if (location.pathname === "/produkter") return await productList();
     if (location.pathname === "/administration") return await admin();
     home();
   } catch (error) {

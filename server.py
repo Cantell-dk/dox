@@ -1,6 +1,9 @@
 """Cantell Dox, a self-hosted application."""
 import argparse
+import base64
+import binascii
 from contextlib import contextmanager
+from functools import lru_cache
 import getpass
 import hashlib
 from http import cookies
@@ -13,54 +16,111 @@ import re
 import secrets
 import sqlite3
 import time
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("CANTELL_DATA_DIR", ROOT / "data")).resolve()
 SESSION_SECONDS = 8 * 60 * 60
 MAX_BODY = 5_000_000
+MAX_PDF = 9_000_000
+DOCUMENT_ID = re.compile(r"[a-f0-9]{32}\Z")
 EMAIL = re.compile(r"[^\s@]{1,100}@[^\s@]{1,150}\.[^\s@]{1,30}\Z")
-SLOTS = {"2025", "2027", "multimodal"}
+ADR_DRAFT_SLOT = "2027"
+DOCUMENT_SLOTS = {"adr": ADR_DRAFT_SLOT, "2027": ADR_DRAFT_SLOT, "multimodal": "multimodal"}
 ASSETS = {"app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
-          "html2pdf.js", "pdf-render.js", "purify.js", "logo.png",
+          "html2pdf.js", "pdf-render.js", "purify.js", "logo.png", "logo-dark.webp", "favicon.png",
           "login-truck.webp"}
 ADDRESS_KEYS = {"afsenderAddresses", "modtagerAddresses"}
 APP_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; "
-           "img-src 'self'; frame-src 'self' blob:; connect-src 'self'; "
+           "img-src 'self' blob:; frame-src 'self' blob:; connect-src 'self'; "
            "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 EDITOR_CSP = ("sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; "
               "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
               "img-src 'self' data: blob:; font-src 'self'; frame-src about: blob:; "
               "form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
 PDF_CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-           "img-src data: blob:; frame-src about: 'self'; form-action 'none'; base-uri 'none'; "
+           "img-src 'self' data: blob:; frame-src about: 'self'; form-action 'none'; base-uri 'none'; "
            "frame-ancestors 'self'")
 
-def connect():
-    db = sqlite3.connect(DATA / "cantell.sqlite3", timeout=10)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys = ON")
-    return db
+PDF_FILE_CSP = "default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+
+class Database:
+    def __init__(self, connection, postgres=False):
+        self.connection = connection
+        self.postgres = postgres
+
+    def execute(self, query, parameters=()):
+        if self.postgres:
+            # Queries are fixed in the application and use ? only for parameters.
+            query = query.replace("?", "%s")
+        return self.connection.execute(query, parameters)
+
+    def lock_for_write(self):
+        if self.postgres:
+            # Match SQLite's serialized writes for login counters and draft edits.
+            self.execute("SELECT pg_advisory_xact_lock(6012401658840791573)")
+        else:
+            self.execute("BEGIN IMMEDIATE")
+
+    def commit(self):
+        self.connection.commit()
+
+
+def azure_postgres_token(client_id):
+    parameters = urlencode({
+        "resource": "https://ossrdbms-aad.database.windows.net",
+        "api-version": "2019-08-01",
+        "client_id": client_id,
+    })
+    request = Request(
+        f"{os.environ['IDENTITY_ENDPOINT']}?{parameters}",
+        headers={"X-IDENTITY-HEADER": os.environ["IDENTITY_HEADER"]},
+    )
+    with urlopen(request, timeout=5) as response:
+        return json.load(response)["access_token"]
+
 
 @contextmanager
 def database():
-    db = connect()
+    url = os.environ.get("CANTELL_DATABASE_URL")
+    if url:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        client_id = os.environ.get("CANTELL_DATABASE_AZURE_CLIENT_ID")
+        options = {"password": azure_postgres_token(client_id)} if client_id else {}
+        connection = psycopg.connect(url, row_factory=dict_row, connect_timeout=10, **options)
+    else:
+        connection = sqlite3.connect(DATA / "cantell.sqlite3", timeout=10)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
     try:
-        with db:
-            yield db
+        with connection:
+            yield Database(connection, postgres=bool(url))
     finally:
-        db.close()
+        if not url:
+            connection.close()
+
 
 def init_db():
     os.umask(0o077)
-    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not os.environ.get("CANTELL_DATABASE_URL"):
+        DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     with database() as db:
-        db.executescript("""
-        PRAGMA journal_mode = WAL;
+        if not db.postgres:
+            db.execute("PRAGMA journal_mode = WAL")
+        db.lock_for_write()
+        user_id_type = ("INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY"
+                        if db.postgres else "INTEGER PRIMARY KEY")
+        schema = f"""
         CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+            id {user_id_type}, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
             password TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin', 'user')),
             active INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE IF NOT EXISTS police_users (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
         );
         CREATE TABLE IF NOT EXISTS sessions (
             token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
@@ -73,7 +133,27 @@ def init_db():
         CREATE TABLE IF NOT EXISTS attempts (
             key TEXT PRIMARY KEY, started INTEGER NOT NULL, count INTEGER NOT NULL
         );
-        """)
+        CREATE TABLE IF NOT EXISTS documents (
+            user_id INTEGER NOT NULL REFERENCES users(id), id TEXT NOT NULL,
+            name TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('adr', 'multimodal')),
+            created BIGINT NOT NULL, snapshot TEXT NOT NULL, pdf BYTEA NOT NULL,
+            PRIMARY KEY(user_id, id)
+        );
+        CREATE TABLE IF NOT EXISTS products (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+            classification TEXT NOT NULL, packaging TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS product_defaults (
+            product_id TEXT PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+            settings TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS documents_user_created ON documents(user_id, created DESC, id);
+
+        """
+        for statement in schema.split(";"):
+            if statement.strip():
+                db.execute(statement)
+
 
 def encode_password(value):
     salt = secrets.token_bytes(16)
@@ -107,6 +187,106 @@ def clean_name(value):
 
 def export_json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+@lru_cache(maxsize=1)
+def packaging_options():
+    return json.loads((ROOT / "packaging.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def catalog_rows():
+    rows = json.loads((ROOT / f"catalog-{ADR_DRAFT_SLOT}.json").read_text(encoding="utf-8"))
+    danish = json.loads((ROOT / "catalog-da-draft.json").read_text(encoding="utf-8"))
+    for row in rows:
+        row.update(danish.get(row["id"], {}))
+    return rows
+
+
+@lru_cache(maxsize=1)
+def catalog_json():
+    return export_json(catalog_rows())
+
+
+@lru_cache(maxsize=1)
+def catalog_classifications():
+    return {row["id"]: (row["cl"], row["un"]) for row in catalog_rows() if row["names"]}
+
+
+@lru_cache(maxsize=1)
+def environmental_classifications():
+    groups = json.loads((ROOT / "imdg-defaults.json").read_text(encoding="utf-8"))
+    return frozenset(row_id for _, flags, ids in groups if flags & 1 for row_id in ids.split())
+
+
+@lru_cache(maxsize=1)
+def police_products():
+    products = json.loads(os.environ.get("CANTELL_POLICE_PRODUCTS", "[]"))
+    valid = catalog_classifications()
+    if not isinstance(products, list) or len(products) > 250:
+        raise ValueError("Ugyldig produktliste til Politi-profil.")
+    result = []
+    for index, product in enumerate(products, start=1):
+        if (not isinstance(product, dict) or not isinstance(product.get("name"), str)
+                or product.get("classification") not in valid
+                or (product.get("packaging") and product["packaging"] not in packaging_options())):
+            raise ValueError("Ugyldig post i produktlisten til Politi-profil.")
+        result.append({**product, "id": f"police-{index}", "police": True})
+    return result
+
+
+def product_listing(db, police):
+    result = list(police_products()) if police else []
+    for row in db.execute(
+        "SELECT p.id, p.name, p.classification, p.packaging, d.settings FROM products p "
+        "LEFT JOIN product_defaults d ON d.product_id=p.id ORDER BY p.name_key"
+    ).fetchall():
+        product = dict(row)
+        settings = product.pop("settings")
+        product.update(json.loads(settings) if settings else {})
+        result.append(product)
+    return result
+
+
+def product_weight(data, field, label):
+    value = data.get(field, "")
+    if value == "":
+        return ""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,9}(?:[.,][0-9]{1,9})?", value):
+        raise ValueError(f"{label} skal være et positivt tal med højst ni decimaler.")
+    value = value.replace(",", ".")
+    if float(value) <= 0:
+        raise ValueError(f"{label} skal være større end nul.")
+    return value
+
+
+def product_settings(data, classification):
+    class_code, un_number = catalog_classifications()[classification]
+    env = data.get("environmental", False)
+    if type(env) is not bool:
+        raise ValueError("Vælg, om produktet er miljøfarligt.")
+    net = product_weight(data, "net", "Nettovægt")
+    gross = product_weight(data, "gross", "Bruttovægt")
+    nem = product_weight(data, "nem", "NEM")
+    factor = product_weight(data, "nemFactor", "Omregningsfaktor")
+    firework = data.get("firework", "")
+    if not isinstance(firework, str) or len(firework) > 160:
+        raise ValueError("Fyrværkerireferencen må højst have 160 tegn.")
+    firework = firework.strip()
+    if firework and (not re.fullmatch(r"033[3-7]", un_number) or not re.fullmatch(r"[A-Za-z]{1,3}/\S.+", firework)):
+        raise ValueError("Angiv en fyrværkerireference med landekode for et fyrværkeriprodukt.")
+    if (nem or factor) and class_code != "1":
+        raise ValueError("Standard-NEM gælder kun produkter i klasse 1.")
+    if nem and factor:
+        raise ValueError("Vælg fast NEM eller en omregningsfaktor.")
+    if factor and float(factor) > 1:
+        raise ValueError("NEM-faktoren skal være større end 0 og højst 1.")
+    if net and gross and float(gross) < float(net):
+        raise ValueError("Bruttovægten må ikke være mindre end nettovægten.")
+    if nem and net and float(nem) > float(net):
+        raise ValueError("NEM må ikke være højere end nettovægten.")
+    return {"net": net, "gross": gross, "environmental": env or classification in environmental_classifications(),
+            "nem": nem, "nemFactor": factor, "firework": firework}
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "CantellDox"
@@ -154,15 +334,16 @@ class Handler(BaseHTTPRequestHandler):
         if not token:
             return None
         return db.execute(
-            "SELECT u.id, u.email, u.name, u.role FROM users u JOIN sessions s "
-            "ON s.user_id = u.id WHERE s.token = ? AND s.expires > ? AND u.active = 1",
+            "SELECT u.id, u.email, u.name, u.role, (p.user_id IS NOT NULL) AS police "
+            "FROM users u JOIN sessions s ON s.user_id=u.id "
+            "LEFT JOIN police_users p ON p.user_id=u.id WHERE s.token = ? AND s.expires > ? AND u.active = 1",
             (token_hash(token), int(time.time())),
         ).fetchone()
 
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
-        if path in {"/", "/dokument", "/stoffer", "/administration"}:
+        if path in {"/", "/dokument", "/stoffer", "/produkter", "/administration"}:
             return self.file(ROOT / "public/index.html")
         if path.startswith("/assets/") and path.removeprefix("/assets/") in ASSETS:
             asset = ROOT / "public" / path.removeprefix("/assets/")
@@ -174,29 +355,57 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, {"user": dict(user) if user else None})
             if not user:
                 return self.json(401, {"error": "Du skal være logget ind."})
+            if path == "/api/products":
+                return self.json(200, {"products": product_listing(db, user["police"]), "packaging": packaging_options(),
+                                       "environmentalClassifications": sorted(environmental_classifications())})
+            if path == "/api/documents":
+                return self.document_history(db, user["id"], parsed.query)
+            pdf_route = re.fullmatch(r"/api/documents/([a-f0-9]{32})/pdf", path)
+            if pdf_route:
+                row = db.execute("SELECT pdf FROM documents WHERE user_id=? AND id=?",
+                                 (user["id"], pdf_route[1])).fetchone()
+                if not row:
+                    return self.json(404, {"error": "Dokumentet blev ikke fundet."})
+                return self.respond(200, bytes(row["pdf"]), "application/pdf", PDF_FILE_CSP)
             if path == "/pdf-render":
                 return self.file(ROOT / "public/pdf-render.html", PDF_CSP)
             if path == "/api/users":
                 if user["role"] != "admin":
                     return self.json(403, {"error": "Kræver administratoradgang."})
-                rows = db.execute("SELECT id, email, name, role, active FROM users ORDER BY name, email")
+                rows = db.execute(
+                    "SELECT u.id, u.email, u.name, u.role, u.active, (p.user_id IS NOT NULL) AS police "
+                    "FROM users u LEFT JOIN police_users p ON p.user_id=u.id ORDER BY u.name, u.email"
+                )
                 return self.json(200, {"users": [dict(row) for row in rows]})
             if path in {"/editor", "/api/catalog"}:
-                slot = parse_qs(parsed.query).get("version", ["2027"])[0]
-                if slot not in SLOTS:
-                    return self.json(400, {"error": "Ukendt udgave."})
+                version = parse_qs(parsed.query).get("version", ["adr"])[0]
+                slot = DOCUMENT_SLOTS.get(version)
+                if slot is None:
+                    return self.json(400, {"error": "Ukendt dokumenttype."})
                 if path == "/editor":
-                    draft = self.read_draft(db, user["id"], slot)
+                    history_id = parse_qs(parsed.query).get("history", [""])[0]
+                    if history_id:
+                        snapshot = self.document_snapshot(db, user["id"], history_id)
+                        if snapshot is None:
+                            return self.json(404, {"error": "Dokumentet blev ikke fundet."})
+                        draft = self.read_draft(db, user["id"], "history:" + history_id)
+                        draft.setdefault("roadDocument", snapshot)
+                    else:
+                        draft = self.read_draft(db, user["id"], ADR_DRAFT_SLOT)
                     draft.update(self.read_draft(db, user["id"], "addresses"))
-                    html = (ROOT / "public" / ("editor.html" if slot == "multimodal" else "road.html")).read_text(encoding="utf-8")
-                    if slot != "multimodal":
-                        catalog = (ROOT / f"catalog-{slot}.json").read_text(encoding="utf-8")
-                        html = html.replace("__CANTELL_CATALOG__", catalog.replace("<", "\\u003c"))
-                    html = html.replace("__CANTELL_BOOTSTRAP__",
-                                        export_json({"slot": slot, "draft": draft}).replace("<", "\\u003c"), 1)
+                    previous_multimodal = self.read_draft(db, user["id"], "multimodal")
+                    html = (ROOT / "public/road.html").read_text(encoding="utf-8")
+                    catalog = catalog_json()
+                    html = html.replace("__CANTELL_CATALOG__", catalog.replace("<", "\\u003c"))
+                    imdg = (ROOT / "imdg-defaults.json").read_text(encoding="utf-8")
+                    html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
+                    bootstrap = {"draft": draft, "historyId": history_id, "previousMultimodal": previous_multimodal,
+                                 "products": product_listing(db, user["police"]), "police": user["police"],
+                                 "packaging": packaging_options()}
+                    html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if slot != "multimodal":
-                    return self.file(ROOT / f"catalog-{slot}.json")
+                    return self.respond(200, catalog_json().encode())
         self.json(404, {"error": "Siden blev ikke fundet."})
 
     def do_POST(self):
@@ -208,13 +417,15 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
-        if not 0 < length <= MAX_BODY:
+        path = urlsplit(self.path).path
+        limit = MAX_BODY + (MAX_PDF * 4 // 3 + 1024 if path == "/api/documents" else 0)
+        if not 0 < length <= limit:
             return self.json(413, {"error": "Filen eller forespørgslen er for stor."})
         try:
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Ugyldige data.")
-            self.post(urlsplit(self.path).path, data)
+            self.post(path, data)
         except (ValueError, KeyError, TypeError) as error:
             self.json(400, {"error": str(error) if isinstance(error, ValueError)
                             and not isinstance(error, json.JSONDecodeError) else "Ugyldige data."})
@@ -223,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/login":
             return self.login(data)
         with database() as db:
-            db.execute("BEGIN IMMEDIATE")
+            db.lock_for_write()
             user = self.user(db)
             if not user:
                 return self.json(401, {"error": "Din session er udløbet. Log ind igen."})
@@ -234,7 +445,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/password":
                 previous = data.get("previous")
                 replacement = validate_password(data.get("password"))
-                encoded = db.execute("SELECT password FROM users WHERE id=?", (user["id"],)).fetchone()[0]
+                encoded = db.execute("SELECT password FROM users WHERE id=?", (user["id"],)).fetchone()["password"]
                 if not isinstance(previous, str) or len(previous) > 128 or not password_matches(previous, encoded):
                     raise ValueError("Den nuværende adgangskode er forkert.")
                 db.execute("UPDATE users SET password=? WHERE id=?", (encode_password(replacement), user["id"]))
@@ -242,6 +453,12 @@ class Handler(BaseHTTPRequestHandler):
                            (user["id"], token_hash(self.session_token())))
             elif path == "/api/draft":
                 self.save_draft(db, user["id"], data)
+            elif path == "/api/documents":
+                self.save_document(db, user["id"], data)
+            elif path == "/api/documents/delete":
+                self.delete_document(db, user["id"], data.get("id"))
+            elif path == "/api/products":
+                self.manage_product(db, data)
             elif path == "/api/users":
                 if user["role"] != "admin":
                     return self.json(403, {"error": "Kræver administratoradgang."})
@@ -259,11 +476,11 @@ class Handler(BaseHTTPRequestHandler):
         now = int(time.time())
         keys = [f"email:{email}", f"ip:{self.client_address[0]}"]
         with database() as db:
-            db.execute("BEGIN IMMEDIATE")
+            db.lock_for_write()
             row = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
             for key, limit in zip(keys, (8, 120)):
                 attempt = db.execute("SELECT count FROM attempts WHERE key=? AND started>?", (key, now-900)).fetchone()
-                if attempt and attempt[0] >= limit:
+                if attempt and attempt["count"] >= limit:
                     return self.json(429, {"error": "For mange loginforsøg. Prøv igen om 15 minutter."})
             correct = password_matches(password, row["password"] if row else self.server.dummy_password)
             if not correct or not row or not row["active"]:
@@ -280,10 +497,64 @@ class Handler(BaseHTTPRequestHandler):
             db.commit()
             return self.json(200, {}, cookie=self.session_cookie(token, SESSION_SECONDS))
 
+    def document_history(self, db, user_id, query):
+        raw_page = parse_qs(query).get("page", ["1"])[0]
+        if not re.fullmatch(r"[1-9][0-9]{0,5}", raw_page):
+            return self.json(400, {"error": "Ugyldigt sidenummer."})
+        page_size = 10
+        rows = db.execute(
+            "SELECT id, name, mode, created FROM documents WHERE user_id=? "
+            "ORDER BY created DESC, id DESC LIMIT ? OFFSET ?", (user_id, page_size + 1,
+                                                                (int(raw_page) - 1) * page_size),
+        ).fetchall()
+        self.json(200, {"documents": [dict(row) for row in rows[:page_size]], "more": len(rows) > page_size})
+
+    @staticmethod
+    def document_snapshot(db, user_id, document_id):
+        if not isinstance(document_id, str) or not DOCUMENT_ID.fullmatch(document_id):
+            return None
+        row = db.execute("SELECT snapshot FROM documents WHERE user_id=? AND id=?",
+                         (user_id, document_id)).fetchone()
+        return row["snapshot"] if row else None
+
+    @staticmethod
+    def save_document(db, user_id, data):
+        document_id, name, mode, snapshot, encoded = (
+            data["id"], data["name"], data["mode"], data["snapshot"], data["pdf"],
+        )
+        if (not isinstance(document_id, str) or not DOCUMENT_ID.fullmatch(document_id)
+                or mode not in {"adr", "multimodal"}
+                or not isinstance(name, str) or not name.strip() or len(name) > 200
+                or not isinstance(snapshot, str) or len(snapshot.encode()) > MAX_BODY - 50_000
+                or not isinstance(json.loads(snapshot), dict)
+                or not isinstance(encoded, str) or len(encoded) > (MAX_PDF + 2) // 3 * 4):
+            raise ValueError("Dokumentdata kunne ikke gemmes.")
+        try:
+            pdf = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("PDF-filen kunne ikke læses.") from None
+        if not pdf.startswith(b"%PDF-") or len(pdf) > MAX_PDF:
+            raise ValueError("PDF-filen kunne ikke gemmes.")
+        db.execute(
+            "INSERT INTO documents (user_id,id,name,mode,created,snapshot,pdf) VALUES (?,?,?,?,?,?,?) "
+            "ON CONFLICT (user_id,id) DO UPDATE SET name=excluded.name, mode=excluded.mode, "
+            "created=excluded.created, snapshot=excluded.snapshot, pdf=excluded.pdf",
+            (user_id, document_id, name, mode, int(time.time()), snapshot, pdf),
+        )
+
+        db.execute("DELETE FROM drafts WHERE user_id=? AND slot=?", (user_id, "history:" + document_id))
+
+    @staticmethod
+    def delete_document(db, user_id, document_id):
+        if not isinstance(document_id, str) or not DOCUMENT_ID.fullmatch(document_id):
+            raise ValueError("Ugyldigt transportdokument.")
+        db.execute("DELETE FROM drafts WHERE user_id=? AND slot=?", (user_id, "history:" + document_id))
+        db.execute("DELETE FROM documents WHERE user_id=? AND id=?", (user_id, document_id))
+
     @staticmethod
     def read_draft(db, user_id, slot):
         row = db.execute("SELECT data FROM drafts WHERE user_id=? AND slot=?", (user_id, slot)).fetchone()
-        return json.loads(row[0]) if row else {}
+        return json.loads(row["data"]) if row else {}
 
     @staticmethod
     def write_draft(db, user_id, slot, draft):
@@ -294,8 +565,13 @@ class Handler(BaseHTTPRequestHandler):
                    (user_id, slot, encoded))
 
     def save_draft(self, db, user_id, data):
-        slot, changes = data["slot"], data["changes"]
-        if slot not in SLOTS or not isinstance(changes, list) or len(changes) > 800:
+        slot, changes = DOCUMENT_SLOTS.get(data["slot"]), data["changes"]
+        history_id = data.get("historyId")
+        if history_id:
+            if slot != ADR_DRAFT_SLOT or self.document_snapshot(db, user_id, history_id) is None:
+                raise ValueError("Dokumentet blev ikke fundet.")
+            slot = "history:" + history_id
+        if slot is None or not isinstance(changes, list) or len(changes) > 800:
             raise ValueError("Ugyldig kladde.")
         draft = self.read_draft(db, user_id, slot)
         addresses = self.read_draft(db, user_id, "addresses")
@@ -324,18 +600,76 @@ class Handler(BaseHTTPRequestHandler):
             self.write_draft(db, user_id, "addresses", addresses)
 
     @staticmethod
+    def manage_product(db, data):
+        action = data.get("action")
+        product_id = data.get("id")
+        if action in ("update", "delete"):
+            if not isinstance(product_id, str) or not DOCUMENT_ID.fullmatch(product_id):
+                raise ValueError("Vælg et gyldigt produkt.")
+            if action == "delete":
+                db.execute("DELETE FROM products WHERE id=?", (product_id,))
+                return
+        elif action == "create":
+            product_id = None
+        else:
+            raise ValueError("Ukendt produkthandling.")
+
+        name = data.get("name")
+        classification = data.get("classification")
+        packaging = data.get("packaging", "")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 150:
+            raise ValueError("Indtast et produktnavn på højst 150 tegn.")
+        if not isinstance(classification, str) or classification not in catalog_classifications():
+            raise ValueError("Vælg en klassifikation fra stoflisten.")
+        if not isinstance(packaging, str) or (packaging and packaging not in packaging_options()):
+            raise ValueError("Vælg en standardemballage fra listen.")
+        name = name.strip()
+        name_key = name.casefold()
+        existing = db.execute("SELECT id FROM products WHERE name_key=?", (name_key,)).fetchone()
+        if existing and existing["id"] != product_id:
+            raise ValueError("Der findes allerede et produkt med det navn.")
+        settings = export_json(product_settings(data, classification))
+        values = (name, name_key, classification, packaging)
+        if action == "create":
+            product_id = secrets.token_hex(16)
+            db.execute("INSERT INTO products VALUES (?,?,?,?,?)", (product_id, *values))
+        else:
+            result = db.execute("UPDATE products SET name=?,name_key=?,classification=?,packaging=? WHERE id=?",
+                                (*values, product_id))
+            if not result.rowcount:
+                raise ValueError("Produktet blev ikke fundet.")
+        db.execute(
+            "INSERT INTO product_defaults (product_id,settings) VALUES (?,?) "
+            "ON CONFLICT(product_id) DO UPDATE SET settings=excluded.settings", (product_id, settings),
+        )
+
+    @staticmethod
+    def set_police_profile(db, user_id, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("Vælg en gyldig Politi-profil.")
+        if enabled:
+            if not police_products():
+                raise ValueError("Politiets produktliste er ikke konfigureret.")
+            db.execute("INSERT INTO police_users (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING", (user_id,))
+        else:
+            db.execute("DELETE FROM police_users WHERE user_id=?", (user_id,))
+
+    @staticmethod
     def manage_user(db, actor, data):
         action = data.get("action")
         if action == "create":
             role = data.get("role")
             if role not in {"admin", "user"}:
                 raise ValueError("Vælg en gyldig rolle.")
-            try:
-                db.execute("INSERT INTO users (email,name,password,role) VALUES (?,?,?,?)", (
-                    clean_email(data["email"]), clean_name(data["name"]),
-                    encode_password(validate_password(data.get("password"))), role))
-            except sqlite3.IntegrityError:
-                raise ValueError("E-mailadressen er allerede i brug.") from None
+            created = db.execute(
+                "INSERT INTO users (email,name,password,role) VALUES (?,?,?,?) "
+                "ON CONFLICT(email) DO NOTHING RETURNING id",
+                (clean_email(data["email"]), clean_name(data["name"]),
+                 encode_password(validate_password(data.get("password"))), role),
+            ).fetchone()
+            if created is None:
+                raise ValueError("E-mailadressen er allerede i brug.")
+            Handler.set_police_profile(db, created["id"], data.get("police", False))
             return
         target_id = data.get("id")
         if type(target_id) is not int:
@@ -343,6 +677,9 @@ class Handler(BaseHTTPRequestHandler):
         target = db.execute("SELECT * FROM users WHERE id=?", (target_id,)).fetchone()
         if not target:
             raise ValueError("Brugeren blev ikke fundet.")
+        if action == "police":
+            Handler.set_police_profile(db, target_id, data.get("police"))
+            return
         if target_id == actor["id"]:
             raise ValueError("Brug Min konto til at ændre din egen adgangskode.")
         if action == "active" and type(data.get("active")) is bool:
@@ -362,6 +699,7 @@ def main():
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--origin", help="Ekstern HTTPS-adresse eller lokal HTTP-adresse")
     args = parser.parse_args()
+    police_products()
     init_db()
     if args.init_admin:
         try:
@@ -370,12 +708,12 @@ def main():
             if getpass.getpass("Gentag adgangskoden: ") != password:
                 raise ValueError("Adgangskoderne er forskellige.")
             with database() as db:
-                db.execute("BEGIN IMMEDIATE")
+                db.lock_for_write()
                 if db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
                     raise ValueError("Første administrator er allerede oprettet.")
                 db.execute("INSERT INTO users (email,name,password,role) VALUES (?,?,?,'admin')",
                            (email, clean_name(args.name), encode_password(password)))
-        except (ValueError, sqlite3.IntegrityError) as error:
+        except ValueError as error:
             parser.error(str(error))
         print("Administratorkonto oprettet.")
         return
