@@ -30,16 +30,15 @@ const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c =>
 const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Copenhagen"}).format(new Date());
 const multimodalFields = ["documentNumber","forwarder","emergencyPhone","vessel","loadingPort","dischargePort",
   "destination","container","seal","containerType","tare","totalGross","issuerPlace","issuerRole","carriageClause"];
-const common = ["sender","recipient","issuer","issuerName","date","reference","additional","transition",...multimodalFields];
+const common = ["sender","recipient","issuer","issuerName","date","reference","additional",...multimodalFields];
 let mode = "adr";
-const transitional = new Set(["0081","0082","0084","0241","0331","0332","0482","1005","1017"]);
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"", techDa:"", techEn:"", firework:"",
   hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
 const initialDoc = () => ({transportId:transportId(),sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
-  additional:"", transition:false, logo:"", signature:"",
+  additional:"", logo:"", signature:"",
   ...Object.fromEntries(multimodalFields.map(key => [key, key === "carriageClause" ? false : ""])), rows:[defaultRow()]});
 const load = (key, fallback) => {
   try {return JSON.parse(boot.draft[key]) ?? fallback;}
@@ -153,7 +152,7 @@ function optionText(row, nameIndex) {
   const classInfo = row.cl === "1" ? row.c["3b"] : row.c["5"] || row.cl;
   const classification = ["1950","2037"].includes(row.un) ? row.c["3b"] : "";
   return ["UN " + row.un + " " + name, qualification(row,name), classInfo,
-    row.c["4"] && "EG " + row.c["4"],classification].filter(Boolean).join(" · ");
+    row.c["4"],classification].filter(Boolean).join(" · ");
 }
 const options = catalog.flatMap(row => {
   const unique = new Map();
@@ -249,13 +248,11 @@ function paintRows() {
 function paintMode() {
   const multimodal = mode === "multimodal";
   for (const field of document.querySelectorAll("[data-multimodal]")) field.hidden = !multimodal;
-  for (const field of document.querySelectorAll("[data-adr]")) field.hidden = multimodal;
   for (const card of rowArea.children) {
     const model = cards.get(card);
     paintTransport(card,model,byId.get(model.id));
     paintNetLocation(card,model);
   }
-  paintPoints();
 }
 function paintForm() {
   for (const key of common) {
@@ -266,7 +263,6 @@ function paintForm() {
   paintRows();
   paintImage("logo");
   paintImage("signature");
-  paintPoints();
 }
 function select(card, row, nameIndex, product) {
   const model = cards.get(card);
@@ -309,7 +305,6 @@ function select(card, row, nameIndex, product) {
   model.search = "";
   card.querySelector(".suggestions").hidden = true;
   paintSelection(card,model,true);
-  paintPoints();
   save();
 }
 
@@ -371,7 +366,6 @@ rowArea.addEventListener("input", event => {
     if (["count","net"].includes(input.dataset.field)) applyProductWeights(card,model);
     if (input.dataset.field === "hazards") paintFlashpoint(card,byId.get(model.id),model);
   }
-  paintPoints();
   save();
 });
 rowArea.addEventListener("change", event => {
@@ -387,7 +381,6 @@ rowArea.addEventListener("change", event => {
     const search = card.querySelector(".search");
     search.focus();
     searchGoods(search,card,model);
-    paintPoints();
     save();
   }
 });
@@ -436,13 +429,11 @@ rowArea.addEventListener("click", event => {
   draft.rows = draft.rows.filter(row => row !== model);
   draft.rows[0].together = false;
   paintRows();
-  paintPoints();
   save();
 });
 for (const key of common) document.getElementById(key).addEventListener("input", event => {
   const input = event.target;
   draft[key] = input.type === "checkbox" ? input.checked : input.value;
-  paintPoints();
   save();
 });
 for (const [id,plural] of [["packaging-single",false],["packaging-many",true]]) {
@@ -663,7 +654,6 @@ function pointsResult() {
   const totals = new Map();
   let sum = 0;
   let incomplete = false;
-  const useOld = draft.transition && draft.date && draft.date <= "2030-12-31";
   for (const model of draft.rows) {
     const row = byId.get(model.id);
     if (!row?.names[model.name]) {incomplete = true; continue;}
@@ -681,7 +671,7 @@ function pointsResult() {
       continue;
     }
     if (tc === "0") return {error:"Gods i transportkategori 0 kan ikke transporteres efter frimængdereglen."};
-    const factor = {1:useOld && transitional.has(row.un) ? 20 : 50,2:3,3:1,4:0}[tc];
+    const factor = {1:50,2:3,3:1,4:0}[tc];
     const current = totals.get(tc) || {quantities:new Map(),amount:0,points:0};
     current.quantities.set(unit,(current.quantities.get(unit) || 0) + amount);
     current.amount += amount;
@@ -696,12 +686,6 @@ function pointsResult() {
   }
   if (Math.abs(sum - 1000) <= Number.EPSILON * 1000 * draft.rows.length) sum = 1000;
   return {sum,totals,eligible:sum <= 1000};
-}
-function paintPoints() {
-  const target = document.querySelector("#points-summary");
-  const result = pointsResult();
-  target.textContent = result.error || `${formatPoint(result.sum)} point · ${result.eligible
-    ? "Beregningen medtages automatisk i ADR-dokumentet." : "Frimængdegrænsen er overskredet."}`;
 }
 function quantityText(quantities, format) {
   return [...quantities].map(([unit,amount]) => format(amount) + " " + unit).join(" + ");

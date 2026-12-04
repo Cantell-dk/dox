@@ -474,7 +474,7 @@ async function productList() {
   const add = document.querySelector("#product-add");
   const table = document.querySelector("#product-table");
   const describe = row => [`UN ${row.un} ${row.da}`,row.cl === "1" ? row.c["3b"] : row.c["5"] || row.cl,
-    row.c["4"] && "EG " + row.c["4"],["1950","2037"].includes(row.un) && row.c["3b"]].filter(Boolean).join(" · ");
+    row.c["4"],["1950","2037"].includes(row.un) && row.c["3b"]].filter(Boolean).join(" · ");
   const singlePackage = (name = "") => name.replace(/\([^()]+\)$/, "");
   let products = [], packages, classified, environmentalClassifications;
   const kg = (value,label) => value ? label + ": " + Number(value).toLocaleString("da-DK",{maximumFractionDigits:9}) + " kg" : "";
@@ -634,7 +634,7 @@ async function catalog() {
         </select></label>
       </div>
       <div class="table-wrap">
-        <table class="data-table"><thead><tr><th>UN-nr.</th><th>Godsbetegnelse og beskrivelse</th><th>Klasse</th><th>EG</th><th>Faresedler</th><th></th></tr></thead>
+        <table class="data-table"><thead><tr><th>UN-nr.</th><th>Godsbetegnelse og beskrivelse</th><th>Klasse</th><th><abbr title="Emballagegruppe">PG</abbr></th><th>Faresedler</th><th></th></tr></thead>
           <tbody id="results"></tbody>
         </table>
       </div>
