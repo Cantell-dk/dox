@@ -119,7 +119,7 @@ dialog::backdrop {background:#293547b5}
 .pdf-multimodal .imdg-title h1 {font-size:14px}
 .pdf-multimodal .imdg-title span {font-size:12px}
 .imdg-top,.imdg-details,.imdg-route,.imdg-container,.imdg-footer {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-.imdg-top {grid-template-columns:2fr 1fr 1fr;grid-template-rows:minmax(29px,auto) minmax(27px,auto) minmax(27px,auto)}
+.imdg-top {grid-template-columns:2fr 1fr 1fr;grid-template-rows:minmax(29px,auto) repeat(2,minmax(43px,auto))}
 .imdg-top .imdg-shipper {grid-area:1/1/4/2}
 .imdg-top .imdg-docno {grid-area:1/2/2/4}
 .imdg-top .imdg-paging {grid-area:2/2/4/3}
@@ -133,7 +133,7 @@ dialog::backdrop {background:#293547b5}
 .imdg-logo {display:grid;place-items:center;min-height:69px}
 .imdg-logo img {width:auto;max-height:62px;max-width:125px}
 .imdg-declaration {background:#ededed}
-.imdg-route > .imdg-field {min-height:30px}
+.imdg-route > .imdg-field:not(.imdg-air) {min-height:43px}
 .imdg-route {border-right:1px solid #000}
 .imdg-air {grid-column:span 2}
 .imdg-air p {text-align:center;text-decoration:line-through;padding:5px 0}
@@ -141,10 +141,12 @@ dialog::backdrop {background:#293547b5}
 .imdg-goods {width:100%;border-collapse:collapse;table-layout:fixed}
 .imdg-goods th,.imdg-goods td {text-align:left;vertical-align:top;overflow-wrap:anywhere;padding:4px 6px}
 .imdg-goods thead {border-bottom:1px solid #000}
-.imdg-goods th:nth-child(1) {width:24%}
-.imdg-goods th:nth-child(2) {width:47%}
-.imdg-goods th:nth-child(3),.imdg-goods th:nth-child(4) {width:11%}
-.imdg-goods th:nth-child(5) {width:7%}
+.imdg-goods th:nth-child(1) {width:23%}
+.imdg-goods th:nth-child(2) {width:44%}
+.imdg-goods th:nth-child(3) {width:13%}
+.imdg-goods th:nth-child(4) {width:12%}
+.imdg-goods th:nth-child(5) {width:8%}
+.imdg-goods th:nth-child(n+3) {white-space:nowrap}
 .imdg-container {grid-template-columns:26% 17% 23% 13% 21%;border-top:1px solid #000}
 .imdg-container .imdg-field {min-height:64px;border-right:1px solid #000}
 .imdg-footer {grid-template-columns:38% 23% 39%}

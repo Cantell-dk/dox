@@ -908,8 +908,13 @@ function makePdfNode() {
 }
 function makeMultimodalPdf() {
   const documentPages = document.createElement("div");
-  const field = (label, value = "", cls = "") =>
-    `<div class="imdg-field ${cls}"><span>${label}</span><p class="lines">${escapeHtml(value)}</p></div>`;
+  const field = (label, value = "", cls = "") => {
+    let text = escapeHtml(value);
+    if (cls === "imdg-shipper" || cls === "imdg-consignee") {
+      text = text.replace(/^[^\r\n]+/, name => "<strong>" + name + "</strong>");
+    }
+    return `<div class="imdg-field ${cls}"><span>${label}</span><p class="lines">${text}</p></div>`;
+  };
   const header = continuation => `<header class="pdf-top imdg-title">
     <h1>Multimodal dangerous goods form</h1>${continuation ? "<span>Continuation Sheet</span>" : ""}</header>`;
   const top = `<div class="imdg-top">
@@ -924,7 +929,7 @@ function makeMultimodalPdf() {
     ...fireworkNotes().map(note => note.en),
     draft.carriageClause && pointsEnglish(),draft.additional].filter(Boolean).join("\n");
   const details = `<div class="imdg-details">
-    ${field("6. Consignee",draft.recipient)}
+    ${field("6. Consignee",draft.recipient,"imdg-consignee")}
     ${field("7. Carrier (to be completed by the carrier)")}
     <div class="imdg-field imdg-logo">${pdfImage(draft.logo,"logo","Logo")}</div>
     <div class="imdg-field imdg-declaration"><strong>SHIPPER’S DECLARATION</strong>
@@ -938,7 +943,7 @@ function makeMultimodalPdf() {
   </div>`;
   const goods = `<div class="pdf-goods-box"><table class="imdg-goods"><thead><tr>
     <th>14. Shipping marks</th><th>Number and kind of packages; description of goods</th>
-    <th>Gross mass (kg)</th><th>Net mass / quantity</th><th>Cube (m³)</th>
+    <th>Gross mass (kg)</th><th>Net quantity</th><th>Cube (m³)</th>
     </tr></thead><tbody>${draft.rows.map(model => {
       const row = byId.get(model.id);
       const packaging = [model.bulk ? "" : model.count, packageText(model,true) || (model.bulk ? "Tank/bulk" : "")].filter(Boolean).join(" × ");
