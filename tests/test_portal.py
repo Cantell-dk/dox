@@ -97,6 +97,14 @@ class PortalTest(unittest.TestCase):
         return self.fetch(browser, "/api/login",
                           {"email": "admin@example.com", "password": self.admin_password})
 
+    def test_invalid_credentials_return_unauthorized_on_repeated_attempts(self):
+        browser = self.browser()
+        credentials = {"email": "invalid-login@example.com", "password": "invalid-password"}
+        for _ in range(2):
+            status, body, _ = self.fetch(browser, "/api/login", credentials)
+            self.assertEqual(status, 401)
+            self.assertEqual(json.loads(body), {"error": "Ugyldig e-mail eller adgangskode."})
+
     def test_shared_product_list(self):
         admin, anonymous = self.browser(), self.browser()
         self.assertEqual(self.fetch(anonymous, "/api/products")[0], 401)

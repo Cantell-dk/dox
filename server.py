@@ -487,7 +487,7 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute("DELETE FROM attempts WHERE started <= ?", (now-900,))
                 for key in keys:
                     db.execute("INSERT INTO attempts VALUES (?,?,1) ON CONFLICT(key) "
-                               "DO UPDATE SET count=count+1", (key, now))
+                               "DO UPDATE SET count=attempts.count+1", (key, now))
                 db.commit()
                 return self.json(401, {"error": "Ugyldig e-mail eller adgangskode."})
             db.execute("DELETE FROM attempts WHERE key = ?", (keys[0],))
