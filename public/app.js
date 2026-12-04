@@ -310,7 +310,7 @@ function documentHistory() {
           </div></td></tr>`;
       }).join("");
       panel.querySelector(".table-wrap").hidden = !documents.length;
-      status.textContent = documents.length ? "Side " + page : "Du har endnu ikke downloadet transportdokumenter.";
+      status.textContent = documents.length ? "Side " + page : "Du har endnu ikke gemt nogen transportdokumenter.";
       next.disabled = !result.more;
     } catch (error) {
       status.textContent = error.message;
