@@ -62,7 +62,7 @@ const load = (key, fallback) => {
   catch {return fallback;}
 };
 const savedDraft = load("roadDocument",{});
-let draft = boot.draft.roadDocument ? sanitizeImport(savedDraft,true) : newDocument();
+let draft = boot.draft.roadDocument ? sanitizeDraft(savedDraft) : newDocument();
 if (boot.historyId && !/^[a-f0-9]{32}$/.test(savedDraft.transportId)) draft.transportId = boot.historyId;
 let storedDocument = boot.draft.roadDocument;
 const addresses = {sender:load("afsenderAddresses",[]),recipient:load("modtagerAddresses",[])};
@@ -85,14 +85,6 @@ function status(text, error = false) {
 }
 function imageData(value) {
   return typeof value === "string" && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
-}
-function download(data, fileName) {
-  const url = URL.createObjectURL(data);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function docName(extension) {
   const sender = draft.sender.split("\n")[0].trim();
@@ -621,41 +613,7 @@ for (const key of ["logo","signature"]) document.querySelector("#" + key + "-inp
   reader.readAsDataURL(file);
 });
 
-function legacySelection(value) {
-  const un = String(value).match(/^UN (\d{4})\s/i)?.[1];
-  if (!un) return null;
-  const normalized = searchFold(value).replace(/[^a-z0-9]/g,"");
-  const candidates = options.filter(option => {
-    if (option.row.un !== un) return false;
-    const name = searchFold(option.row.names[option.index][0]).replace(/[^a-z0-9]/g,"");
-    const pg = option.row.c["4"];
-    const group = String(value).match(/, (I{1,3})(?:,|$)/)?.[1];
-    return normalized.startsWith("un" + un + name) && (!pg || pg === group);
-  });
-  return candidates.length === 1 ? candidates[0] : null;
-}
-function importLegacy(data) {
-  const result = {...initialDoc(),sender:data.afsender,recipient:data.modtager,issuer:data.virksomhed,
-    issuerName:data.navn, reference:data.reference, additional:data.additionalInfo, issuerPlace:data.sted,
-    issuerRole:data.stilling, emergencyPhone:data.tel, documentNumber:data.documentNo, forwarder:data.reference2,
-    vessel:data.vesselNo, loadingPort:data.departure, dischargePort:data.arrival, destination:data.destination,
-    container:data.containerID, seal:data.sealID, containerType:data.containerType, tare:data.containerTare,
-    totalGross:data.containerGross, logo:data.logoImage, signature:data.signatureImage,rows:[]};
-  for (const [index,suffix] of ["","2","3","4"].entries()) {
-    if (index && ["hide","hidden"].includes(data["no"+(index+1)])) continue;
-    const entry = data["unNumberInput"+suffix];
-    if (index && !entry) continue;
-    const option = legacySelection(entry);
-    result.rows.push({...defaultRow(), id:option?.row.id || "",name:option?.index || 0, search:option ? "" : entry,
-      pack:data["selectBox"+suffix], count:data["number"+suffix], amount:data["quantity"+suffix],unit:data["quantityUnit"+suffix],
-      nem:data["NEMquantity"+suffix],techDa:data["technicalName"+suffix+"DK"],techEn:data["technicalName"+suffix],
-      waste:data["affaldYes"+suffix],env:data["ecotoxicYes"+suffix],empty:data["urensetYes"+suffix],
-      lq:data["lqYes"+suffix],together:data["sammenpakning"+suffix],
-      flashpoint:data["flashpoint"+suffix],gross:data["gross"+suffix]});
-  }
-  return result;
-}
-function sanitizeImport(source, sameVersion) {
+function sanitizeDraft(source) {
   const result = initialDoc();
   if (/^[a-f0-9]{32}$/.test(source.transportId)) result.transportId = source.transportId;
   for (const key of common) {
@@ -667,7 +625,7 @@ function sanitizeImport(source, sameVersion) {
     for (const key of Object.keys(model)) {
       if (typeof input?.[key]===typeof model[key]) model[key] = typeof input[key] === "string" ? input[key].slice(0,300) : input[key];
     }
-    if (!sameVersion || !byId.get(model.id)?.names[model.name]) {
+    if (!byId.get(model.id)?.names[model.name]) {
       if (model.id && !model.search) model.search = "UN " + model.id.split("-")[0];
       model.id = "";
       model.name = 0;
@@ -682,41 +640,6 @@ function sanitizeImport(source, sameVersion) {
   });
   return result;
 }
-document.querySelector("#json-export").addEventListener("click", () => {
-  download(new Blob([JSON.stringify({format:"cantell-adr",version:"adr",document:draft},null,2)],
-    {type:"application/json"}),docName("json"));
-});
-document.querySelector("#json-import").addEventListener("click", () => document.querySelector("#import-file").click());
-document.querySelector("#import-file").addEventListener("change", async event => {
-  const file = event.target.files[0];
-  if (!file) return;
-  try {
-    if (file.size>2_200_000) throw new Error("Filen er for stor.");
-    const data = JSON.parse(await file.text());
-    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Ugyldig kladdefil.");
-    if (data.format === "cantell-adr" && data.document && typeof data.document === "object") {
-      draft = sanitizeImport(data.document,data.version === "adr" || data.version === "2027");
-    } else if ("afsender" in data && "unNumberInput" in data) {
-      draft = sanitizeImport(importLegacy(data),true);
-    } else throw new Error("Filen er ikke en transportkladde fra Cantell.");
-    paintForm();
-    save();
-    const unresolved = draft.rows.some(row => row.search && !row.id);
-    status(unresolved ? "Kladde importeret. Vælg de godslinjer igen, der kræver opslag." : "Kladde importeret. Gennemgå godslinjerne før udstedelse.");
-  } catch (error) {
-    status(error.message || "Kladdefilen kunne ikke åbnes.",true);
-  } finally {event.target.value = "";}
-});
-const previousButton = document.querySelector("#previous-multimodal");
-const previous = boot.previousMultimodal;
-previousButton.hidden = !previous || !Object.keys(previous).length;
-previousButton.addEventListener("click", () => {
-  if (!confirm("Vil du indlæse den tidligere multimodale kladde i editoren? Den erstatter felterne i den åbne kladde.")) return;
-  draft = sanitizeImport(importLegacy(previous),true);
-  paintForm();
-  save();
-  status("Tidligere multimodal kladde indlæst. Vælg eventuelle tvetydige stofposter igen.");
-});
 const resetDialog = document.querySelector("#reset-modal");
 document.querySelector("#reset").addEventListener("click", () => {
   resetDialog.returnValue = "";

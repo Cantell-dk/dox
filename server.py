@@ -426,13 +426,12 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         draft = self.read_draft(db, user["id"], ADR_DRAFT_SLOT)
                     draft.update(self.read_draft(db, user["id"], "addresses"))
-                    previous_multimodal = self.read_draft(db, user["id"], "multimodal")
                     html = (ROOT / "public/road.html").read_text(encoding="utf-8")
                     catalog = catalog_json()
                     html = html.replace("__CANTELL_CATALOG__", catalog.replace("<", "\\u003c"))
                     imdg = (ROOT / "imdg-defaults.json").read_text(encoding="utf-8")
                     html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
-                    bootstrap = {"draft": draft, "historyId": history_id, "previousMultimodal": previous_multimodal,
+                    bootstrap = {"draft": draft, "historyId": history_id,
                                  "products": product_listing(db, user["police"]), "police": user["police"],
                                  "packaging": packaging_options(),
                                  "defaults": self.read_draft(db, user["id"], USER_DEFAULT_SLOT)}
