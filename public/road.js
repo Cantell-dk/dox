@@ -1005,20 +1005,33 @@ addEventListener("message", event => {
 new ResizeObserver(() => post("height",{height:document.body.scrollHeight})).observe(document.body);
 
 paintForm();
-const requested = byId.get(new URLSearchParams(location.search).get("pick"));
-if (requested?.names.length) {
-  if (draft.rows[0].id || draft.rows[0].search) {
-    if (draft.rows.length < 30) draft.rows.push(defaultRow());
-    else status("Kladden har allerede 30 godslinjer. Fjern en godslinje, hvis du vil tilføje flere.");
+function applyLinkedSelection() {
+  const search = new URLSearchParams(location.search);
+  const productId = search.get("pickProduct");
+  const product = productId ? products.find(item => item.id === productId) : undefined;
+  const row = byId.get(productId ? product?.classification : search.get("pick"));
+  const nameIndex = product?.nameIndex ?? 0;
+  if (productId && !row?.names[nameIndex]) {
+    status("Produktet blev ikke fundet i din produktliste.",true);
+    return;
   }
-  paintRows();
-  if (requested.names.length === 1 && !draft.rows.at(-1).id) select(rowArea.lastElementChild,requested,0);
-  else {
-    const card = rowArea.lastElementChild;
-    const input = card.querySelector(".search");
-    if (!cards.get(card).id) {
-      input.value = "UN " + requested.un;
-      searchGoods(input,card,cards.get(card),requested.id);
+  if (!row?.names.length) return;
+  const last = draft.rows.at(-1);
+  if (last.id || last.search) {
+    if (draft.rows.length >= 30) {
+      status("Kladden har allerede 30 godslinjer. Fjern en godslinje, hvis du vil tilføje flere.",true);
+      return;
     }
+    draft.rows.push(defaultRow());
+    paintRows();
+  }
+  const card = rowArea.lastElementChild;
+  if (product || row.names.length === 1) {
+    select(card,row,nameIndex,product);
+  } else {
+    const input = card.querySelector(".search");
+    input.value = "UN " + row.un;
+    searchGoods(input,card,cards.get(card),row.id);
   }
 }
+applyLinkedSelection();

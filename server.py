@@ -125,6 +125,9 @@ def init_db():
         CREATE TABLE IF NOT EXISTS police_users (
             user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
         );
+        CREATE TABLE IF NOT EXISTS police_product_list (
+            id INTEGER PRIMARY KEY CHECK(id = 1), products TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS sessions (
             token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
             expires INTEGER NOT NULL
@@ -222,7 +225,7 @@ def environmental_classifications():
 
 
 @lru_cache(maxsize=1)
-def police_products():
+def configured_police_products():
     products = json.loads(os.environ.get("CANTELL_POLICE_PRODUCTS", "[]"))
     valid = catalog_classifications()
     if not isinstance(products, list) or len(products) > 250:
@@ -237,8 +240,13 @@ def police_products():
     return result
 
 
+def police_products(db):
+    row = db.execute("SELECT products FROM police_product_list WHERE id=1").fetchone()
+    return json.loads(row["products"]) if row else list(configured_police_products())
+
+
 def product_listing(db, police):
-    result = list(police_products()) if police else []
+    result = police_products(db) if police else []
     for row in db.execute(
         "SELECT p.id, p.name, p.classification, p.packaging, d.settings FROM products p "
         "LEFT JOIN product_defaults d ON d.product_id=p.id ORDER BY p.name_key"
@@ -289,6 +297,19 @@ def product_settings(data, classification):
         raise ValueError("NEM må ikke være højere end nettovægten.")
     return {"net": net, "gross": gross, "environmental": env or classification in environmental_classifications(),
             "nem": nem, "nemFactor": factor, "firework": firework}
+
+
+def product_fields(data):
+    name = data.get("name")
+    classification = data.get("classification")
+    packaging = data.get("packaging", "")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 150:
+        raise ValueError("Indtast et produktnavn på højst 150 tegn.")
+    if not isinstance(classification, str) or classification not in catalog_classifications():
+        raise ValueError("Vælg en klassifikation fra stoflisten.")
+    if not isinstance(packaging, str) or (packaging and packaging not in packaging_options()):
+        raise ValueError("Vælg en standardemballage fra listen.")
+    return name.strip(), classification, packaging
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -346,7 +367,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
-        if path in {"/", "/dokument", "/stoffer", "/produkter", "/indstillinger", "/administration"}:
+        if path in {"/", "/dokument", "/stoffer", "/produkter", "/indstillinger", "/administration",
+                    "/administration/politiets-produktliste"}:
             return self.file(ROOT / "public/index.html")
         if path.startswith("/assets/") and path.removeprefix("/assets/") in ASSETS:
             asset = ROOT / "public" / path.removeprefix("/assets/")
@@ -362,6 +384,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, self.read_draft(db, user["id"], USER_DEFAULT_SLOT))
             if path == "/api/products":
                 return self.json(200, {"products": product_listing(db, user["police"]), "packaging": packaging_options(),
+                                       "environmentalClassifications": sorted(environmental_classifications())})
+            if path == "/api/admin/police-products":
+                if user["role"] != "admin":
+                    return self.json(403, {"error": "Kræver administratoradgang."})
+                return self.json(200, {"products": police_products(db), "packaging": packaging_options(),
                                        "environmentalClassifications": sorted(environmental_classifications())})
             if path == "/api/documents":
                 return self.document_history(db, user["id"], parsed.query)
@@ -467,6 +494,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.delete_document(db, user["id"], data.get("id"))
             elif path == "/api/products":
                 self.manage_product(db, data)
+            elif path == "/api/admin/police-products":
+                if user["role"] != "admin":
+                    return self.json(403, {"error": "Kræver administratoradgang."})
+                self.manage_police_product(db, data)
             elif path == "/api/users":
                 if user["role"] != "admin":
                     return self.json(403, {"error": "Kræver administratoradgang."})
@@ -649,16 +680,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             raise ValueError("Ukendt produkthandling.")
 
-        name = data.get("name")
-        classification = data.get("classification")
-        packaging = data.get("packaging", "")
-        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 150:
-            raise ValueError("Indtast et produktnavn på højst 150 tegn.")
-        if not isinstance(classification, str) or classification not in catalog_classifications():
-            raise ValueError("Vælg en klassifikation fra stoflisten.")
-        if not isinstance(packaging, str) or (packaging and packaging not in packaging_options()):
-            raise ValueError("Vælg en standardemballage fra listen.")
-        name = name.strip()
+        name, classification, packaging = product_fields(data)
         name_key = name.casefold()
         existing = db.execute("SELECT id FROM products WHERE name_key=?", (name_key,)).fetchone()
         if existing and existing["id"] != product_id:
@@ -679,11 +701,51 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     @staticmethod
+    def manage_police_product(db, data):
+        products = police_products(db)
+        action, product_id = data.get("action"), data.get("id")
+        if action in ("update", "delete"):
+            index = next((i for i, product in enumerate(products) if product["id"] == product_id), None)
+            if index is None:
+                raise ValueError("Produktet blev ikke fundet.")
+        elif action == "create":
+            if len(products) >= 250:
+                raise ValueError("Politiets produktliste kan indeholde højst 250 produkter.")
+            index = len(products)
+            product_id = "police-" + secrets.token_hex(16)
+        else:
+            raise ValueError("Ukendt produkthandling.")
+
+        if action == "delete":
+            products.pop(index)
+        else:
+            name, classification, packaging = product_fields(data)
+            if any(product["id"] != product_id and product["name"].casefold() == name.casefold()
+                   for product in products):
+                raise ValueError("Der findes allerede et produkt med det navn på Politiets produktliste.")
+            settings = product_settings(data, classification)
+            previous = products[index] if action == "update" else {}
+            # Keep the existing transport defaults specific to the selected classification.
+            if previous.get("classification") != classification:
+                previous = {}
+            updated = {**previous, **settings, "id": product_id, "police": True, "name": name,
+                       "classification": classification, "packaging": packaging}
+            if action == "create":
+                products.append(updated)
+            else:
+                products[index] = updated
+        db.execute(
+            "INSERT INTO police_product_list (id,products) VALUES (1,?) "
+            "ON CONFLICT(id) DO UPDATE SET products=excluded.products",
+            (export_json(products),),
+        )
+
+    @staticmethod
     def set_police_profile(db, user_id, enabled):
         if type(enabled) is not bool:
             raise ValueError("Vælg en gyldig Politi-profil.")
         if enabled:
-            if not police_products():
+            if not police_products(db):
                 raise ValueError("Politiets produktliste er ikke konfigureret.")
             db.execute("INSERT INTO police_users (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING", (user_id,))
         else:
@@ -734,7 +796,7 @@ def main():
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--origin", help="Ekstern HTTPS-adresse eller lokal HTTP-adresse")
     args = parser.parse_args()
-    police_products()
+    configured_police_products()
     init_db()
     if args.init_admin:
         try:

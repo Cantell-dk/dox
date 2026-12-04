@@ -124,7 +124,7 @@ function shell(content, editor = false) {
   const initials = currentUser.name.trim().split(/\s+/).slice(0,2).map(name => [...name][0]).join("").toUpperCase();
   app.innerHTML = `<header class="topbar"><div class="topbar-inner">${brand}
     <nav class="nav" aria-label="Hovedmenu">${nav.map(([href,label]) =>
-      `<a href="${href}" ${location.pathname === href ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+      `<a href="${href}" ${location.pathname === href || (href === "/administration" && location.pathname.startsWith(href + "/")) ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
     <details class="account"><summary aria-label="Min konto"><span class="avatar">${clean(initials)}</span><span class="account-name">${clean(currentUser.name)}</span></summary>
       <div class="account-menu"><p>${clean(currentUser.email)}</p><a class="button secondary small" href="/indstillinger">Indstillinger</a>
       <button class="button secondary small" id="account-password">Skift adgangskode</button>
@@ -439,10 +439,11 @@ function editor() {
     loadTimeout = setTimeout(() => {
       if (!ready) status.textContent = "Kladden kunne ikke indlæses. Genindlæs siden for at prøve igen.";
     }, 12000);
-    const pick = withSelection ? query.get("pick") : "";
     const params = new URLSearchParams();
     if (historyId) params.set("history",historyId);
-    if (pick) params.set("pick",pick);
+    for (const key of ["pick","pickProduct"]) {
+      if (withSelection && query.has(key)) params.set(key,query.get(key));
+    }
     frame.src = "/editor" + (params.size ? "?" + params : "");
   }
   addEventListener("message", event => {
@@ -454,8 +455,9 @@ function editor() {
         ready = true;
         clearTimeout(loadTimeout);
         paintMode();
-        if (query.has("pick")) {
+        if (query.has("pick") || query.has("pickProduct")) {
           query.delete("pick");
+          query.delete("pickProduct");
           history.replaceState(null,"",location.pathname + (query.size ? "?" + query.toString() : ""));
         }
         status.textContent = "Kladden gemmes automatisk på din konto";
@@ -548,10 +550,17 @@ const fields = {
   "19":"Transportens gennemførelse", "20":"Farenummer"
 };
 
-async function productList() {
-  shell(`<header class="intro"><h1>Produktliste</h1>
-    <p class="muted">Gem virksomhedens produkter med ADR-klassifikation, standardemballage og vægte til transportdokumenter.</p></header>
-    <section class="surface products-surface" aria-label="Virksomhedens produkter">
+async function productList(police = false) {
+  const title = police ? "Politiets produktliste" : "Produktliste";
+  if (police && currentUser.role !== "admin") {
+    shell(`<h1>${title}</h1><p>Denne side kræver administratoradgang.</p>`);
+    return;
+  }
+  const productApi = police ? "/api/admin/police-products" : "/api/products";
+  shell(`<header class="intro"><h1>${title}</h1>
+    <p class="muted">${police ? "Standardprodukter for alle brugere med Politi-profil." :
+      "Gem virksomhedens produkter med ADR-klassifikation, standardemballage og vægte til transportdokumenter."}</p></header>
+    <section class="surface products-surface" aria-label="${title}">
       <div class="product-toolbar">
         <label class="field">Søg efter produkt<input class="control" id="product-search" type="search"></label>
         <button type="button" class="button" id="product-add" disabled>Tilføj produkt</button>
@@ -581,23 +590,25 @@ async function productList() {
     body.innerHTML = filtered.map(product => {
       const classification = classified.get(product.classification);
       const standards = [singlePackage(product.packaging),kg(product.net,"Netto"),kg(product.gross,"Brutto"),
-        kg(product.nem,"NEM"),product.nemFactor && "NEM-faktor " + Number(product.nemFactor).toLocaleString("da-DK",{maximumFractionDigits:9})]
+        kg(product.nem,"NEM"),product.nemFactor && "NEM-faktor " + Number(product.nemFactor).toLocaleString("da-DK",{maximumFractionDigits:9}),
+        product.firework && "Fyrværkerireference " + product.firework,
+        (product.environmental || environmentalClassifications.has(product.classification)) && "Miljøfarligt"]
         .filter(Boolean);
-      return `<tr role="row"><td role="cell"><strong>${clean(product.name)}</strong>
-        ${product.environmental || environmentalClassifications.has(product.classification) ? '<span class="muted product-environmental">Miljøfarligt</span>' : ""}</td>
-        <td role="cell"><span class="product-cell-label" aria-hidden="true">Klassifikation</span>${clean(classification?.label || "Vælg en ny klassifikation")}
-          ${product.note ? `<span class="muted product-environmental">${clean(product.note)}</span>` : ""}</td>
+      return `<tr role="row"><td role="cell"><strong>${clean(product.name)}</strong></td>
+        <td role="cell"><span class="product-cell-label" aria-hidden="true">Klassifikation</span>${clean(classification?.label || "Vælg en ny klassifikation")}</td>
         <td role="cell"><span class="product-cell-label" aria-hidden="true">Standarder</span>${standards.length ? standards.map(clean).join("<br>") : "—"}</td>
-        <td role="cell">${product.police ? '<span class="muted">Standardprodukt</span>' : `<div class="history-actions">
+        <td role="cell"><div class="history-actions">
+          ${police ? "" : `<a class="button secondary small" href="/dokument?pickProduct=${encodeURIComponent(product.id)}">Brug i dokument</a>`}
+          ${police || !product.police ? `
           <button type="button" class="button secondary small" data-edit="${clean(product.id)}">Rediger</button>
-          <button type="button" class="button secondary small" data-delete="${clean(product.id)}">Slet</button>
-        </div>`}</td></tr>`;
+          <button type="button" class="button secondary small" data-delete="${clean(product.id)}">Slet</button>` : ""}
+        </div></td></tr>`;
     }).join("");
     status.textContent = filtered.length ? `${filtered.length} ${filtered.length === 1 ? "produkt" : "produkter"}` :
       (term ? "Ingen produkter matcher søgningen." : "Produktlisten er tom.");
   }
   async function reload() {
-    ({products} = await api("/api/products"));
+    ({products} = await api(productApi));
     paint();
   }
   function edit(product) {
@@ -670,7 +681,7 @@ async function productList() {
     paintStandards();
     lookup.addEventListener("input", () => fillClassifications(dropdown.value));
     bindForm(form, async data => {
-      await api("/api/products", {...data, environmental:environmental.checked,
+      await api(productApi, {...data, environmental:environmental.checked,
         action:product ? "update" : "create", id:product?.id});
       await reload();
       modal.close();
@@ -687,7 +698,7 @@ async function productList() {
     if (!confirm(`Vil du slette ${product.name} fra produktlisten?`)) return;
     button.disabled = true;
     try {
-      await api("/api/products", {action:"delete",id:product.id});
+      await api(productApi, {action:"delete",id:product.id});
       await reload();
       notify("Produktet er slettet.");
     } catch (error) {
@@ -695,7 +706,7 @@ async function productList() {
     } finally {button.disabled = false;}
   });
   try {
-    const [listing,rows] = await Promise.all([api("/api/products"),api("/api/catalog")]);
+    const [listing,rows] = await Promise.all([api(productApi),api("/api/catalog")]);
     products = listing.products;
     packages = listing.packaging;
     environmentalClassifications = new Set(listing.environmentalClassifications);
@@ -802,7 +813,8 @@ async function admin() {
     shell('<h1>Administration</h1><p>Denne side kræver administratoradgang.</p>');
     return;
   }
-  shell(`<header class="intro"><h1>Administration</h1><p class="muted">Opret brugere, tildel adgang og nulstil adgangskoder.</p></header>
+  shell(`<header class="intro"><h1>Administration</h1><p class="muted">Opret brugere, tildel adgang og nulstil adgangskoder.</p>
+    <div><a class="button secondary" href="/administration/politiets-produktliste">Politiets produktliste</a></div></header>
     <div class="admin-grid"><section class="surface admin-form"><h2>Opret bruger</h2>
       <form class="stack" id="create-user"><label class="field">Navn<input class="control" name="name" maxlength="100" required></label>
         <label class="field">E-mail<input class="control" name="email" type="email" maxlength="250" required></label>
@@ -890,6 +902,7 @@ async function start() {
     if (location.pathname === "/produkter") return await productList();
     if (location.pathname === "/indstillinger") return await settings();
     if (location.pathname === "/administration") return await admin();
+    if (location.pathname === "/administration/politiets-produktliste") return await productList(true);
     home();
   } catch (error) {
     app.textContent = "Portalen kunne ikke indlæses. Prøv at genindlæse siden.";

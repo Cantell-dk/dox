@@ -169,7 +169,7 @@ dialog.preview {width:min(94vw,920px)}
 .products-table th,.products-table td {padding:12px 20px}
 .products-table th:first-child {width:21%}
 .products-table th:nth-child(3) {width:20%}
-.products-table th:last-child {width:165px;text-align:right}
+.products-table th:last-child {width:200px;text-align:right}
 .products-table td {overflow-wrap:anywhere}
 .products-table tbody tr:last-child td {border-bottom:0}
 .product-cell-label {display:none}
@@ -191,7 +191,6 @@ dialog.preview {width:min(94vw,920px)}
 .pdf-preview-pages img {display:block;width:min(100%,793px);height:auto;margin:0 auto 8px;background:white}
 .pdf-preview-pages img:last-child {margin-bottom:0}
 
-.product-environmental {display:block;margin-top:3px;font-size:.88rem}
 .product-weights {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:12px}
 .product-nem {border:1px solid var(--line);border-radius:8px;padding:8px 12px 12px}
 .product-nem legend {font-weight:700;padding:0 6px}
