@@ -488,7 +488,6 @@ async function productList() {
         kg(product.nem,"NEM"),product.nemFactor && "NEM-faktor " + Number(product.nemFactor).toLocaleString("da-DK",{maximumFractionDigits:9})]
         .filter(Boolean);
       return `<tr role="row"><td role="cell"><strong>${clean(product.name)}</strong>
-        ${product.police ? '<span class="muted product-environmental">Politi</span>' : ""}
         ${product.environmental || environmentalClassifications.has(product.classification) ? '<span class="muted product-environmental">Miljøfarligt</span>' : ""}</td>
         <td role="cell"><span class="product-cell-label" aria-hidden="true">Klassifikation</span>${clean(classification?.label || "Vælg en ny klassifikation")}
           ${product.note ? `<span class="muted product-environmental">${clean(product.note)}</span>` : ""}</td>
@@ -629,7 +628,7 @@ async function catalog() {
     <p class="muted">Søg på UN-nummer eller dansk og engelsk godsbetegnelse.</p></header>
     <section class="surface" aria-label="Stofopslag">
       <div class="filters">
-        <label class="field">Søg i stoflisten<input type="search" class="control" id="search" placeholder="Fx 1203, benzin eller sodium ion"></label>
+        <label class="field">Søg i stoflisten<input type="search" class="control" id="search" placeholder="Fx 1203, benzin eller lithiumionbatteri"></label>
         <label class="field">Klasse<select class="control" id="class-filter"><option value="">Alle klasser</option>
           ${["1","2","3","4.1","4.2","4.3","5.1","5.2","6.1","6.2","7","8","9"].map(c => `<option value="${c}">Klasse ${c}</option>`).join("")}
         </select></label>
