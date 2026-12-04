@@ -216,7 +216,7 @@ def catalog_json():
 
 @lru_cache(maxsize=1)
 def catalog_classifications():
-    return {row["id"]: (row["cl"], row["un"]) for row in catalog_rows() if row["names"]}
+    return {row["id"]: (row["cl"], row["un"], len(row["names"])) for row in catalog_rows() if row["names"]}
 
 
 @lru_cache(maxsize=1)
@@ -272,7 +272,7 @@ def product_weight(data, field, label):
 
 
 def product_settings(data, classification):
-    class_code, un_number = catalog_classifications()[classification]
+    class_code, un_number, name_count = catalog_classifications()[classification]
     env = data.get("environmental", False)
     if type(env) is not bool:
         raise ValueError("Vælg, om produktet er miljøfarligt.")
@@ -296,8 +296,14 @@ def product_settings(data, classification):
         raise ValueError("Bruttovægten må ikke være mindre end nettovægten.")
     if nem and net and float(nem) > float(net):
         raise ValueError("NEM må ikke være højere end nettovægten.")
-    return {"net": net, "gross": gross, "environmental": env or classification in environmental_classifications(),
-            "nem": nem, "nemFactor": factor, "firework": firework}
+    settings = {"net": net, "gross": gross, "environmental": env or classification in environmental_classifications(),
+                "nem": nem, "nemFactor": factor, "firework": firework}
+    if "nameIndex" in data:
+        index = data["nameIndex"]
+        if type(index) is not int or not 0 <= index < name_count:
+            raise ValueError("Vælg en gyldig variant af godsbetegnelsen.")
+        settings["nameIndex"] = index
+    return settings
 
 
 def product_fields(data):
@@ -685,7 +691,16 @@ class Handler(BaseHTTPRequestHandler):
         existing = db.execute("SELECT id FROM products WHERE name_key=?", (name_key,)).fetchone()
         if existing and existing["id"] != product_id:
             raise ValueError("Der findes allerede et produkt med det navn.")
-        settings = export_json(product_settings(data, classification))
+        settings = product_settings(data, classification)
+        if action == "update" and "nameIndex" not in settings:
+            previous = db.execute(
+                "SELECT d.settings FROM products p JOIN product_defaults d ON d.product_id=p.id "
+                "WHERE p.id=? AND p.classification=?", (product_id, classification),
+            ).fetchone()
+            if previous:
+                index = json.loads(previous["settings"]).get("nameIndex")
+                if index is not None:
+                    settings["nameIndex"] = index
         values = (name, name_key, classification, packaging)
         if action == "create":
             product_id = secrets.token_hex(16)
@@ -697,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Produktet blev ikke fundet.")
         db.execute(
             "INSERT INTO product_defaults (product_id,settings) VALUES (?,?) "
-            "ON CONFLICT(product_id) DO UPDATE SET settings=excluded.settings", (product_id, settings),
+            "ON CONFLICT(product_id) DO UPDATE SET settings=excluded.settings", (product_id, export_json(settings)),
         )
 
     @staticmethod

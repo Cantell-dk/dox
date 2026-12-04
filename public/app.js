@@ -7,6 +7,7 @@ const query = new URLSearchParams(location.search);
 const clean = value => String(value ?? "").replace(/[&<>"']/g, ch =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[ch]));
 const fold = value => String(value).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+const hazardLabels = value => value.replace(/\s*\+\s*/g, " + ");
 const brand = '<a class="brand" href="/" aria-label="Cantell Dox, forside"><img src="/assets/logo-dark.webp" alt="Cantell, Part of Presto Group"><span>Dox</span></a>';
 const tagline = "Lav transportdokumenter · Gem transportdokumentation · Opslag i stoflisten";
 const adrSource = 'https://unece.org/adr-2025-files';
@@ -578,8 +579,6 @@ async function productList(police = false) {
   const search = document.querySelector("#product-search");
   const add = document.querySelector("#product-add");
   const table = document.querySelector("#product-table");
-  const describe = row => [`UN ${row.un} ${row.da}`,row.cl === "1" ? row.c["3b"] : row.c["5"] || row.cl,
-    row.c["4"],["1950","2037"].includes(row.un) && row.c["3b"]].filter(Boolean).join(" · ");
   const singlePackage = (name = "") => name.replace(/\([^()]+\)$/, "");
   let products = [], packages, classified, environmentalClassifications;
   const kg = (value,label) => value ? label + ": " + Number(value).toLocaleString("da-DK",{maximumFractionDigits:9}) + " kg" : "";
@@ -588,7 +587,7 @@ async function productList(police = false) {
     const filtered = products.filter(product => fold(product.name).includes(term));
     table.hidden = !filtered.length;
     body.innerHTML = filtered.map(product => {
-      const classification = classified.get(product.classification);
+      const classification = classified.get(`${product.classification}:${product.nameIndex ?? 0}`);
       const standards = [singlePackage(product.packaging),kg(product.net,"Netto"),kg(product.gross,"Brutto"),
         kg(product.nem,"NEM"),product.nemFactor && "NEM-faktor " + Number(product.nemFactor).toLocaleString("da-DK",{maximumFractionDigits:9}),
         product.firework && "Fyrværkerireference " + product.firework,
@@ -617,8 +616,13 @@ async function productList(police = false) {
         inputmode="decimal" value="${clean(product?.[field])}"></label>`;
     openModal(product ? "Rediger produkt" : "Tilføj produkt", `<form class="stack">
       <label class="field">Produktnavn<input class="control" name="name" maxlength="150" value="${clean(product?.name)}" required></label>
-      <label class="field">Søg i klassifikationer<input type="search" class="control" id="classification-search" placeholder="Fx 1170, ethanol eller benzin"></label>
-      <label class="field">Klassifikation<select class="control" name="classification" aria-label="Klassifikation" required></select></label>
+      <div class="classification-picker">
+        <label class="field" for="classification-search">Klassifikation</label>
+        <input type="search" class="control" id="classification-search" role="combobox" aria-autocomplete="list"
+          aria-controls="classification-results" aria-expanded="false" autocomplete="off" placeholder="Søg på UN-nummer eller godsbetegnelse" required>
+        <div class="classification-results" id="classification-results" role="listbox" aria-label="Klassifikationer" hidden></div>
+        <p class="muted classification-empty" role="status" hidden>Ingen klassifikationer matcher søgningen.</p>
+      </div>
       <label class="field">Standardemballage<select class="control" name="packaging" aria-label="Standardemballage">
         <option value="">Ingen standardemballage</option>${Object.keys(packages).map(key =>
           `<option value="${clean(key)}">${clean(singlePackage(key))}</option>`).join("")}</select></label>
@@ -641,16 +645,19 @@ async function productList(police = false) {
       <button type="submit" class="button">Gem produkt</button>
     </form>`);
     const form = modal.querySelector("form");
-    const dropdown = form.elements.classification;
     const lookup = form.querySelector("#classification-search");
+    const results = form.querySelector("#classification-results");
+    const noMatches = form.querySelector(".classification-empty");
+    let selected = classified.get(`${product?.classification}:${product?.nameIndex ?? 0}`);
+    let matches = [], activeIndex = -1;
     form.elements.packaging.value = product?.packaging || "";
     const {environmental,nemMethod,nem,nemFactor,firework} = form.elements;
     let manualEnvironmental = Boolean(product?.environmental) && !environmentalClassifications.has(product?.classification);
     nemMethod.value = product?.nemFactor ? "factor" : product?.nem ? "fixed" : "";
     function paintStandards() {
-      const row = classified.get(dropdown.value)?.row;
+      const row = selected?.row;
       const isClassOne = row?.cl === "1";
-      const automatic = environmentalClassifications.has(dropdown.value);
+      const automatic = environmentalClassifications.has(row?.id);
       environmental.disabled = automatic;
       environmental.checked = automatic || manualEnvironmental;
       form.querySelector(".product-nem").hidden = !isClassOne;
@@ -663,25 +670,71 @@ async function productList(police = false) {
       firework.closest("label").hidden = firework.disabled;
     }
     environmental.addEventListener("change", () => {manualEnvironmental = environmental.checked;});
-    dropdown.addEventListener("change", paintStandards);
     nemMethod.addEventListener("change", paintStandards);
-    function fillClassifications(selected) {
-      const words = fold(lookup.value.trim()).replace(/^un(?=\d)/,"un ").split(/\s+/).filter(Boolean);
-      const matching = [...classified.values()].filter(item => words.every(word => item.text.includes(word)));
-      const choices = matching.slice(0,100);
-      if (selected && classified.has(selected) && !choices.some(item => item.id === selected)) {
-        choices.unshift(classified.get(selected));
-      }
-      const placeholder = !matching.length ? "Ingen match" : matching.length > 100 ?
-        "Vælg klassifikation, eller indsnævr søgningen" : "Vælg klassifikation";
-      dropdown.replaceChildren(new Option(placeholder,""), ...choices.map(item => new Option(item.label,item.id)));
-      dropdown.value = selected && classified.has(selected) ? selected : "";
+    function closeClassifications() {
+      activeIndex = -1;
+      results.hidden = noMatches.hidden = true;
+      lookup.setAttribute("aria-expanded","false");
+      lookup.removeAttribute("aria-activedescendant");
     }
-    fillClassifications(product?.classification);
-    paintStandards();
-    lookup.addEventListener("input", () => fillClassifications(dropdown.value));
+    function showClassifications() {
+      const term = selected ? selected.row.un : lookup.value.trim();
+      const words = fold(term).replace(/^un(?=\d)/,"un ").split(/\s+/).filter(Boolean);
+      matches = [...classified.values()].filter(item => words.every(word => item.text.includes(word))).slice(0,30);
+      activeIndex = -1;
+      lookup.removeAttribute("aria-activedescendant");
+      results.innerHTML = matches.map((item,index) =>
+        `<div id="classification-option-${index}" data-index="${index}" role="option" aria-selected="false">${clean(item.label)}</div>`).join("");
+      results.hidden = !matches.length;
+      noMatches.hidden = Boolean(matches.length);
+      lookup.setAttribute("aria-expanded",String(!results.hidden));
+    }
+    function chooseClass(item) {
+      selected = item;
+      lookup.value = item?.label || "";
+      lookup.setCustomValidity(item ? "" : "Vælg en klassifikation fra listen.");
+      closeClassifications();
+      paintStandards();
+    }
+    chooseClass(selected);
+    lookup.addEventListener("focus", showClassifications);
+    lookup.addEventListener("click", () => {if (results.hidden) showClassifications();});
+    lookup.addEventListener("blur", closeClassifications);
+    lookup.addEventListener("input", () => {
+      selected = undefined;
+      lookup.setCustomValidity("Vælg en klassifikation fra listen.");
+      paintStandards();
+      showClassifications();
+    });
+    results.addEventListener("mousedown", event => event.preventDefault());
+    results.addEventListener("click", event => {
+      const option = event.target.closest("[data-index]");
+      if (option) chooseClass(matches[Number(option.dataset.index)]);
+    });
+    lookup.addEventListener("keydown", event => {
+      if (event.key === "Escape" && (!results.hidden || !noMatches.hidden)) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeClassifications();
+      } else if (event.key === "Enter" && !results.hidden && activeIndex >= 0) {
+        event.preventDefault();
+        chooseClass(matches[activeIndex]);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (results.hidden) showClassifications();
+        if (!matches.length) return;
+        results.children[activeIndex]?.setAttribute("aria-selected","false");
+        activeIndex = event.key === "ArrowDown" ? Math.min(activeIndex + 1,matches.length - 1) :
+          (activeIndex <= 0 ? matches.length - 1 : activeIndex - 1);
+        const option = results.children[activeIndex];
+        option.setAttribute("aria-selected","true");
+        lookup.setAttribute("aria-activedescendant",option.id);
+        option.scrollIntoView({block:"nearest"});
+      }
+    });
     bindForm(form, async data => {
-      await api(productApi, {...data, environmental:environmental.checked,
+      await api(productApi, {...data, classification:selected.row.id, nameIndex:selected.index,
+        environmental:environmental.checked,
         action:product ? "update" : "create", id:product?.id});
       await reload();
       modal.close();
@@ -711,17 +764,21 @@ async function productList(police = false) {
     packages = listing.packaging;
     environmentalClassifications = new Set(listing.environmentalClassifications);
     const labels = new Map();
-    const entries = rows.filter(row => row.names.length).map(row => {
-      const label = describe(row);
+    const entries = rows.flatMap(row => row.names.map(([da,en],index) => {
+      const qualifier = row.da.startsWith(da) ? row.da.slice(da.length).replace(/^[, ]+/,"").trim() : "";
+      const primary = row.cl === "1" ? row.c["3b"] : hazardLabels(row.c["5"] || row.cl);
+      const translatedVariant = row.names.some(([other],position) => other === da && position !== index) && en;
+      const label = [`UN ${row.un} ${da}`,/^eller\s/i.test(qualifier) ? "" : qualifier,translatedVariant,
+        primary,row.c["4"],["1950","2037"].includes(row.un) && row.c["3b"]].filter(Boolean).join(" · ");
       labels.set(label,(labels.get(label) || 0)+1);
-      return {id:row.id,row,label,text:fold([label,row.en].join(" "))};
-    });
+      return {row,index,label,text:fold([label,en].join(" "))};
+    }));
     classified = new Map(entries.map(item => {
       if (labels.get(item.label) > 1) {
         const c = item.row.c;
-        item.label += " · " + (c["6"]?.match(/\b640[A-Z]\b/)?.[0] || c["15"] || c["8"] || item.id);
+        item.label += " · " + (c["6"]?.match(/\b640[A-Z]\b/)?.[0] || c["15"] || c["8"] || item.row.id);
       }
-      return [item.id,item];
+      return [`${item.row.id}:${item.index}`,item];
     }));
     add.disabled = false;
     paint();
@@ -773,7 +830,7 @@ async function catalog() {
     const start = page * size;
     results.innerHTML = filtered.slice(start,start+size).map(row =>
       `<tr><td class="un-number">UN ${row.un}</td><td><span class="entry">${clean(row.da)}</span></td>
-       <td>${clean(row.cl)}</td><td>${clean(row.c["4"] || "–")}</td><td>${clean(row.c["5"] || "–")}</td>
+       <td>${clean(row.cl)}</td><td>${clean(row.c["4"] || "–")}</td><td>${clean(hazardLabels(row.c["5"] || "–"))}</td>
        <td><button class="button secondary small" type="button" data-entry="${row.id}" aria-label="Vis UN ${row.un}">Vis</button></td></tr>`).join("");
     if (!filtered.length) results.innerHTML = '<tr><td colspan="6">Ingen poster matcher søgningen.</td></tr>';
     count.textContent = filtered.length ? `${start+1}–${Math.min(start+size,filtered.length)} af ${filtered.length.toLocaleString("da-DK")} poster` : "0 poster";
@@ -796,9 +853,10 @@ async function catalog() {
     const row = byId.get(event.target.closest("button")?.dataset.entry);
     if (!row) return;
     const detail = Object.entries(fields).filter(([key]) => row.c[key]).sort(([a],[b]) => Number.parseFloat(a)-Number.parseFloat(b))
-      .map(([key,title]) => `<div><dt>${key} · ${title}</dt><dd>${clean(row.c[key])}</dd></div>`).join("");
+      .map(([key,title]) => `<div><dt>${key} · ${title}</dt><dd>${clean(key === "5" ? hazardLabels(row.c[key]) : row.c[key])}</dd></div>`).join("");
+    const note = row.note?.replace("Kontrollér de særlige dokumentkrav til klasse 1 i ADR 5.4.1.2.1.","").trim();
     openModal(`UN ${row.un} · Klasse ${row.cl}`, `<p><strong>${clean(row.da)}</strong></p><p class="muted">${clean(row.en)}</p>
-      ${row.note ? `<p class="note">${clean(row.note)}</p>` : ""}<dl class="detail-grid">${detail}</dl>
+      ${note ? `<p class="note">${clean(note)}</p>` : ""}<dl class="detail-grid">${detail}</dl>
       ${row.names.length ? `<div class="modal-actions"><a class="button" href="/dokument?pick=${row.id}">Brug i dokument</a></div>` : ""}`);
   });
   paint();
