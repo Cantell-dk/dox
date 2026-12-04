@@ -802,11 +802,11 @@ function makePdfNode() {
   const fireworksNotes = fireworkNotes();
   const image = (data, cls, alt) => imageData(data) ? `<img class="${cls}" src="${data}" alt="${alt}">` : "";
   node.innerHTML = `<header class="pdf-top"><h1>Transportdokument / <i>Transport document</i></h1>
-    ${draft.date < "2027-01-01" ? '<strong class="pdf-draft">Kladde / <i>Draft</i></strong>' : ""}<span class="pdf-page-number"></span></header>
+    <span class="pdf-page-number"></span></header>
     <div class="pdf-form">
       <div class="pdf-addresses">
         <div class="pdf-box"><p class="pdf-label">Afsender <i>Shipper</i></p><p class="lines">${escapeHtml(draft.sender)}</p></div>
-        <div class="pdf-adr">ADR</div>
+        <div class="pdf-adr"><span class="pdf-adr-mark" role="img" aria-label="ADR"></span></div>
         <div class="pdf-box"><p class="pdf-label">Modtager <i>Consignee</i></p><p class="lines">${escapeHtml(draft.recipient)}</p></div>
         <div class="pdf-brand">${image(draft.logo,"logo","Logo") || '<img class="logo" src="/assets/logo.png" alt="Cantell, Part of Presto Group">'}</div>
       </div>
