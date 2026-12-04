@@ -67,11 +67,13 @@ GitHub Actions kører tests ved push og pull requests. Kontrollér lokalt med `p
 
 ## Transportdokument og adressebog
 
-Åbn **Transportdokument**, vælg ADR-udgave, og vælg en tabelpost på hver godslinje. Formularen gemmer en kladde pr. udgave på din konto. Adressebogen deles mellem dine kladder. Under **Stofliste** kan du søge på dansk og engelsk, filtrere på klasse og åbne den valgte post direkte i dokumentet.
+Åbn **Transportdokument**, og skift mellem ADR og Multimodal øverst i editoren. Adresser, godslinjer og udsteder deles. Skiftet viser eller skjuler de ekstra felter til multimodal transport uden at fjerne deres værdier. En tidligere separat multimodal kladde kan indlæses fra editoren.
+
+Når en PDF genereres, gemmes PDF-filen og transportdataene i kontoens historik på **Oversigt**. **Genåbn** åbner en redigerbar kopi af det genererede dokument uden at overskrive den aktuelle kladde.
 
 **Importér JSON** kan åbne en vejtransportkladde eksporteret fra den oprindelige HTML. Poster med tvetydige eller ændrede godsbetegnelser skal vælges igen. Gamle kladder og adresser i den oprindelige browsers lokale lager overføres ikke automatisk. PDF'en indeholder de indtastede oplysninger og de valgte tabeldata. Forsendelsesspecifikke erklæringer og særbestemmelser angives i **Øvrige oplysninger**. Vælg kun frimængdeberegningen, når mængderne er angivet efter ADR 1.1.3.6.3. Formularen anvender faktor 50 for transportkategori 1 som standard i ADR 2027 og kan anvende overgangsbestemmelsen i 1.6.1.61, når den vælges.
 
-Den multimodale formular kan stadig åbnes og eksporteres. Den bruger stofdata fra den oprindelige HTML. Ved en konkret søforsendelse skal oplysningerne kontrolleres mod den relevante IMDG-udgave.
+Det fælles stofopslag bruger ADR. Bekræft godsidentifikation og oplysninger om søtransport mod den relevante IMDG-udgave før udstedelse.
 
 ## Datagrundlag
 

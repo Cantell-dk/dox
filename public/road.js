@@ -10,18 +10,21 @@ const searchFold = value => String(value ?? "").normalize("NFD").replace(/\p{Dia
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
 const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Copenhagen"}).format(new Date());
-const common = ["sender","recipient","issuer","issuerName","date","reference","additional","points","transition"];
+const multimodalFields = ["documentNumber","forwarder","emergencyPhone","vessel","loadingPort","dischargePort",
+  "destination","container","seal","containerType","tare","totalGross","issuerPlace","issuerRole","carriageClause"];
+const common = ["sender","recipient","issuer","issuerName","date","reference","additional","points","transition",...multimodalFields];
+let mode = "adr";
 const transitional = new Set(["0081","0082","0084","0241","0331","0332","0482","1005","1017"]);
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"", techDa:"", techEn:"",
-  hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:""});
+  hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", imdgDescription:"",marks:"",gross:"",net:"",volume:"",flashpoint:"",ems:"",marine:false});
 const initialDoc = () => ({sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
-  additional:"", points:false, transition:false, logo:"", signature:"", rows:[defaultRow()]});
+  additional:"", points:false, transition:false, logo:"", signature:"",
+  ...Object.fromEntries(multimodalFields.map(key => [key, key === "carriageClause" ? false : ""])), rows:[defaultRow()]});
 const load = (key, fallback) => {
   try {return JSON.parse(boot.draft[key]) ?? fallback;}
   catch {return fallback;}
 };
-let draft = {...initialDoc(),...load("roadDocument",{})};
-if (!Array.isArray(draft.rows) || !draft.rows.length) draft.rows = [defaultRow()];
+let draft = sanitizeImport(load("roadDocument",{}),true);
 let storedDocument = boot.draft.roadDocument;
 const addresses = {sender:load("afsenderAddresses",[]),recipient:load("modtagerAddresses",[])};
 const message = document.querySelector("#editor-message");
@@ -55,7 +58,7 @@ function download(data, fileName) {
 function docName(extension) {
   const sender = draft.sender.split("\n")[0].trim();
   const recipient = draft.recipient.split("\n")[0].trim();
-  return [...[sender,recipient].filter(Boolean).map(s => s.slice(0,55)),draft.date || today,"ADR " + boot.slot]
+  return [...[sender,recipient].filter(Boolean).map(s => s.slice(0,55)),draft.date || today, mode === "multimodal" ? "Multimodal" : "ADR"]
     .join(" - ").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_") + "." + extension;
 }
 function labels(row, model) {
@@ -129,6 +132,12 @@ function paintRows() {
     rowArea.append(card);
   });
   document.querySelector("#add").disabled = draft.rows.length >= 30;
+  paintMode();
+}
+function paintMode() {
+  const multimodal = mode === "multimodal";
+  for (const field of document.querySelectorAll("[data-multimodal]")) field.hidden = !multimodal;
+  for (const field of document.querySelectorAll("[data-adr]")) field.hidden = multimodal;
 }
 function paintForm() {
   for (const key of common) {
@@ -136,7 +145,6 @@ function paintForm() {
     if (node.type === "checkbox") node.checked = draft[key];
     else node.value = draft[key];
   }
-  document.querySelector("#transition-label").hidden = boot.slot !== "2027";
   paintRows();
   paintImage("logo");
   paintImage("signature");
@@ -353,7 +361,11 @@ function legacySelection(value) {
 }
 function importLegacy(data) {
   const result = {...initialDoc(),sender:data.afsender,recipient:data.modtager,issuer:data.virksomhed,
-    issuerName:data.navn, reference:data.reference,additional:data.additionalInfo,rows:[]};
+    issuerName:data.navn, reference:data.reference, additional:data.additionalInfo, issuerPlace:data.sted,
+    issuerRole:data.stilling, emergencyPhone:data.tel, documentNumber:data.documentNo, forwarder:data.reference2,
+    vessel:data.vesselNo, loadingPort:data.departure, dischargePort:data.arrival, destination:data.destination,
+    container:data.containerID, seal:data.sealID, containerType:data.containerType, tare:data.containerTare,
+    totalGross:data.containerGross, logo:data.logoImage, signature:data.signatureImage,rows:[]};
   for (const [index,suffix] of ["","2","3","4"].entries()) {
     if (index && ["hide","hidden"].includes(data["no"+(index+1)])) continue;
     const entry = data["unNumberInput"+suffix];
@@ -363,7 +375,8 @@ function importLegacy(data) {
       pack:data["selectBox"+suffix], count:data["number"+suffix], amount:data["quantity"+suffix],unit:data["quantityUnit"+suffix],
       nem:data["NEMquantity"+suffix],techDa:data["technicalName"+suffix+"DK"],techEn:data["technicalName"+suffix],
       waste:data["affaldYes"+suffix],env:data["ecotoxicYes"+suffix],empty:data["urensetYes"+suffix],
-      lq:data["lqYes"+suffix],together:data["sammenpakning"+suffix]});
+      lq:data["lqYes"+suffix],together:data["sammenpakning"+suffix],
+      flashpoint:data["flashpoint"+suffix],gross:data["gross"+suffix]});
   }
   return result;
 }
@@ -389,7 +402,7 @@ function sanitizeImport(source, sameVersion) {
   return result;
 }
 document.querySelector("#json-export").addEventListener("click", () => {
-  download(new Blob([JSON.stringify({format:"cantell-adr",version:boot.slot,document:draft},null,2)],
+  download(new Blob([JSON.stringify({format:"cantell-adr",version:"adr",document:draft},null,2)],
     {type:"application/json"}),docName("json"));
 });
 document.querySelector("#json-import").addEventListener("click", () => document.querySelector("#import-file").click());
@@ -401,7 +414,7 @@ document.querySelector("#import-file").addEventListener("change", async event =>
     const data = JSON.parse(await file.text());
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Ugyldig kladdefil.");
     if (data.format === "cantell-adr" && data.document && typeof data.document === "object") {
-      draft = sanitizeImport(data.document,data.version === boot.slot);
+      draft = sanitizeImport(data.document,data.version === "adr" || data.version === "2027");
     } else if ("afsender" in data && "unNumberInput" in data) {
       draft = sanitizeImport(importLegacy(data),true);
     } else throw new Error("Filen er ikke en transportkladde fra Cantell.");
@@ -412,6 +425,16 @@ document.querySelector("#import-file").addEventListener("change", async event =>
   } catch (error) {
     status(error.message || "Kladdefilen kunne ikke åbnes.",true);
   } finally {event.target.value = "";}
+});
+const previousButton = document.querySelector("#previous-multimodal");
+const previous = boot.previousMultimodal;
+previousButton.hidden = !previous || !Object.keys(previous).length;
+previousButton.addEventListener("click", () => {
+  if (!confirm("Vil du indlæse den tidligere multimodale kladde i editoren? Den erstatter felterne i den åbne kladde.")) return;
+  draft = sanitizeImport(importLegacy(previous),true);
+  paintForm();
+  save();
+  status("Tidligere multimodal kladde indlæst. Vælg eventuelle tvetydige stofposter igen.");
 });
 const resetDialog = document.querySelector("#reset-modal");
 document.querySelector("#reset").addEventListener("click", () => {
@@ -433,8 +456,7 @@ function pointsResult() {
   const totals = new Map();
   let sum = 0;
   let incomplete = false;
-  const useOld = boot.slot === "2025" ||
-    (draft.transition && draft.date && draft.date <= "2030-12-31");
+  const useOld = draft.transition && draft.date && draft.date <= "2030-12-31";
   for (const model of draft.rows) {
     if (model.lq) continue;
     const row = byId.get(model.id);
@@ -494,13 +516,13 @@ function validate() {
       throw new Error(prefix + "Udfyld de særlige dokumentoplysninger under Øvrige oplysninger.");
     }
   }
-  if (draft.points) {
+  if (mode === "adr" && draft.points) {
     const result = pointsResult();
     if (result.error || result.sum>1000) throw new Error(result.error || "Over 1.000 point. Fjern frimængdeberegningen fra dokumentet, eller kontrollér mængderne.");
   }
 }
 
-function goodsText(row, model, lang) {
+function goodsText(row, model, lang, multimodal = false) {
   const en = lang === "en";
   const name = row.names[model.name][en ? 1 : 0];
   const tech = (en ? model.techEn : model.techDa).trim();
@@ -511,9 +533,9 @@ function goodsText(row, model, lang) {
   const description = "UN " + row.un + " " + (waste ? (en ? "WASTE, " : "AFFALD, ") : "") + name +
     (tech && /(^|\s)(172|274|318)(\s|$)/.test(row.c["6"] || "") ? " (" + tech + ")" : "") + residue;
   const group = row.c["4"];
-  const restrictions = [[labels(row,model),group].filter(Boolean).join(", "),tunnel(row)].filter(Boolean).join(" ");
+  const restrictions = [[labels(row,model),group].filter(Boolean).join(", "),multimodal ? "" : tunnel(row)].filter(Boolean).join(" ");
   const empty = model.empty && row.un !== "3509" ? (en ? "EMPTY, UNCLEANED" : "TOM, URENSET") : "";
-  const rest = [model.env && !["3077","3082"].includes(row.un) && (en ? "ENVIRONMENTALLY HAZARDOUS" : "MILJØFARLIGT"),
+  const rest = [multimodal && model.marine && "MARINE POLLUTANT", !multimodal && model.env && !["3077","3082"].includes(row.un) && (en ? "ENVIRONMENTALLY HAZARDOUS" : "MILJØFARLIGT"),
     model.lq && (en ? "LIMITED QUANTITY" : "BEGRÆNSET MÆNGDE")].filter(Boolean);
   return [empty,description,restrictions,...rest].filter(Boolean).join(", ");
 }
@@ -525,10 +547,13 @@ function makePdfNode() {
     const row = byId.get(model.id);
     const pack = model.pack.trim();
     const englishPack = packNames[pack] || pack;
+    const count = model.together || model.bulk ? "" : model.count;
+    const packaging = model.together ? "Sammenpakket" : model.bulk ? pack || "Tank/bulk" : pack;
+    const packagingEn = model.together ? "Packed together" : model.bulk ? englishPack || "Tank/bulk" : englishPack;
     const quantity = !model.empty && row.un !== "3509" && model.amount.trim() ? model.amount + " " + model.unit : "";
     const nem = row.cl === "1" && model.nem && model.nem + " kg NEM / NEQ";
-    return `<tr><td>${model.together ? "Sammenpakket" : model.bulk ? escapeHtml(pack || "Tank/bulk") : escapeHtml(model.count + " × " + pack)}
-        <span class="pdf-en">${model.together ? "Packed together" : model.bulk ? escapeHtml(englishPack || "Tank/bulk") : escapeHtml(englishPack)}</span></td>
+    return `<tr><td>${escapeHtml(count)}</td>
+      <td>${escapeHtml(packaging)}${packagingEn !== packaging ? `<span class="pdf-en">${escapeHtml(packagingEn)}</span>` : ""}</td>
       <td><strong>${escapeHtml(goodsText(row,model,"da"))}</strong><span class="pdf-en">${escapeHtml(goodsText(row,model,"en"))}</span></td>
       <td>${escapeHtml(quantity)}${nem ? "<br>" + escapeHtml(nem) : ""}</td></tr>`;
   }).join("");
@@ -536,22 +561,105 @@ function makePdfNode() {
   const pointDetails = points ? [...points.totals.entries()].sort().map(([tc,value]) =>
     `<p>Transportkategori / transport category ${tc} · ${value.amount} (kg/L) · ${value.points} point(s)</p>`).join("") : "";
   const image = (data, cls, alt) => imageData(data) ? `<img class="${cls}" src="${data}" alt="${alt}">` : "";
-  const yearOutsidePeriod = (boot.slot === "2027" && draft.date < "2027-01-01") ||
-    (boot.slot === "2025" && draft.date > "2027-06-30");
-  node.innerHTML = `<div class="pdf-top"><div><p class="pdf-sub">ADR ${boot.slot} · Vejtransport / Road transport${yearOutsidePeriod ? " · KLADDE / DRAFT" : ""}</p><h1>Transportdokument</h1>
-    <p class="pdf-sub">Dangerous goods transport document</p></div>${image(draft.logo,"logo","Logo")}</div>
-    <div class="pdf-addresses"><div class="pdf-box"><p class="pdf-label">Afsender / Consignor</p><p class="lines">${escapeHtml(draft.sender)}</p></div>
-    <div class="pdf-box"><p class="pdf-label">Modtager / Consignee</p><p class="lines">${escapeHtml(draft.recipient)}</p></div></div>
-    <h2>Farligt gods / Dangerous goods</h2>
-    <table class="pdf-goods"><thead><tr><th>Kolli / Packages</th><th>Godsidentifikation / Description</th><th>Mængde / Quantity</th></tr></thead><tbody>${contents}</tbody></table>
-    ${points ? `<div class="pdf-notes"><h2>ADR 1.1.3.6</h2>${pointDetails}<p><strong>I alt / Total · ${points.sum} point(s)</strong></p></div>` : ""}
-    ${draft.additional.trim() ? `<div class="pdf-notes"><h2>Øvrige oplysninger / Additional information</h2><p class="lines">${escapeHtml(draft.additional)}</p></div>` : ""}
-    <div class="pdf-footer"><p class="pdf-label">Udstedt af / Issued by</p>
-    <p>${escapeHtml([draft.issuer,draft.issuerName].filter(Boolean).join(" · "))}</p>
-    <p>${escapeHtml(draft.date)}${draft.reference ? " · " + escapeHtml(draft.reference) : ""}</p>
-    ${image(draft.signature,"signature","Signatur")}</div>`;
+  node.innerHTML = `<header class="pdf-top"><h1>Transportdokument / <i>Transport document</i></h1>
+    ${draft.date < "2027-01-01" ? '<strong class="pdf-draft">Kladde / Draft</strong>' : ""}<span class="pdf-page-number"></span></header>
+    <div class="pdf-form">
+      <div class="pdf-addresses">
+        <div class="pdf-box"><p class="pdf-label">Afsender <i>Shipper</i></p><p class="lines">${escapeHtml(draft.sender)}</p></div>
+        <div class="pdf-adr">ADR</div>
+        <div class="pdf-box"><p class="pdf-label">Modtager <i>Consignee</i></p><p class="lines">${escapeHtml(draft.recipient)}</p></div>
+        <div class="pdf-brand">${image(draft.logo,"logo","Logo") || '<img class="logo" src="/assets/logo.png" alt="Cantell, Part of Presto Group">'}</div>
+      </div>
+      <div class="pdf-goods-box">
+        <table class="pdf-goods"><thead><tr>
+          <th>Antal <i>Number</i></th><th>Emballage <i>Packaging</i></th>
+          <th>Godsidentifikation <i>Description of dangerous goods</i></th><th>Mængde <i>Quantity</i></th>
+        </tr></thead><tbody>${contents}</tbody></table>
+        <div class="pdf-goods-space" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      </div>
+      <section class="pdf-notes"><h2>Yderligere informationer / <i>Additional information</i></h2>
+        ${points ? `<p><strong>ADR 1.1.3.6</strong></p>${pointDetails}<p><strong>I alt / Total · ${points.sum} point(s)</strong></p>` : ""}
+        <p class="lines">${escapeHtml(draft.additional)}</p>
+      </section>
+      <footer class="pdf-footer"><h2>Udstedt af / <i>Issued by</i></h2>
+        <div class="pdf-footer-fields">
+          <div><p>Virksomhed / <i>Company:</i> ${escapeHtml(draft.issuer)}</p>
+            <p>Navn / <i>Name:</i> ${escapeHtml(draft.issuerName)}</p>
+            ${draft.reference ? `<p>Reference: ${escapeHtml(draft.reference)}</p>` : ""}</div>
+          <div><p>Dato / <i>Date:</i> ${escapeHtml(draft.date)}</p>
+            <p class="pdf-signature">Underskrift / <i>Signature:</i> ${image(draft.signature,"signature","Signatur")}</p></div>
+        </div>
+      </footer>
+    </div>`;
   return node;
 }
+function makeMultimodalPdf() {
+  const documentPages = document.createElement("div");
+  const field = (label, value = "", cls = "") =>
+    `<div class="imdg-field ${cls}"><span>${label}</span><p class="lines">${escapeHtml(value)}</p></div>`;
+  const header = continuation => `<header class="pdf-top imdg-title">
+    <h1>Multimodal dangerous goods form</h1>${continuation ? "<span>Continuation Sheet</span>" : ""}</header>`;
+  const image = (value, css, fallback = "") => {
+    const src = imageData(value) ? value : fallback;
+    return src ? `<img class="${css}" src="${src}" alt="">` : "";
+  };
+  const top = `<div class="imdg-top">
+    ${field("1. Shipper / Consignor / Sender",draft.sender,"imdg-shipper")}
+    ${field("2. Transport document number",draft.documentNumber,"imdg-docno")}
+    <div class="imdg-field imdg-paging"><span>3.</span><p class="pdf-page-number"></p></div>
+    ${field("4. Shipper’s reference",draft.reference,"imdg-reference")}
+    ${field("5. Freight Forwarder’s reference",draft.forwarder,"imdg-forwarder")}
+  </div>`;
+  const handling = [draft.carriageClause && "Carriage in accordance with ADR 1.1.4.2.1",
+    draft.emergencyPhone && "Emergency telephone: " + draft.emergencyPhone,draft.additional].filter(Boolean).join("\n");
+  const details = `<div class="imdg-details">
+    ${field("6. Consignee",draft.recipient)}
+    ${field("7. Carrier (to be completed by the carrier)")}
+    <div class="imdg-field imdg-logo">${image(draft.logo,"logo","/assets/logo.png")}</div>
+    <div class="imdg-field imdg-declaration"><strong>SHIPPER’S DECLARATION</strong>
+    <p>I hereby declare that the contents of this consignment are fully and accurately described below by the proper shipping name, and are classified, packaged, marked and labelled/placarded, and are in all respects in proper condition for transport according to the applicable international and national governmental regulations.</p></div>
+    <div class="imdg-route"><div class="imdg-field imdg-air"><span>8. This shipment is within the limitations prescribed for:</span><p>PASSENGER AND CARGO AIRCRAFT &nbsp; / &nbsp; CARGO AIRCRAFT ONLY</p></div>
+    ${field("10. Vessel / flight no. and date",draft.vessel)}
+    ${field("11. Port / place of loading",draft.loadingPort)}
+    ${field("12. Port / place of discharge",draft.dischargePort)}
+    ${field("13. Destination",draft.destination)}</div>
+    ${field("9. Additional handling information",handling,"imdg-handling")}
+  </div>`;
+  const goods = `<div class="pdf-goods-box"><table class="imdg-goods"><thead><tr>
+    <th>14. Shipping marks</th><th>Number and kind of packages; description of goods</th>
+    <th>Gross mass (kg)</th><th>Net mass / quantity</th><th>Cube (m³)</th>
+    </tr></thead><tbody>${draft.rows.map(model => {
+      const row = byId.get(model.id);
+      const packaging = [model.count, packNames[model.pack] || model.pack].filter(Boolean).join(" × ");
+      const description = model.imdgDescription.trim() || goodsText(row,model,"en",true);
+      const hazard = [model.flashpoint && `${model.flashpoint} °C c.c.`,model.ems && "EmS: " + model.ems,
+        row.cl === "1" && model.nem && model.nem + " kg NEQ"].filter(Boolean).join(" · ");
+      const quantity = model.net ? model.net + " kg" : [model.amount,model.unit].filter(Boolean).join(" ");
+      return `<tr><td class="lines">${escapeHtml(model.marks)}</td>
+        <td>${model.together ? "Packed together" : escapeHtml(packaging)}<br><strong>${escapeHtml(description)}</strong>
+        ${hazard ? "<br>" + escapeHtml(hazard) : ""}</td>
+        <td>${escapeHtml(model.gross)}</td><td>${escapeHtml(quantity)}</td><td>${escapeHtml(model.volume)}</td></tr>`;
+    }).join("")}</tbody></table></div>`;
+  const footer = `<div class="imdg-container">
+    ${field("15. Container identification / vehicle registration",draft.container)}
+    ${field("16. Seal number(s)",draft.seal)}
+    ${field("17. Container/vehicle size and type",draft.containerType)}
+    ${field("18. Tare (kg)",draft.tare)}
+    ${field("19. Total gross mass (including tare) (kg)",draft.totalGross)}
+    </div><div class="imdg-footer">
+    <div class="imdg-field"><strong>CONTAINER/VEHICLE PACKING CERTIFICATE</strong><p>I hereby declare that the goods described above have been packed/loaded into the container/vehicle identified above in accordance with the applicable provisions.</p></div>
+    <div class="imdg-field imdg-receipt"><strong>21. RECEIVING ORGANISATION RECEIPT</strong><p>Received the above number of packages/containers/trailers in apparent good order and condition unless stated hereon.</p></div>
+    ${field("20. Name of company")}${field("Haulier’s name")}${field("22. Name of company (of shipper preparing this note)",draft.issuer)}
+    ${field("Name / Status of declarant")}${field("Vehicle reg. no.")}${field("Name / Status of declarant",[draft.issuerName,draft.issuerRole].filter(Boolean).join(" · "))}
+    ${field("Place and date")}${field("Signature and date")}${field("Place and date",[draft.issuerPlace,draft.date].filter(Boolean).join(" · "))}
+    ${field("Signature of declarant")}${field("Driver’s signature")}<div class="imdg-field"><span>Signature of declarant</span>${image(draft.signature,"signature")}</div></div>`;
+  documentPages.innerHTML = `<div class="pdf-paper pdf-multimodal">${header(false)}
+    <div class="pdf-form">${top}${details}${goods}${footer}</div></div>
+    <div class="pdf-paper pdf-multimodal pdf-continuation">${header(true)}
+    <div class="pdf-form">${top}${goods}</div></div>`;
+  return documentPages;
+}
+
 const pdfButton = document.querySelector("#pdf");
 pdfButton.addEventListener("click", () => {
   status("");
@@ -559,7 +667,9 @@ pdfButton.addEventListener("click", () => {
     validate();
     pdfButton.disabled = true;
     status("Klargør PDF…");
-    post("render",{design:"road",html:makePdfNode().outerHTML,name:docName("pdf")});
+    const multimodal = mode === "multimodal";
+    const node = multimodal ? makeMultimodalPdf() : makePdfNode();
+    post("render",{design:multimodal ? "multimodal" : "road",html:node.outerHTML,name:docName("pdf"),snapshot:JSON.stringify(draft)});
   } catch (error) {
     status(error.message || "PDF'en kunne ikke oprettes.",true);
     pdfButton.disabled = false;
@@ -568,6 +678,10 @@ pdfButton.addEventListener("click", () => {
 addEventListener("message", event => {
   if (event.source !== parent) return;
   if (event.data?.type === "cantell:save-now") save();
+  if (event.data?.type === "cantell:mode" && ["adr","multimodal"].includes(event.data.mode)) {
+    mode = event.data.mode;
+    paintMode();
+  }
   if (event.data?.type === "cantell:pdf-result") {
     pdfButton.disabled = false;
     status(event.data.error || "PDF klar til gennemsyn.",Boolean(event.data.error));

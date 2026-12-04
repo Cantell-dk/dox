@@ -21,7 +21,7 @@ button {cursor:pointer}
 :focus-visible {outline:3px solid #377ef1; outline-offset:3px}
 .loading {display:grid; place-items:center; min-height:100vh; color:var(--muted)}
 .brand {display:inline-flex; align-items:center; gap:13px; font-size:1.13rem; font-weight:700; letter-spacing:-.03em; text-decoration:none; white-space:nowrap; color:inherit}
-.brand img {width:66px; height:61px; padding:5px 6px; object-fit:contain; display:block; background:white; border-radius:7px}
+.brand img {width:66px; height:61px; object-fit:contain; display:block}
 .brand span {border-left:1px solid #ffffff53; padding-left:13px; font-size:1.28rem; letter-spacing:-.025em}
 .login {display:grid; grid-template-columns:minmax(0,1.3fr) minmax(410px,1fr); min-height:100vh; min-height:100svh}
 .login-hero {background:#0b1c2f; color:white; position:relative; isolation:isolate; display:grid; grid-template-rows:auto 1fr auto; min-height:630px; padding:clamp(28px,5.3vw,82px); overflow:hidden}
@@ -31,7 +31,7 @@ button {cursor:pointer}
 .hero-copy h1 {font-size:clamp(2.6rem,6.2vw,6.3rem); max-width:11ch; letter-spacing:-.065em; line-height:.97; margin:18px 0}
 .hero-copy p {font-size:clamp(1rem,1.6vw,1.2rem); color:#e0e9f4; max-width:36ch}
 .eyebrow {color:var(--blue-deep); text-transform:uppercase; font-weight:750; font-size:.8rem; letter-spacing:.12em}
-.login-hero .brand img {width:83px; height:77px; padding:7px 8px}
+.login-hero .brand img {width:83px; height:77px}
 .login-hero .eyebrow {color:#bcd8ff}
 .hero-footer {color:#bfd1e7; border-top:1px solid #ffffff36; padding-top:17px; font-size:.9rem}
 .login-right {display:grid; place-items:center; background:#fff; padding:44px clamp(28px,6vw,100px)}
@@ -84,9 +84,13 @@ select.control {appearance:none; padding-right:34px; background:linear-gradient(
 .card-icon svg {width:23px; height:23px}
 .note {padding:13px 15px; border:1px solid #cbdcf5; border-left:4px solid #2e70cc; border-radius:9px; background:#eaf3ff; color:#26496e; font-size:.93rem; margin-bottom:16px}
 .toolbar {display:flex; align-items:flex-start; justify-content:space-between; gap:15px; flex-wrap:wrap; margin-bottom:17px}
-.segment {display:flex; align-items:center; padding:4px; background:#e2eaf5; border-radius:11px; flex-wrap:wrap; gap:3px}
-.segment a {padding:7px 12px; border-radius:8px; font-weight:700; font-size:.91rem; text-decoration:none; color:var(--muted)}
-.segment a[aria-current=true] {background:white; color:var(--blue-deep); box-shadow:0 2px 6px #142b5020}
+.segment {display:flex;align-items:center;padding:4px;background:#e2eaf5;border:0;border-radius:11px;gap:3px;margin:0}
+.segment label {position:relative;cursor:pointer}
+.segment input {position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.segment span {display:block;padding:7px 12px;border-radius:8px;font-weight:700;font-size:.91rem;color:var(--muted)}
+.segment input:checked + span {background:white;color:var(--blue-deep);box-shadow:0 2px 6px #142b5020}
+.segment input:focus-visible + span {outline:2px solid var(--blue);outline-offset:1px}
+.sr-only {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .editor-frame {border:1px solid var(--line); border-radius:var(--radius); background:white; width:100%; min-height:730px; box-shadow:var(--shadow); display:block}
 .status {min-height:26px; margin-top:5px; color:var(--muted); font-size:.91rem}
 .filters {display:grid; grid-template-columns:2fr 1fr auto; align-items:end; gap:12px; padding:19px}
@@ -149,3 +153,6 @@ dialog.preview {width:min(94vw,920px)}
 }
 
 .pdf-render-frame {position:fixed;left:-2000px;top:0;width:900px;height:1100px;border:0;pointer-events:none}
+.history {margin-top:24px}
+.history h2 {padding:18px 18px 10px;margin:0;font-size:1.24rem}
+.history-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}

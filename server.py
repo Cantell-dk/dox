@@ -1,5 +1,7 @@
 """Cantell Dox, a self-hosted application."""
 import argparse
+import base64
+import binascii
 from contextlib import contextmanager
 import getpass
 import hashlib
@@ -20,10 +22,13 @@ ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("CANTELL_DATA_DIR", ROOT / "data")).resolve()
 SESSION_SECONDS = 8 * 60 * 60
 MAX_BODY = 5_000_000
+MAX_PDF = 9_000_000
+DOCUMENT_ID = re.compile(r"[a-f0-9]{32}\Z")
 EMAIL = re.compile(r"[^\s@]{1,100}@[^\s@]{1,150}\.[^\s@]{1,30}\Z")
-SLOTS = {"2025", "2027", "multimodal"}
+ADR_DRAFT_SLOT = "2027"
+DOCUMENT_SLOTS = {"adr": ADR_DRAFT_SLOT, "2027": ADR_DRAFT_SLOT, "multimodal": "multimodal"}
 ASSETS = {"app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
-          "html2pdf.js", "pdf-render.js", "purify.js", "logo.png",
+          "html2pdf.js", "pdf-render.js", "purify.js", "logo.png", "logo-dark.webp", "favicon.png",
           "login-truck.webp"}
 ADDRESS_KEYS = {"afsenderAddresses", "modtagerAddresses"}
 APP_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; "
@@ -34,7 +39,7 @@ EDITOR_CSP = ("sandbox allow-scripts allow-downloads allow-modals; default-src '
               "img-src 'self' data: blob:; font-src 'self'; frame-src about: blob:; "
               "form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
 PDF_CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-           "img-src data: blob:; frame-src about: 'self'; form-action 'none'; base-uri 'none'; "
+           "img-src 'self' data: blob:; frame-src about: 'self'; form-action 'none'; base-uri 'none'; "
            "frame-ancestors 'self'")
 
 class Database:
@@ -122,6 +127,14 @@ def init_db():
         CREATE TABLE IF NOT EXISTS attempts (
             key TEXT PRIMARY KEY, started INTEGER NOT NULL, count INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS documents (
+            user_id INTEGER NOT NULL REFERENCES users(id), id TEXT NOT NULL,
+            name TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('adr', 'multimodal')),
+            created BIGINT NOT NULL, snapshot TEXT NOT NULL, pdf BYTEA NOT NULL,
+            PRIMARY KEY(user_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS documents_user_created ON documents(user_id, created DESC, id);
+
         """
         for statement in schema.split(";"):
             if statement.strip():
@@ -227,6 +240,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, {"user": dict(user) if user else None})
             if not user:
                 return self.json(401, {"error": "Du skal være logget ind."})
+            if path == "/api/documents":
+                return self.document_history(db, user["id"], parsed.query)
+            pdf_route = re.fullmatch(r"/api/documents/([a-f0-9]{32})/pdf", path)
+            if pdf_route:
+                row = db.execute("SELECT pdf FROM documents WHERE user_id=? AND id=?",
+                                 (user["id"], pdf_route[1])).fetchone()
+                if not row:
+                    return self.json(404, {"error": "Dokumentet blev ikke fundet."})
+                return self.respond(200, bytes(row["pdf"]), "application/pdf")
             if path == "/pdf-render":
                 return self.file(ROOT / "public/pdf-render.html", PDF_CSP)
             if path == "/api/users":
@@ -235,21 +257,30 @@ class Handler(BaseHTTPRequestHandler):
                 rows = db.execute("SELECT id, email, name, role, active FROM users ORDER BY name, email")
                 return self.json(200, {"users": [dict(row) for row in rows]})
             if path in {"/editor", "/api/catalog"}:
-                slot = parse_qs(parsed.query).get("version", ["2027"])[0]
-                if slot not in SLOTS:
-                    return self.json(400, {"error": "Ukendt udgave."})
+                version = parse_qs(parsed.query).get("version", ["adr"])[0]
+                slot = DOCUMENT_SLOTS.get(version)
+                if slot is None:
+                    return self.json(400, {"error": "Ukendt dokumenttype."})
                 if path == "/editor":
-                    draft = self.read_draft(db, user["id"], slot)
+                    history_id = parse_qs(parsed.query).get("history", [""])[0]
+                    if history_id:
+                        snapshot = self.document_snapshot(db, user["id"], history_id)
+                        if snapshot is None:
+                            return self.json(404, {"error": "Dokumentet blev ikke fundet."})
+                        draft = self.read_draft(db, user["id"], "history:" + history_id)
+                        draft.setdefault("roadDocument", snapshot)
+                    else:
+                        draft = self.read_draft(db, user["id"], ADR_DRAFT_SLOT)
                     draft.update(self.read_draft(db, user["id"], "addresses"))
-                    html = (ROOT / "public" / ("editor.html" if slot == "multimodal" else "road.html")).read_text(encoding="utf-8")
-                    if slot != "multimodal":
-                        catalog = (ROOT / f"catalog-{slot}.json").read_text(encoding="utf-8")
-                        html = html.replace("__CANTELL_CATALOG__", catalog.replace("<", "\\u003c"))
-                    html = html.replace("__CANTELL_BOOTSTRAP__",
-                                        export_json({"slot": slot, "draft": draft}).replace("<", "\\u003c"), 1)
+                    previous_multimodal = self.read_draft(db, user["id"], "multimodal")
+                    html = (ROOT / "public/road.html").read_text(encoding="utf-8")
+                    catalog = (ROOT / f"catalog-{ADR_DRAFT_SLOT}.json").read_text(encoding="utf-8")
+                    html = html.replace("__CANTELL_CATALOG__", catalog.replace("<", "\\u003c"))
+                    bootstrap = {"draft": draft, "previousMultimodal": previous_multimodal}
+                    html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if slot != "multimodal":
-                    return self.file(ROOT / f"catalog-{slot}.json")
+                    return self.file(ROOT / f"catalog-{ADR_DRAFT_SLOT}.json")
         self.json(404, {"error": "Siden blev ikke fundet."})
 
     def do_POST(self):
@@ -261,13 +292,15 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
-        if not 0 < length <= MAX_BODY:
+        path = urlsplit(self.path).path
+        limit = MAX_BODY + (MAX_PDF * 4 // 3 + 1024 if path == "/api/documents" else 0)
+        if not 0 < length <= limit:
             return self.json(413, {"error": "Filen eller forespørgslen er for stor."})
         try:
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Ugyldige data.")
-            self.post(urlsplit(self.path).path, data)
+            self.post(path, data)
         except (ValueError, KeyError, TypeError) as error:
             self.json(400, {"error": str(error) if isinstance(error, ValueError)
                             and not isinstance(error, json.JSONDecodeError) else "Ugyldige data."})
@@ -295,6 +328,8 @@ class Handler(BaseHTTPRequestHandler):
                            (user["id"], token_hash(self.session_token())))
             elif path == "/api/draft":
                 self.save_draft(db, user["id"], data)
+            elif path == "/api/documents":
+                self.save_document(db, user["id"], data)
             elif path == "/api/users":
                 if user["role"] != "admin":
                     return self.json(403, {"error": "Kræver administratoradgang."})
@@ -333,6 +368,50 @@ class Handler(BaseHTTPRequestHandler):
             db.commit()
             return self.json(200, {}, cookie=self.session_cookie(token, SESSION_SECONDS))
 
+    def document_history(self, db, user_id, query):
+        raw_page = parse_qs(query).get("page", ["1"])[0]
+        if not re.fullmatch(r"[1-9][0-9]{0,5}", raw_page):
+            return self.json(400, {"error": "Ugyldigt sidenummer."})
+        page_size = 10
+        rows = db.execute(
+            "SELECT id, name, mode, created FROM documents WHERE user_id=? "
+            "ORDER BY created DESC, id DESC LIMIT ? OFFSET ?", (user_id, page_size + 1,
+                                                                (int(raw_page) - 1) * page_size),
+        ).fetchall()
+        self.json(200, {"documents": [dict(row) for row in rows[:page_size]], "more": len(rows) > page_size})
+
+    @staticmethod
+    def document_snapshot(db, user_id, document_id):
+        if not isinstance(document_id, str) or not DOCUMENT_ID.fullmatch(document_id):
+            return None
+        row = db.execute("SELECT snapshot FROM documents WHERE user_id=? AND id=?",
+                         (user_id, document_id)).fetchone()
+        return row["snapshot"] if row else None
+
+    @staticmethod
+    def save_document(db, user_id, data):
+        document_id, name, mode, snapshot, encoded = (
+            data["id"], data["name"], data["mode"], data["snapshot"], data["pdf"],
+        )
+        if (not isinstance(document_id, str) or not DOCUMENT_ID.fullmatch(document_id)
+                or mode not in {"adr", "multimodal"}
+                or not isinstance(name, str) or not name.strip() or len(name) > 200
+                or not isinstance(snapshot, str) or len(snapshot.encode()) > MAX_BODY - 50_000
+                or not isinstance(json.loads(snapshot), dict)
+                or not isinstance(encoded, str) or len(encoded) > (MAX_PDF + 2) // 3 * 4):
+            raise ValueError("Dokumentdata kunne ikke gemmes.")
+        try:
+            pdf = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("PDF-filen kunne ikke læses.") from None
+        if not pdf.startswith(b"%PDF-") or len(pdf) > MAX_PDF:
+            raise ValueError("PDF-filen kunne ikke gemmes.")
+        db.execute(
+            "INSERT INTO documents (user_id,id,name,mode,created,snapshot,pdf) VALUES (?,?,?,?,?,?,?) "
+            "ON CONFLICT (user_id,id) DO NOTHING",
+            (user_id, document_id, name, mode, int(time.time()), snapshot, pdf),
+        )
+
     @staticmethod
     def read_draft(db, user_id, slot):
         row = db.execute("SELECT data FROM drafts WHERE user_id=? AND slot=?", (user_id, slot)).fetchone()
@@ -347,8 +426,13 @@ class Handler(BaseHTTPRequestHandler):
                    (user_id, slot, encoded))
 
     def save_draft(self, db, user_id, data):
-        slot, changes = data["slot"], data["changes"]
-        if slot not in SLOTS or not isinstance(changes, list) or len(changes) > 800:
+        slot, changes = DOCUMENT_SLOTS.get(data["slot"]), data["changes"]
+        history_id = data.get("historyId")
+        if history_id:
+            if slot != ADR_DRAFT_SLOT or self.document_snapshot(db, user_id, history_id) is None:
+                raise ValueError("Dokumentet blev ikke fundet.")
+            slot = "history:" + history_id
+        if slot is None or not isinstance(changes, list) or len(changes) > 800:
             raise ValueError("Ugyldig kladde.")
         draft = self.read_draft(db, user_id, slot)
         addresses = self.read_draft(db, user_id, "addresses")

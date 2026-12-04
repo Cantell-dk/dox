@@ -1,5 +1,6 @@
 """Tests against the real HTTP entry points and the bundled ADR tables."""
 from http.cookiejar import CookieJar
+import base64
 import json
 import os
 from pathlib import Path
@@ -121,6 +122,26 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.login_admin(fresh_admin)[0], 200)
         self.assertNotIn(marker.encode(), self.fetch(user, "/editor?version=2027")[1])
 
+        document_id = secrets.token_hex(16)
+        sample_pdf = b"%PDF-1.4\n%%EOF\n"
+        history_entry = {"id": document_id, "name": "Transportdokument.pdf", "mode": "multimodal",
+                         "pdf": base64.b64encode(sample_pdf).decode(), "snapshot": json.dumps({"sender": marker})}
+        self.assertEqual(self.fetch(admin, "/api/documents", history_entry)[0], 200)
+        self.assertEqual(self.fetch(admin, "/api/documents", history_entry)[0], 200)
+        self.stop(self.process)
+        type(self).start_portal()
+        history = json.loads(self.fetch(admin, "/api/documents")[1])
+        self.assertEqual([doc["id"] for doc in history["documents"]], [document_id])
+        self.assertEqual(self.fetch(admin, f"/api/documents/{document_id}/pdf")[1], sample_pdf)
+        self.assertEqual(json.loads(self.fetch(user, "/api/documents")[1])["documents"], [])
+        self.assertEqual(self.fetch(user, f"/api/documents/{document_id}/pdf")[0], 404)
+        self.assertEqual(self.fetch(user, f"/editor?history={document_id}")[0], 404)
+        self.assertIn(marker.encode(), self.fetch(admin, f"/editor?history={document_id}")[1])
+        self.assertEqual(self.fetch(admin, "/api/draft", {"slot": "adr", "historyId": document_id,
+                         "changes": [["roadDocument", "{}"]]} )[0], 200)
+        self.assertNotIn(marker.encode(), self.fetch(admin, f"/editor?history={document_id}")[1])
+        self.assertIn(marker.encode(), self.fetch(admin, "/editor")[1])
+
         users = json.loads(self.fetch(admin, "/api/users")[1])["users"]
         target = next(row["id"] for row in users if row["email"] == account["email"])
         self.assertEqual(self.fetch(admin, "/api/users", {
@@ -131,12 +152,13 @@ class PortalTest(unittest.TestCase):
     def test_adr_catalog(self):
         browser = self.browser()
         self.assertEqual(self.login_admin(browser)[0], 200)
-        for year, count in (("2025", 2939), ("2027", 2944)):
-            status, body, _ = self.fetch(browser, "/api/catalog?version=" + year)
-            self.assertEqual(status, 200)
-            rows = json.loads(body)
-            self.assertEqual(len(rows), count)
-            self.assertEqual(len({row["id"] for row in rows}), count)
+        status, body, _ = self.fetch(browser, "/api/catalog")
+        self.assertEqual(status, 200)
+        rows = json.loads(body)
+        self.assertEqual(len(rows), 2944)
+        self.assertEqual(len({row["id"] for row in rows}), 2944)
+        for endpoint in ("/api/catalog", "/editor"):
+            self.assertEqual(self.fetch(browser, endpoint + "?version=2025")[0], 400)
         numbers = {row["un"] for row in rows}
         self.assertTrue({"3561", "3562", "3563", "3564"}.issubset(numbers))
         self.assertNotIn("2941", numbers)

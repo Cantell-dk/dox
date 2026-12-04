@@ -3,14 +3,11 @@
 const app = document.querySelector("#app");
 const modal = document.querySelector("#modal");
 const query = new URLSearchParams(location.search);
-const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Copenhagen"}).format(new Date());
-const currentVersion = today < "2027-01-01" ? "2025" : "2027";
-const version = ["2025", "2027", "multimodal"].includes(query.get("version")) ? query.get("version") :
-  (location.pathname === "/dokument" ? currentVersion : "2027");
+
 const clean = value => String(value ?? "").replace(/[&<>"']/g, ch =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[ch]));
 const fold = value => String(value).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-const brand = '<a class="brand" href="/" aria-label="Cantell Dox, forside"><img src="/assets/logo.png" alt="Cantell, Part of Presto Group"><span>Dox</span></a>';
+const brand = '<a class="brand" href="/" aria-label="Cantell Dox, forside"><img src="/assets/logo-dark.webp" alt="Cantell, Part of Presto Group"><span>Dox</span></a>';
 const adrSource = 'https://unece.org/adr-2025-files';
 const dnaSource = 'https://www.brs.dk/da/nyheder-og-publikationer/publikationer2/alle-publikationer/2024/adr-konventionen---2025-udgaven/';
 let currentUser, toastTimer, displayUrl;
@@ -123,7 +120,7 @@ function shell(content, editor = false) {
   const initials = currentUser.name.trim().split(/\s+/).slice(0,2).map(name => [...name][0]).join("").toUpperCase();
   app.innerHTML = `<header class="topbar"><div class="topbar-inner">${brand}
     <nav class="nav" aria-label="Hovedmenu">${nav.map(([href,label]) =>
-      `<a href="${href}${href === "/dokument" ? `?version=${currentVersion}` : ""}" ${location.pathname === href ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+      `<a href="${href}" ${location.pathname === href ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
     <details class="account"><summary aria-label="Min konto"><span class="avatar">${clean(initials)}</span><span class="account-name">${clean(currentUser.name)}</span></summary>
       <div class="account-menu"><p>${clean(currentUser.email)}</p><button class="button secondary small" id="account-password">Skift adgangskode</button>
       <button class="button secondary small" id="logout">Log ud</button></div></details>
@@ -154,43 +151,125 @@ function shell(content, editor = false) {
   });
 }
 
-function home() {
-  const cards = [
-    ["file","Transportdokument","Udfyld et dokument til vejtransport. Gem kladden og hent den færdige PDF.",`/dokument?version=${currentVersion}`,"Åbn dokument"],
-    ["search","ADR-stofliste","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
-    ["ship","Multimodalt dokument","Åbn den oprindelige multimodale formular til søtransport.","/dokument?version=multimodal","Åbn formular"]
-  ];
-  shell(`<section class="dash-hero"><div><p class="eyebrow">Vejtransport af farligt gods</p><h1>Cantell Dox</h1>
-    <p>Transportdokumenter, stofopslag og gemte adresser.</p><a class="button" href="/dokument?version=${currentVersion}">Åbn transportdokument</a></div>
-    <div class="adr-sign" aria-hidden="true"><div>ADR<small>2027</small></div></div></section>
-    <section class="cards" aria-label="Værktøjer">${cards.map(([symbol,title,desc,href,label]) =>
-      `<article class="card">${icon(symbol)}<h2>${title}</h2><p class="muted">${desc}</p><a class="button subtle" href="${href}">${label}</a></article>`).join("")}</section>
-    <p class="note"><strong>ADR 2027</strong> træder i kraft 1. januar 2027. ADR 2025 kan som hovedregel anvendes til og med 30. juni 2027.</p>`);
+function previewPdf(blob, name) {
+  openModal("Gennemse transportdokument", `<iframe title="Forhåndsvisning af PDF"></iframe>
+    <a class="button" download="${clean(name)}">Download PDF</a>`, true);
+  displayUrl = URL.createObjectURL(blob);
+  modal.querySelector("iframe").src = displayUrl;
+  modal.querySelector("a").href = displayUrl;
 }
 
-function selector(path, multimodal = false) {
-  const options = multimodal ? ["2025","2027","multimodal"] : ["2025","2027"];
-  return `<nav class="segment" aria-label="Vælg udgave">${options.map(option =>
-    `<a href="${path}?version=${option}" aria-current="${version === option}">${option === "multimodal" ? "Multimodal" : "ADR " + option}</a>`).join("")}</nav>`;
+function readPdf(blob) {
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => resolve(reader.result.split(",")[1]));
+    reader.addEventListener("error", () => reject(new Error("PDF-filen kunne ikke læses.")));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function documentHistory() {
+  const panel = document.querySelector("#documents");
+  const list = panel.querySelector("tbody");
+  const status = panel.querySelector("[role=status]");
+  const date = new Intl.DateTimeFormat("da-DK",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Copenhagen"});
+  const previous = panel.querySelector("#history-prev");
+  const next = panel.querySelector("#history-next");
+  let page = 1;
+  let documents = [];
+  async function load() {
+    previous.disabled = true;
+    next.disabled = true;
+    try {
+      const result = await api("/api/documents?page=" + page);
+      documents = result.documents;
+      list.innerHTML = documents.map(doc => {
+        const mode = doc.mode === "multimodal" ? "Multimodal" : "ADR";
+        const id = encodeURIComponent(doc.id);
+        return `<tr><td>${clean(doc.name.replace(/\.pdf$/i,""))}</td><td>${mode}</td>
+          <td>${date.format(doc.created * 1000)}</td><td><div class="history-actions">
+          <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
+          <a class="button secondary small" href="/dokument?history=${id}${doc.mode === "multimodal" ? "&amp;version=multimodal" : ""}">Genåbn</a>
+          </div></td></tr>`;
+      }).join("");
+      panel.querySelector(".table-wrap").hidden = !documents.length;
+      status.textContent = documents.length ? "Side " + page : "Du har endnu ikke genereret transportdokumenter.";
+      next.disabled = !result.more;
+    } catch (error) {
+      status.textContent = error.message;
+    } finally { previous.disabled = page === 1; }
+  }
+  previous.addEventListener("click", () => {page--; load();});
+  next.addEventListener("click", () => {page++; load();});
+  list.addEventListener("click", async event => {
+    const button = event.target.closest("button[data-pdf]");
+    const doc = documents.find(entry => entry.id === button?.dataset.pdf);
+    if (!doc) return;
+    button.disabled = true;
+    try {
+      const response = await fetch("/api/documents/" + encodeURIComponent(doc.id) + "/pdf");
+      if (!response.ok) throw new Error("PDF’en kunne ikke åbnes.");
+      previewPdf(await response.blob(), doc.name);
+    } catch (error) { notify(error.message); }
+    finally {button.disabled = false;}
+  });
+  load();
+}
+
+function home() {
+  const cards = [
+    ["file","Transportdokument","Udfyld én kladde til ADR eller multimodal transport, og hent den færdige PDF.","/dokument","Åbn dokument"],
+    ["search","ADR-stofliste","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
+  ];
+  shell(`<section class="dash-hero"><div><p class="eyebrow">Vejtransport af farligt gods</p><h1>Cantell Dox</h1>
+    <p>Transportdokumenter, stofopslag og gemte adresser.</p><a class="button" href="/dokument">Åbn transportdokument</a></div>
+    <div class="adr-sign" aria-hidden="true"><div>ADR</div></div></section>
+    <section class="cards" aria-label="Værktøjer">${cards.map(([symbol,title,desc,href,label]) =>
+      `<article class="card">${icon(symbol)}<h2>${title}</h2><p class="muted">${desc}</p><a class="button subtle" href="${href}">${label}</a></article>`).join("")}</section>
+    <section class="surface history" id="documents" aria-labelledby="history-heading">
+      <h2 id="history-heading">Historik over genererede transportdokumenter</h2>
+      <div class="table-wrap" hidden><table class="data-table">
+        <thead><tr><th>Dokument</th><th>Type</th><th>Genereret</th><th>Handlinger</th></tr></thead><tbody></tbody>
+      </table></div>
+      <div class="table-foot"><span class="muted" role="status">Indlæser historik…</span>
+        <div class="pager"><button class="button secondary small" id="history-prev" disabled>Forrige</button>
+          <button class="button secondary small" id="history-next" disabled>Næste</button></div></div>
+    </section>`);
+  documentHistory();
 }
 
 function editor() {
-  const multimodal = version === "multimodal";
-  const note = multimodal
-    ? "Multimodal formular med den oprindelige stofliste. Bekræft godsbeskrivelsen og kravene i den relevante IMDG-udgave før brug."
-    : version === "2027"
-      ? "ADR 2027 gælder fra 1. januar 2027. Kontrollér forsendelsesspecifikke oplysninger og relevante særbestemmelser, før du udsteder dokumentet."
-      : "ADR 2025 kan som hovedregel anvendes til og med 30. juni 2027. Kontrollér forsendelsen mod den valgte regeludgave.";
-  shell(`<header class="intro"><p class="eyebrow">${multimodal ? "Søtransport" : "Vejtransport"}</p>
-    <h1>${multimodal ? "Multimodalt transportdokument" : "Transportdokument"}</h1>
-    <p class="muted">Udfyld kladden og gennemse PDF'en, før du downloader den.</p></header>
-    <div class="toolbar">${selector("/dokument", true)}<a class="button secondary" href="/stoffer?version=${multimodal ? "2027" : version}">Slå stof op</a></div>
-    <p class="note">${note}</p>
+  const historyId = query.get("history");
+  let mode = query.get("version") === "multimodal" ? "multimodal" : "adr";
+  shell(`<header class="intro"><h1>Transportdokument</h1>
+    <p class="muted">${historyId ? "Du arbejder i en kopi af det genererede dokument." : "Historikken gemmer en kopi, hver gang du genererer en PDF."}</p></header>
+    <div class="toolbar"><fieldset class="segment" id="document-mode">
+      <legend class="sr-only">Dokumenttype</legend>
+      <label><input type="radio" name="document-mode" value="adr"> <span>ADR</span></label>
+      <label><input type="radio" name="document-mode" value="multimodal"> <span>Multimodal</span></label>
+    </fieldset><a class="button secondary" href="/stoffer">Slå stof op</a></div>
+    <p class="note" id="document-note" hidden>Stofopslaget bruger ADR. Kontrollér godsbetegnelse og oplysninger om søtransport mod den relevante IMDG-udgave før udstedelse.</p>
     <p class="status" id="save-status" role="status">Indlæser kladde…</p>
     <iframe class="editor-frame" id="editor" title="Transportdokumentets felter" sandbox="allow-scripts allow-downloads allow-modals"></iframe>`, true);
 
   const frame = document.querySelector("#editor");
   const status = document.querySelector("#save-status");
+  const modeControl = document.querySelector("#document-mode");
+  const modeNote = document.querySelector("#document-note");
+  function paintMode() {
+    modeControl.querySelector(`input[value="${mode}"]`).checked = true;
+    modeNote.hidden = mode !== "multimodal";
+    frame.contentWindow?.postMessage({type:"cantell:mode",mode}, "*");
+  }
+  modeControl.addEventListener("change", event => {
+    mode = event.target.value;
+    if (mode === "multimodal") query.set("version", mode);
+    else query.delete("version");
+    const params = query.toString();
+    history.replaceState(null,"",location.pathname + (params ? "?" + params : ""));
+    paintMode();
+  });
+  paintMode();
   let pending = [], timer, request, ready = false;
   let reset = false;
   let renderRequest;
@@ -209,7 +288,7 @@ function editor() {
     pending = [];
     if (!batch.length) return;
     status.textContent = "Gemmer kladde…";
-    request = api("/api/draft", {slot:version, changes:batch});
+    request = api("/api/draft", {slot:"adr", changes:batch, historyId});
     try {
       await request;
       status.textContent = "Kladde gemt på din konto";
@@ -233,7 +312,10 @@ function editor() {
   function startFrame(withSelection) {
     ready = false;
     const pick = withSelection ? query.get("pick") : "";
-    frame.src = "/editor?version=" + version + (pick ? "&pick=" + encodeURIComponent(pick) : "");
+    const params = new URLSearchParams();
+    if (historyId) params.set("history",historyId);
+    if (pick) params.set("pick",pick);
+    frame.src = "/editor" + (params.size ? "?" + params : "");
   }
   addEventListener("message", event => {
     if (event.source !== frame.contentWindow || event.origin !== "null" || !event.data) return;
@@ -242,9 +324,10 @@ function editor() {
       frame.style.height = Math.min(8500, Math.max(680, message.height + 8)) + "px";
       if (!ready) {
         ready = true;
+        paintMode();
         if (query.has("pick")) {
           query.delete("pick");
-          history.replaceState(null,"",location.pathname + "?" + query.toString());
+          history.replaceState(null,"",location.pathname + (query.size ? "?" + query.toString() : ""));
         }
         status.textContent = "Kladden gemmes automatisk på din konto";
       }
@@ -254,8 +337,9 @@ function editor() {
       clearTimeout(timer);
       timer = setTimeout(() => persist().catch(() => {}), reset ? 0 : 240);
     } else if (message.type === "cantell:render" && !renderRequest) {
-      if (message.design !== (multimodal ? "multimodal" : "road") ||
-          typeof message.html !== "string" || message.html.length > 3_000_000) {
+      if (!["road","multimodal"].includes(message.design) ||
+          typeof message.html !== "string" || message.html.length > 4_500_000 ||
+          typeof message.snapshot !== "string" || message.snapshot.length > 3_000_000) {
         frame.contentWindow.postMessage({type:"cantell:pdf-result",error:"PDF-indholdet kunne ikke læses."},"*");
         return;
       }
@@ -264,7 +348,7 @@ function editor() {
       renderer.title = "PDF-rendering";
       renderer.setAttribute("aria-hidden","true");
       renderer.tabIndex = -1;
-      const id = Math.random().toString(36);
+      const id = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2,"0")).join("");
       const finish = error => {
         frame.contentWindow.postMessage({type:"cantell:pdf-result",error},"*");
         clearTimeout(renderRequest.timer);
@@ -272,7 +356,7 @@ function editor() {
         renderRequest = undefined;
       };
       renderRequest = {name:String(message.name || "Transportdokument.pdf").slice(0,200),
-        renderer,id,finish,timer:setTimeout(() => finish("PDF’en blev ikke oprettet inden for tidsgrænsen."),25000)};
+        renderer,id,finish,snapshot:message.snapshot,mode:message.design === "multimodal" ? "multimodal" : "adr",timer:setTimeout(() => finish("PDF’en blev ikke oprettet inden for tidsgrænsen."),25000)};
       renderer.addEventListener("load", () => {
         renderer.contentWindow.postMessage({type:"cantell:render",id,html:message.html,design:message.design},location.origin);
       },{once:true});
@@ -280,24 +364,28 @@ function editor() {
       document.body.append(renderer);
     }
   });
-  addEventListener("message", event => {
+  addEventListener("message", async event => {
     const message = event.data;
     const job = renderRequest;
     if (!job || event.origin !== location.origin || event.source !== job.renderer.contentWindow ||
         message?.type !== "cantell:render-result" || message.id !== job.id) return;
     if (!(message.blob instanceof Blob) || message.blob.type !== "application/pdf") {
-      job.finish("PDF’en kunne ikke oprettes.");
+      job.finish(typeof message.error === "string" ? message.error : "PDF’en kunne ikke oprettes.");
       return;
     }
-    openModal("Gennemse transportdokument", `<iframe title="Forhåndsvisning af PDF"></iframe>
-      <a class="button" download="${clean(job.name)}">Download PDF</a>`, true);
-    displayUrl = URL.createObjectURL(message.blob);
-    modal.querySelector("iframe").src = displayUrl;
-    modal.querySelector("a").href = displayUrl;
-    job.finish();
+    clearTimeout(job.timer);
+    let warning;
+    try {
+      if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
+      await api("/api/documents", {id:job.id,name:job.name,mode:job.mode,snapshot:job.snapshot,pdf:await readPdf(message.blob)});
+    } catch (error) {
+      warning = "PDF’en blev oprettet, men historikken kunne ikke gemmes. " + error.message;
+    }
+    previewPdf(message.blob, job.name);
+    job.finish(warning);
   });
   addEventListener("beforeunload", event => {
-    if (!pending.length && !request) return;
+    if (!pending.length && !request && !renderRequest) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -326,19 +414,16 @@ const fields = {
 };
 
 async function catalog() {
-  const year = version === "multimodal" ? "2027" : version;
   shell(`<header class="intro"><p class="eyebrow">Tabel A · Kapitel 3.2</p><h1>ADR-stofliste</h1>
     <p class="muted">Søg på UN-nummer eller dansk og engelsk godsbetegnelse.</p></header>
-    <div class="toolbar">${selector("/stoffer")}</div>
-    <p class="note">${year === "2027" ? "Opdateret efter UNECE’s vedtagne ændringer. Nye og ændrede danske betegnelser er arbejdsoversættelser." :
-      "Tabel A fra ADR 2025. De officielle kilder ligger nederst på siden."}</p>
+    <p class="note">Opdateret efter UNECE’s vedtagne ændringer. Nye og ændrede danske betegnelser er arbejdsoversættelser.</p>
     <section class="surface" aria-label="Stofopslag">
       <div class="filters">
         <label class="field">Søg i stoflisten<input type="search" class="control" id="search" placeholder="Fx 1203, benzin eller sodium ion"></label>
         <label class="field">Klasse<select class="control" id="class-filter"><option value="">Alle klasser</option>
           ${["1","2","3","4.1","4.2","4.3","5.1","5.2","6.1","6.2","7","8","9"].map(c => `<option value="${c}">Klasse ${c}</option>`).join("")}
         </select></label>
-        ${year === "2027" ? '<label class="check"><input type="checkbox" id="changed"> Kun ændringer i tabel A</label>' : ""}
+        <label class="check"><input type="checkbox" id="changed"> Kun ændringer i tabel A</label>
       </div>
       <div class="table-wrap">
         <table class="data-table"><thead><tr><th>UN-nr.</th><th>Godsbetegnelse og beskrivelse</th><th>Klasse</th><th>EG</th><th>Faresedler</th><th></th></tr></thead>
@@ -350,15 +435,15 @@ async function catalog() {
         <button class="button secondary small" type="button" id="next" disabled>Næste</button></div></div>
     </section>
     <details class="source-list"><summary>Kilder og datagrundlag</summary><ul>
-      <li><a href="${dnaSource}" target="_blank" rel="noopener">Færdselsstyrelsen og Beredskabsstyrelsen · Dansk ADR 2025</a></li>
-      <li><a href="${adrSource}" target="_blank" rel="noopener">UNECE · ADR 2025 og ændringsdokumenterne til ADR 2027</a></li>
+      <li><a href="${dnaSource}" target="_blank" rel="noopener">Færdselsstyrelsen og Beredskabsstyrelsen · Dansk grundudgave</a></li>
+      <li><a href="${adrSource}" target="_blank" rel="noopener">UNECE · Grundudgave og vedtagne ADR-ændringer</a></li>
       <li><a href="https://treaties.un.org/doc/Publication/CN/2026/CN.395.2026-Frn.pdf" target="_blank" rel="noopener">FN’s notifikation om ikrafttræden</a></li>
     </ul></details>`);
   const results = document.querySelector("#results");
   const count = document.querySelector("#count");
   let rows;
   try {
-    rows = await api("/api/catalog?version=" + year);
+    rows = await api("/api/catalog");
   } catch (error) {
     count.textContent = error.message;
     return;
@@ -401,7 +486,7 @@ async function catalog() {
       .map(([key,title]) => `<div><dt>${key} · ${title}</dt><dd>${clean(row.c[key])}</dd></div>`).join("");
     openModal(`UN ${row.un} · Klasse ${row.cl}`, `<p><strong>${clean(row.da)}</strong></p><p class="muted">${clean(row.en)}</p>
       ${row.note ? `<p class="note">${clean(row.note)}</p>` : ""}<dl class="detail-grid">${detail}</dl>
-      ${row.names.length ? `<div class="modal-actions"><a class="button" href="/dokument?version=${year}&amp;pick=${row.id}">Brug i dokument</a></div>` : ""}`);
+      ${row.names.length ? `<div class="modal-actions"><a class="button" href="/dokument?pick=${row.id}">Brug i dokument</a></div>` : ""}`);
   });
   paint();
 }
