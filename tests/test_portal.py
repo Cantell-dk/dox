@@ -28,6 +28,9 @@ class PortalTest(unittest.TestCase):
         database_url = os.environ.get("CANTELL_TEST_DATABASE_URL", "")
         env = patch.dict(os.environ, {"CANTELL_DATABASE_URL": database_url})
         env.start()
+        cls.enterClassContext(patch.dict(os.environ, {"CANTELL_POLICE_PRODUCTS": json.dumps([
+            {"name": "Eksempel til Politi-profil", "classification": "1203-1", "packaging": "Papkasse(r)"}
+        ])}))
         cls.addClassCleanup(env.stop)
         server.init_db()
         cls.admin_password = secrets.token_urlsafe(24)
@@ -136,6 +139,41 @@ class PortalTest(unittest.TestCase):
         self.assertIn("partikler som kan indåndes", rows["2862-2"]["da"])
         self.assertTrue(rows["3560-1"]["names"][0][0].startswith("TETRAMETHYLAMMONIUM"))
         self.assertIn(b"VARMEAGGREGATER", self.fetch(admin, "/editor")[1])
+
+    def test_police_profile_scopes_presets_and_keeps_shared_products(self):
+        admin, user, standard = self.browser(), self.browser(), self.browser()
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        marker = "Eksempel til Politi-profil"
+        ordinary = {"action": "create", "role": "user", "name": "Standardbruger", "password": secrets.token_urlsafe(24)}
+        police = {**ordinary, "name": "Profilbruger", "email": "profil@example.com", "police": True}
+        standard_data = {**ordinary, "email": "standardprofile@example.com"}
+        for data, browser in ((police, user), (standard_data, standard)):
+            self.assertEqual(self.fetch(admin, "/api/users", data)[0], 200)
+            self.assertEqual(self.fetch(browser, "/api/login",
+                                        {key: data[key] for key in ("email", "password")})[0], 200)
+        users = json.loads(self.fetch(admin, "/api/users")[1])["users"]
+        target = next(item for item in users if item["email"] == police["email"])
+        self.assertTrue(target["police"])
+        self.assertEqual(self.fetch(user, "/api/users",
+                                   {"action": "police", "id": target["id"], "police": False})[0], 403)
+
+        shared = {"action": "create", "name": "Fælles eksempel", "classification": "1648-1", "packaging": ""}
+        self.assertEqual(self.fetch(admin, "/api/products", shared)[0], 200)
+        products = json.loads(self.fetch(user, "/api/products")[1])["products"]
+        self.assertEqual([item["name"] for item in products], [marker, shared["name"]])
+        self.assertIn(marker.encode(), self.fetch(user, "/editor")[1])
+        self.assertNotIn(marker.encode(), self.fetch(standard, "/editor")[1])
+        self.assertNotIn(marker.encode(), self.fetch(standard, "/api/products")[1])
+        self.assertEqual(self.fetch(user, "/api/products", {"action": "delete", "id": products[0]["id"]})[0], 400)
+
+        self.assertEqual(self.fetch(admin, "/api/users",
+                                   {"action": "police", "id": target["id"], "police": False})[0], 200)
+        self.assertNotIn(marker.encode(), self.fetch(user, "/api/products")[1])
+        self.assertEqual(self.fetch(admin, "/api/users",
+                                   {"action": "police", "id": target["id"], "police": True})[0], 200)
+        self.assertIn(marker.encode(), self.fetch(user, "/api/products")[1])
+        self.assertEqual(self.fetch(admin, "/api/products",
+                                   {"action": "delete", "id": products[1]["id"]})[0], 200)
 
     def test_account_roles_and_draft_isolation(self):
         admin, user = self.browser(), self.browser()

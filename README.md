@@ -77,6 +77,8 @@ Det fælles stofopslag bruger ADR. Det multimodale dokument henter EmS fra stofo
 
 Produktlisten deles af portalens brugerkonti. Hvert produkt knyttes til en post i ADR-stoflisten og kan få standardemballage, en miljøfaremarkering og standardvægte pr. kolli. For klasse 1 kan produktet have fast NEM pr. kolli eller en faktor, der ganges med godslinjens nettovægt. Fyrværkeriprodukter kan have en fast klassifikationsreference. Produktets standarder kopieres til godslinjen ved valg.
 
+En administrator kan slå **Politi-profil** til ved oprettelse eller fra brugerens profil i Administration. Profilen giver adgang til de konfigurerede standardprodukter sammen med de fælles produkter. Sæt `CANTELL_POLICE_PRODUCTS` til en JSON-liste på serveren. Hver post har et `name`, et `classification`-ID fra stoflisten og et `packaging`-valg fra `packaging.json` eller en tom streng. De valgfri felter er `environmental`, `nameIndex`, `techDa`, `techEn`, `note` og `special376`. Brug en hemmelighed i Azure Container Apps til listen.
+
 Frimængdeberegningen medtages automatisk, når transporten kan beregnes efter ADR 1.1.3.6 og holder sig inden for grænsen. Historikken gemmer PDF'en, når brugeren vælger **Download PDF**. Gentagne downloads fra samme transport erstatter PDF og oplysninger i den eksisterende post. Ryd kladden for at starte en ny transport.
 
 ## Datagrundlag

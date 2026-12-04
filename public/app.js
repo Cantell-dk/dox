@@ -475,7 +475,7 @@ async function productList() {
   const table = document.querySelector("#product-table");
   const describe = row => [`UN ${row.un} ${row.da}`,row.cl === "1" ? row.c["3b"] : row.c["5"] || row.cl,
     row.c["4"] && "EG " + row.c["4"],["1950","2037"].includes(row.un) && row.c["3b"]].filter(Boolean).join(" · ");
-  const singlePackage = name => name.replace(/\([^()]+\)$/, "");
+  const singlePackage = (name = "") => name.replace(/\([^()]+\)$/, "");
   let products = [], packages, classified, environmentalClassifications;
   const kg = (value,label) => value ? label + ": " + Number(value).toLocaleString("da-DK",{maximumFractionDigits:9}) + " kg" : "";
   function paint() {
@@ -488,13 +488,15 @@ async function productList() {
         kg(product.nem,"NEM"),product.nemFactor && "NEM-faktor " + Number(product.nemFactor).toLocaleString("da-DK",{maximumFractionDigits:9})]
         .filter(Boolean);
       return `<tr role="row"><td role="cell"><strong>${clean(product.name)}</strong>
+        ${product.police ? '<span class="muted product-environmental">Politi</span>' : ""}
         ${product.environmental || environmentalClassifications.has(product.classification) ? '<span class="muted product-environmental">Miljøfarligt</span>' : ""}</td>
-        <td role="cell"><span class="product-cell-label" aria-hidden="true">Klassifikation</span>${clean(classification?.label || "Vælg en ny klassifikation")}</td>
+        <td role="cell"><span class="product-cell-label" aria-hidden="true">Klassifikation</span>${clean(classification?.label || "Vælg en ny klassifikation")}
+          ${product.note ? `<span class="muted product-environmental">${clean(product.note)}</span>` : ""}</td>
         <td role="cell"><span class="product-cell-label" aria-hidden="true">Standarder</span>${standards.length ? standards.map(clean).join("<br>") : "—"}</td>
-        <td role="cell"><div class="history-actions">
+        <td role="cell">${product.police ? '<span class="muted">Standardprodukt</span>' : `<div class="history-actions">
           <button type="button" class="button secondary small" data-edit="${clean(product.id)}">Rediger</button>
           <button type="button" class="button secondary small" data-delete="${clean(product.id)}">Slet</button>
-        </div></td></tr>`;
+        </div>`}</td></tr>`;
     }).join("");
     status.textContent = filtered.length ? `${filtered.length} ${filtered.length === 1 ? "produkt" : "produkter"}` :
       (term ? "Ingen produkter matcher søgningen." : "Produktlisten er tom.");
@@ -710,11 +712,12 @@ async function admin() {
       <form class="stack" id="create-user"><label class="field">Navn<input class="control" name="name" maxlength="100" required></label>
         <label class="field">E-mail<input class="control" name="email" type="email" maxlength="250" required></label>
         <label class="field">Rolle<select class="control" name="role"><option value="user">Bruger</option><option value="admin">Administrator</option></select></label>
+        <label class="check"><input name="police" type="checkbox"> Politi-profil</label>
         ${newPasswordField("Adgangskode (mindst 12 tegn)")}
         <p class="error" hidden role="alert"></p><button class="button" type="submit">Opret bruger</button>
       </form></section>
       <section class="surface admin-table table-wrap" aria-label="Brugere">
-        <table class="data-table"><thead><tr><th>Bruger</th><th>Rolle</th><th>Status</th><th>Handlinger</th></tr></thead>
+        <table class="data-table"><thead><tr><th>Bruger</th><th>Rolle</th><th>Status</th><th>Profil</th><th>Handlinger</th></tr></thead>
         <tbody id="users"></tbody></table>
       </section></div>`);
   const list = document.querySelector("#users");
@@ -723,12 +726,14 @@ async function admin() {
     ({users} = await api("/api/users"));
     list.innerHTML = users.map(user => `<tr><td><strong>${clean(user.name)}</strong><br><span class="muted">${clean(user.email)}</span></td>
      <td>${user.role === "admin" ? "Administrator" : "Bruger"}</td><td>${user.active ? "Aktiv" : "Deaktiveret"}</td>
+     <td><button class="button secondary small" type="button" data-id="${user.id}" data-action="police"
+       aria-pressed="${Boolean(user.police)}">${user.police ? "Politi" : "Standard"}</button></td>
      <td>${user.id === currentUser.id ? "Din konto" : `<div class="admin-actions">
        <button class="button secondary small" type="button" data-id="${user.id}" data-action="reset">Ny adgangskode</button>
        <button class="button secondary small" type="button" data-id="${user.id}" data-action="active">${user.active ? "Deaktiver" : "Aktivér"}</button></div>`}</td></tr>`).join("");
   }
   bindForm(document.querySelector("#create-user"), async data => {
-    await api("/api/users", {...data, action:"create"});
+    await api("/api/users", {...data, police: data.police === "on", action:"create"});
     document.querySelector("#create-user").reset();
     await refresh();
     notify("Brugeren er oprettet.");
@@ -738,6 +743,20 @@ async function admin() {
     const user = users.find(candidate => candidate.id === Number(button?.dataset.id));
     if (!user) return;
     const action = button.dataset.action;
+    if (action === "police") {
+      const enable = !user.police;
+      const title = enable ? "Aktivér Politi-profil" : "Slå Politi-profil fra";
+      openModal(title, `<form class="stack"><p>${clean(user.name)} ${enable ?
+        "får Politiets standardprodukter i produktlisten." : "får den almindelige produktliste."}</p>
+        <p class="error" hidden role="alert"></p><button class="button" type="submit">${title}</button></form>`);
+      bindForm(modal.querySelector("form"), async () => {
+        await api("/api/users", {action, id:user.id, police:enable});
+        await refresh();
+        modal.close();
+        notify("Brugerens profil er opdateret.");
+      });
+      return;
+    }
     if (action === "reset") {
       openModal("Ny adgangskode", `<form class="stack"><p class="muted">${clean(user.email)}</p>
         ${newPasswordField("Ny adgangskode (mindst 12 tegn)")}<p class="error" hidden role="alert"></p>
@@ -763,7 +782,7 @@ async function admin() {
   try {
     await refresh();
   } catch (error) {
-    list.innerHTML = `<tr><td colspan="4">${clean(error.message)}</td></tr>`;
+    list.innerHTML = `<tr><td colspan="5">${clean(error.message)}</td></tr>`;
   }
 }
 

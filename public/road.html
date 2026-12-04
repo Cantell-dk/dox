@@ -112,6 +112,13 @@
         <label><span>Teknisk betegnelse på dansk</span><input data-field="techDa" maxlength="240"></label>
         <label><span>Teknisk betegnelse på engelsk</span><input data-field="techEn" maxlength="240"></label>
       </div>
+      <label class="battery-condition" hidden>Transportkategori for beskadiget eller defekt batteri
+        <select data-field="batteryCategory" aria-label="Transportkategori for beskadiget eller defekt batteri">
+          <option value="">Vælg efter vurdering af batteriet</option>
+          <option value="2">2 · Særlig bestemmelse 376</option>
+          <option value="0">0 · Særlige bestemmelser 376 og 677</option>
+        </select>
+      </label>
       <label class="fireworks" hidden>Fyrværkerireference (fx DK/…)<input data-field="firework" maxlength="160"></label>
       <div class="columns variable" hidden>
         <label>Hoved- og sekundærfare, fx 3 (8)<input data-field="hazards" maxlength="50"></label>

@@ -34,7 +34,7 @@ const common = ["sender","recipient","issuer","issuerName","date","reference","a
 let mode = "adr";
 const transitional = new Set(["0081","0082","0084","0241","0331","0332","0482","1005","1017"]);
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"", techDa:"", techEn:"", firework:"",
-  hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:"catalog", productName:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
+  hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
@@ -206,6 +206,7 @@ function paintSelection(card, model, restoreInput) {
     ["Smitstof på dansk (SP 318)","Smitstof på engelsk (SP 318)"];
   technical.querySelectorAll("label span").forEach((label,index) => label.textContent = names[index]);
   card.querySelector(".fireworks").hidden = !valid || !fireworks(row);
+  card.querySelector(".battery-condition").hidden = !valid || !model.battery376;
   paintTransport(card,model,valid ? row : null);
   paintFlashpoint(card,valid ? row : null,model);
   card.querySelector(".variable").hidden = !valid || !row.c["5"]?.startsWith("Se ");
@@ -219,7 +220,7 @@ function paintSelection(card, model, restoreInput) {
   paintNetLocation(card,model);
   if (!valid) return;
   selection.textContent = optionText(row,model.name) + (tunnel(row) ? " · " + tunnel(row) : "");
-  notes.textContent = [row.c["6"] && "SP " + row.c["6"],sourceNote(row)].filter(Boolean).join(" · ");
+  notes.textContent = [model.productNote,row.c["6"] && "SP " + row.c["6"],sourceNote(row)].filter(Boolean).join(" · ");
   notes.hidden = !notes.textContent;
 }
 function paintRows() {
@@ -229,7 +230,7 @@ function paintRows() {
     const card = document.querySelector("#row-template").content.firstElementChild.cloneNode(true);
     cards.set(card,model);
     card.dataset.selectedId = model.id;
-    card.dataset.productName = model.productName;
+    card.dataset.productId = model.productId;
     card.querySelector("h3").textContent = "Godslinje " + (index+1);
     card.querySelector("[data-remove]").hidden = draft.rows.length === 1;
     card.querySelector('[data-field="together"]').closest("label").hidden = index === 0;
@@ -269,13 +270,18 @@ function paintForm() {
 }
 function select(card, row, nameIndex, product) {
   const model = cards.get(card);
-  const productChanged = card.dataset.productName !== (product?.name || "");
+  const productChanged = card.dataset.productId !== (product?.id || "");
   if (card.dataset.selectedId !== row.id || productChanged) {
     const {tank,bulk} = transportOptions(row);
     if (!tank && !bulk) model.bulk = false;
     model.env = listedEnvironmental(row) || Boolean(product?.environmental);
     model.firework = product?.firework || "";
-    model.flashpoint = model.techDa = model.techEn = "";
+    model.flashpoint = "";
+    model.techDa = product?.techDa || "";
+    model.techEn = product?.techEn || "";
+    model.productNote = product?.note || "";
+    model.battery376 = Boolean(product?.special376);
+    model.batteryCategory = "";
     if (model.amountFromNet) model.amount = "";
     model.amountFromNet = Boolean(row.cl === "1" && (product?.net || product?.nemFactor) && !model.amount && model.unit === "kg");
     if (model.standardNet || product?.net) model.net = "";
@@ -287,7 +293,7 @@ function select(card, row, nameIndex, product) {
     model.nemFactor = product?.nemFactor || "";
     model.nemManual = false;
     if (productChanged && product) model.pack = product.packaging;
-    for (const field of ["firework","flashpoint","techDa","techEn","amount","net","gross","nem"]) {
+    for (const field of ["firework","flashpoint","techDa","techEn","amount","net","gross","nem","batteryCategory"]) {
       card.querySelector(`[data-field="${field}"]`).value = model[field];
     }
     card.dataset.selectedId = row.id;
@@ -295,8 +301,9 @@ function select(card, row, nameIndex, product) {
     applyProductWeights(card,model);
   }
   model.productName = product?.name || "";
+  model.productId = product?.id || "";
   model.source = product ? "products" : "catalog";
-  card.dataset.productName = model.productName;
+  card.dataset.productId = model.productId;
   model.id = row.id;
   model.name = nameIndex;
   model.search = "";
@@ -317,11 +324,12 @@ function searchGoods(input, card, model, selectedId) {
   }
   const available = productSearch ? products.flatMap(product => {
     const row = byId.get(product.classification);
-    return row?.names.length ? [{product,row,index:0,label:product.name + " · " + optionText(row,0),
+    const index = product.nameIndex ?? 0;
+    return row?.names[index] ? [{product,row,index,label:product.name + (product.police ? " (Politi)" : "") + " · " + optionText(row,index),
       text:searchFold(product.name + " UN " + row.un)}] : [];
   }) : options;
   const matches = available.filter(option => (!selectedId || option.row.id === selectedId)
-    && words.every(word => option.text.includes(word))).slice(0,30);
+    && words.every(word => option.text.includes(word))).slice(0, productSearch && boot.police ? 60 : 30);
   for (const option of matches) {
     const button = document.createElement("button");
     button.type = "button";
@@ -345,7 +353,7 @@ rowArea.addEventListener("input", event => {
   const model = cards.get(card);
   if (input.matches(".search")) {
     model.id = "";
-    model.productName = "";
+    model.productName = model.productId = "";
     model.search = input.value.slice(0,300);
     paintSelection(card,model,false);
     searchGoods(input,card,model);
@@ -374,7 +382,7 @@ rowArea.addEventListener("change", event => {
   if (input.dataset.field === "pack") paintPackaging(card,model);
   if (input.matches(".goods-source")) {
     model.source = input.value;
-    model.id = model.search = model.productName = "";
+    model.id = model.search = model.productName = model.productId = "";
     paintSelection(card,model,true);
     const search = card.querySelector(".search");
     search.focus();
@@ -660,7 +668,7 @@ function pointsResult() {
     const row = byId.get(model.id);
     if (!row?.names[model.name]) {incomplete = true; continue;}
     if (model.lq && row.c["7a"] && row.c["7a"] !== "0") continue;
-    const tc = category(row);
+    const tc = model.battery376 ? model.batteryCategory : category(row);
     const amount = Number(row.cl === "1" ? model.nem : model.amount);
     const unit = row.cl === "1" ? "kg" : model.unit;
     const gasType = row.cl === "2" ? row.c["3b"]?.[0] : "";
@@ -723,6 +731,9 @@ function validate() {
     const prefix = "Godslinje " + (index + 1) + " · ";
     const row = byId.get(model.id);
     if (!row?.names[model.name]) throw new Error(prefix + "Vælg en post fra stoflisten.");
+    if (model.battery376 && (mode === "adr" || draft.carriageClause) && !["0","2"].includes(model.batteryCategory)) {
+      throw new Error(prefix + "Angiv transportkategori efter vurdering af det beskadigede eller defekte batteri.");
+    }
     const {tank,bulk} = transportOptions(row);
     if (model.bulk && !tank && !bulk) {
       throw new Error(prefix + "Den valgte tabelpost angiver ingen tank- eller bulktransport.");
@@ -794,7 +805,9 @@ function makePdfNode() {
     const nem = row.cl === "1" && model.nem && escapeHtml(model.nem) + " kg NEM / <i>NEQ</i>";
     return `<tr><td>${escapeHtml(count)}</td>
       <td>${escapeHtml(packaging)}${packagingEn !== packaging ? `<span class="pdf-en">${escapeHtml(packagingEn)}</span>` : ""}</td>
-      <td><strong>${escapeHtml(goodsText(row,model,"da"))}</strong><span class="pdf-en">${escapeHtml(goodsText(row,model,"en"))}</span></td>
+      <td><strong>${escapeHtml(goodsText(row,model,"da"))}</strong><span class="pdf-en">${escapeHtml(goodsText(row,model,"en"))}</span>
+      ${model.battery376 ? `<span>Transport i overensstemmelse med særlig bestemmelse 376${model.batteryCategory === "0" ? " · Transportkategori 0" : ""}</span>
+        <span class="pdf-en">Carriage in accordance with special provision 376${model.batteryCategory === "0" ? " · Transport category 0" : ""}</span>` : ""}</td>
       <td>${escapeHtml(quantity)}${nem ? "<br>" + nem : ""}</td></tr>`;
   }).join("");
   const points = pointsResult();
@@ -878,7 +891,9 @@ function makeMultimodalPdf() {
       const description = goodsText(row,model,"en",true);
       const ems = imdgById.get(row.id)?.ems;
       const hazard = [hasClassThree(row,model) && model.flashpoint && `${model.flashpoint} °C c.c.`,ems && "EmS: " + ems,
-        row.cl === "1" && model.nem && model.nem + " kg NEQ"].filter(Boolean).join(" · ");
+        row.cl === "1" && model.nem && model.nem + " kg NEQ",
+        model.battery376 && draft.carriageClause && ("Carriage in accordance with special provision 376" +
+          (model.batteryCategory === "0" ? " · Transport category 0" : ""))].filter(Boolean).join(" · ");
       const quantity = model.net ? model.net + " kg" : [model.amount,model.unit].filter(Boolean).join(" ");
       return `<tr><td class="lines">${escapeHtml(model.marks)}</td>
         <td>${model.together ? "Packed together" : escapeHtml(packaging)}<br><strong>${escapeHtml(description)}</strong>

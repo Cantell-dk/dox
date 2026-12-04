@@ -119,6 +119,9 @@ def init_db():
             password TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin', 'user')),
             active INTEGER NOT NULL DEFAULT 1
         );
+        CREATE TABLE IF NOT EXISTS police_users (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+        );
         CREATE TABLE IF NOT EXISTS sessions (
             token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
             expires INTEGER NOT NULL
@@ -215,8 +218,24 @@ def environmental_classifications():
     return frozenset(row_id for _, flags, ids in groups if flags & 1 for row_id in ids.split())
 
 
-def product_listing(db):
+@lru_cache(maxsize=1)
+def police_products():
+    products = json.loads(os.environ.get("CANTELL_POLICE_PRODUCTS", "[]"))
+    valid = catalog_classifications()
+    if not isinstance(products, list) or len(products) > 250:
+        raise ValueError("Ugyldig produktliste til Politi-profil.")
     result = []
+    for index, product in enumerate(products, start=1):
+        if (not isinstance(product, dict) or not isinstance(product.get("name"), str)
+                or product.get("classification") not in valid
+                or (product.get("packaging") and product["packaging"] not in packaging_options())):
+            raise ValueError("Ugyldig post i produktlisten til Politi-profil.")
+        result.append({**product, "id": f"police-{index}", "police": True})
+    return result
+
+
+def product_listing(db, police):
+    result = list(police_products()) if police else []
     for row in db.execute(
         "SELECT p.id, p.name, p.classification, p.packaging, d.settings FROM products p "
         "LEFT JOIN product_defaults d ON d.product_id=p.id ORDER BY p.name_key"
@@ -315,8 +334,9 @@ class Handler(BaseHTTPRequestHandler):
         if not token:
             return None
         return db.execute(
-            "SELECT u.id, u.email, u.name, u.role FROM users u JOIN sessions s "
-            "ON s.user_id = u.id WHERE s.token = ? AND s.expires > ? AND u.active = 1",
+            "SELECT u.id, u.email, u.name, u.role, (p.user_id IS NOT NULL) AS police "
+            "FROM users u JOIN sessions s ON s.user_id=u.id "
+            "LEFT JOIN police_users p ON p.user_id=u.id WHERE s.token = ? AND s.expires > ? AND u.active = 1",
             (token_hash(token), int(time.time())),
         ).fetchone()
 
@@ -336,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self.json(401, {"error": "Du skal være logget ind."})
             if path == "/api/products":
-                return self.json(200, {"products": product_listing(db), "packaging": packaging_options(),
+                return self.json(200, {"products": product_listing(db, user["police"]), "packaging": packaging_options(),
                                        "environmentalClassifications": sorted(environmental_classifications())})
             if path == "/api/documents":
                 return self.document_history(db, user["id"], parsed.query)
@@ -352,7 +372,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/users":
                 if user["role"] != "admin":
                     return self.json(403, {"error": "Kræver administratoradgang."})
-                rows = db.execute("SELECT id, email, name, role, active FROM users ORDER BY name, email")
+                rows = db.execute(
+                    "SELECT u.id, u.email, u.name, u.role, u.active, (p.user_id IS NOT NULL) AS police "
+                    "FROM users u LEFT JOIN police_users p ON p.user_id=u.id ORDER BY u.name, u.email"
+                )
                 return self.json(200, {"users": [dict(row) for row in rows]})
             if path in {"/editor", "/api/catalog"}:
                 version = parse_qs(parsed.query).get("version", ["adr"])[0]
@@ -377,7 +400,8 @@ class Handler(BaseHTTPRequestHandler):
                     imdg = (ROOT / "imdg-defaults.json").read_text(encoding="utf-8")
                     html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
                     bootstrap = {"draft": draft, "historyId": history_id, "previousMultimodal": previous_multimodal,
-                                 "products": product_listing(db), "packaging": packaging_options()}
+                                 "products": product_listing(db, user["police"]), "police": user["police"],
+                                 "packaging": packaging_options()}
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if slot != "multimodal":
@@ -620,20 +644,32 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     @staticmethod
+    def set_police_profile(db, user_id, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("Vælg en gyldig Politi-profil.")
+        if enabled:
+            if not police_products():
+                raise ValueError("Politiets produktliste er ikke konfigureret.")
+            db.execute("INSERT INTO police_users (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING", (user_id,))
+        else:
+            db.execute("DELETE FROM police_users WHERE user_id=?", (user_id,))
+
+    @staticmethod
     def manage_user(db, actor, data):
         action = data.get("action")
         if action == "create":
             role = data.get("role")
             if role not in {"admin", "user"}:
                 raise ValueError("Vælg en gyldig rolle.")
-            result = db.execute(
+            created = db.execute(
                 "INSERT INTO users (email,name,password,role) VALUES (?,?,?,?) "
-                "ON CONFLICT(email) DO NOTHING",
+                "ON CONFLICT(email) DO NOTHING RETURNING id",
                 (clean_email(data["email"]), clean_name(data["name"]),
                  encode_password(validate_password(data.get("password"))), role),
-            )
-            if result.rowcount == 0:
+            ).fetchone()
+            if created is None:
                 raise ValueError("E-mailadressen er allerede i brug.")
+            Handler.set_police_profile(db, created["id"], data.get("police", False))
             return
         target_id = data.get("id")
         if type(target_id) is not int:
@@ -641,6 +677,9 @@ class Handler(BaseHTTPRequestHandler):
         target = db.execute("SELECT * FROM users WHERE id=?", (target_id,)).fetchone()
         if not target:
             raise ValueError("Brugeren blev ikke fundet.")
+        if action == "police":
+            Handler.set_police_profile(db, target_id, data.get("police"))
+            return
         if target_id == actor["id"]:
             raise ValueError("Brug Min konto til at ændre din egen adgangskode.")
         if action == "active" and type(data.get("active")) is bool:
@@ -660,6 +699,7 @@ def main():
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--origin", help="Ekstern HTTPS-adresse eller lokal HTTP-adresse")
     args = parser.parse_args()
+    police_products()
     init_db()
     if args.init_admin:
         try:
