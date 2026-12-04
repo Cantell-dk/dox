@@ -42,6 +42,8 @@ PDF_CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inli
            "img-src 'self' data: blob:; frame-src about: 'self'; form-action 'none'; base-uri 'none'; "
            "frame-ancestors 'self'")
 
+PDF_FILE_CSP = "default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+
 class Database:
     def __init__(self, connection, postgres=False):
         self.connection = connection
@@ -248,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
                                  (user["id"], pdf_route[1])).fetchone()
                 if not row:
                     return self.json(404, {"error": "Dokumentet blev ikke fundet."})
-                return self.respond(200, bytes(row["pdf"]), "application/pdf")
+                return self.respond(200, bytes(row["pdf"]), "application/pdf", PDF_FILE_CSP)
             if path == "/pdf-render":
                 return self.file(ROOT / "public/pdf-render.html", PDF_CSP)
             if path == "/api/users":

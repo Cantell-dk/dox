@@ -151,12 +151,15 @@ function shell(content, editor = false) {
   });
 }
 
-function previewPdf(blob, name) {
-  openModal("Gennemse transportdokument", `<iframe title="Forhåndsvisning af PDF"></iframe>
-    <a class="button" download="${clean(name)}">Download PDF</a>`, true);
+function previewPdf(blob, name, previewUrl) {
+  openModal("Gennemse transportdokument", `
+    ${previewUrl ? '<iframe title="Forhåndsvisning af PDF"></iframe>' : ""}
+    <div class="modal-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
+    <a class="button" download="${clean(name)}">Download PDF</a></div>`, true);
   displayUrl = URL.createObjectURL(blob);
-  modal.querySelector("iframe").src = displayUrl;
-  modal.querySelector("a").href = displayUrl;
+  if (previewUrl) modal.querySelector("iframe").src = previewUrl;
+  modal.querySelector("#open-pdf").href = previewUrl || displayUrl;
+  modal.querySelector("[download]").href = displayUrl;
 }
 
 function readPdf(blob) {
@@ -207,9 +210,10 @@ function documentHistory() {
     if (!doc) return;
     button.disabled = true;
     try {
-      const response = await fetch("/api/documents/" + encodeURIComponent(doc.id) + "/pdf");
+      const url = "/api/documents/" + encodeURIComponent(doc.id) + "/pdf";
+      const response = await fetch(url);
       if (!response.ok) throw new Error("PDF’en kunne ikke åbnes.");
-      previewPdf(await response.blob(), doc.name);
+      previewPdf(await response.blob(), doc.name, url);
     } catch (error) { notify(error.message); }
     finally {button.disabled = false;}
   });
@@ -374,14 +378,15 @@ function editor() {
       return;
     }
     clearTimeout(job.timer);
-    let warning;
+    let warning, previewUrl;
     try {
       if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
       await api("/api/documents", {id:job.id,name:job.name,mode:job.mode,snapshot:job.snapshot,pdf:await readPdf(message.blob)});
+      previewUrl = "/api/documents/" + encodeURIComponent(job.id) + "/pdf";
     } catch (error) {
       warning = "PDF’en blev oprettet, men historikken kunne ikke gemmes. " + error.message;
     }
-    previewPdf(message.blob, job.name);
+    previewPdf(message.blob, job.name, previewUrl);
     job.finish(warning);
   });
   addEventListener("beforeunload", event => {

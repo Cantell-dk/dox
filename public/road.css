@@ -56,7 +56,8 @@ dialog::backdrop {background:#07192cb5}
 #address-list button {margin:6px 6px 0 0}
 /* Original two-column transport form, with room for an A4 continuation. */
 .pdf-paper {position:relative;display:flex;flex-direction:column;width:793px;height:1120px;padding:15px 40px 42px;background:#fff;color:#000;font:12px/1.26 Arial,sans-serif}
-.pdf-paper::before,.pdf-paper::after {position:absolute;content:"";top:16px;bottom:13px;width:17px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='17' height='35' viewBox='0 0 17 35'%3E%3Cpath d='M0 1l17 13v17L0 18z' fill='%23f00000'/%3E%3C/svg%3E") repeat-y}
+/* WebKit can taint the export canvas when an SVG is used for this background. */
+.pdf-paper::before,.pdf-paper::after {position:absolute;content:"";top:16px;bottom:13px;width:17px;background:url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABEAAAAjCAYAAABy3+FcAAACAUlEQVR42qXWP0/VUAAF8N9tq4Y/QXBi5gM4mchoIp/A0Y3JwcWPwOjmaBzUxMTByDdwYNXJxM1omDHAa4GHBF/b69D7lBAC75W7dGh6cs6555xUJIfxs9epeDdkGbYoImFqkEgc8qtibcwokk0FUjI6ph0RB7wYy9qimEZOLGkOqCOx4uuAu4nVZPKq7sOYwEY18YTDXZ4moHCl6WdBElA9/M9qs2LpSlbnQRJQWzJKpv8seXiZ6RfeQiAEipKmYGWWTyUbyALteXmhIl4mt6XNaRcoKr4EHi+yHbvbawLxyjxkZLFjVc9z/ybf9lgP1Lp3+cShyiiOaFtmlnizz0csBJor5VyU8EBzm+KY76c8mxrkjFfNbCelKfoWNyM/oQ2E3iApCpnkbuOaJ1sgDzRtT28gK3k+Q7xFaGl7ymKPR7O8vsHiEXU2zZboal4E6h1W5vgwz720LXmYcCqz0H1QLLM95EHJ2wWKvEtnO7GclMRM195mlydzvMxw3BUwnwhkvGI6GfUOq/O8n2Ol7OHTv5GuWKrYjMQDRgPai0bssqLlsZNnn43TbuXaAfXEIGdGukgxWPvNXpMGfWKQM2BjeSsVn9OIj8okb5odyROzbMCrNOL1YNruxTSHSd76CcM/fTp3zqfVQ370rv+YUcWdcJ0dSSmP190jvf5nLjp/AUlwCg2V6G4PAAAAAElFTkSuQmCC") repeat-y}
 .pdf-paper::before {left:14px}
 .pdf-paper::after {right:14px}
 .pdf-paper .pdf-top {display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-height:25px;padding:0 7px;font-size:10px;font-weight:bold;letter-spacing:1.6px}
