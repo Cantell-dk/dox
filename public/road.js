@@ -147,6 +147,7 @@ function qualification(row, name) {
   const remainder = row.da.startsWith(name) ? row.da.slice(name.length).replace(/^[, ]+/, "").trim() : "";
   return remainder && !/^eller\s/i.test(remainder) ? remainder : "";
 }
+const productLabel = (name, un) => name + " · UN " + un;
 function optionText(row, nameIndex) {
   const name = row.names[nameIndex][0];
   const classInfo = row.cl === "1" ? row.c["3b"] : row.c["5"] || row.cl;
@@ -218,7 +219,8 @@ function paintSelection(card, model, restoreInput) {
   env.checked = model.env || listedEnvironmental(row);
   paintNetLocation(card,model);
   if (!valid) return;
-  selection.textContent = optionText(row,model.name) + (tunnel(row) ? " · " + tunnel(row) : "");
+  selection.textContent = model.productName ? productLabel(model.productName,row.un) :
+    optionText(row,model.name) + (tunnel(row) ? " · " + tunnel(row) : "");
   notes.textContent = [model.productNote,row.c["6"] && "SP " + row.c["6"],sourceNote(row)].filter(Boolean).join(" · ");
   notes.hidden = !notes.textContent;
 }
@@ -320,7 +322,7 @@ function searchGoods(input, card, model, selectedId) {
   const available = productSearch ? products.flatMap(product => {
     const row = byId.get(product.classification);
     const index = product.nameIndex ?? 0;
-    return row?.names[index] ? [{product,row,index,label:product.name + (product.police ? " (Politi)" : "") + " · " + optionText(row,index),
+    return row?.names[index] ? [{product,row,index,label:productLabel(product.name,row.un),
       text:searchFold(product.name + " UN " + row.un)}] : [];
   }) : options;
   const matches = available.filter(option => (!selectedId || option.row.id === selectedId)
