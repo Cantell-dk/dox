@@ -103,8 +103,11 @@
         <label><span class="search-label">UN-nummer eller godsbetegnelse</span><input type="search" class="search" placeholder="Fx 1203 eller benzin" autocomplete="off"></label>
         <div class="suggestions" hidden></div>
       </div>
-      <p class="selection" hidden></p>
-      <p class="row-note" hidden></p>
+      <p class="selection-heading" hidden>
+        <span class="selection"></span>
+        <button type="button" class="goods-info-toggle" aria-label="Stofoplysninger" aria-expanded="false"><span aria-hidden="true">ℹ️</span></button>
+      </p>
+      <dl class="goods-info" aria-label="Oplysninger fra ADR-tabel A" hidden></dl>
       <div class="columns technical" hidden>
         <label><span>Teknisk betegnelse på dansk</span><input data-field="techDa" maxlength="240"></label>
         <label hidden>

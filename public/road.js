@@ -206,15 +206,17 @@ function paintSelection(card, model, restoreInput) {
   const row = byId.get(model.id);
   const valid = row?.names[model.name];
   const selection = card.querySelector(".selection");
-  const notes = card.querySelector(".row-note");
+  const info = card.querySelector(".goods-info");
+  const toggle = card.querySelector(".goods-info-toggle");
   const search = card.querySelector(".search");
   const ownProduct = model.source === "products";
   card.querySelector(".goods-source").value = model.source;
   card.querySelector(".search-label").textContent = ownProduct ? "Produktnavn" : "UN-nummer eller godsbetegnelse";
   search.placeholder = ownProduct ? "Søg på produktnavn" : "Fx 1203 eller benzin";
   if (restoreInput) search.value = valid ? model.productName || "UN " + row.un + " " + valid[0] : model.search;
-  selection.hidden = !valid;
-  notes.hidden = !valid;
+  selection.parentElement.hidden = !valid;
+  info.hidden = true;
+  toggle.setAttribute("aria-expanded","false");
   const technical = card.querySelector(".technical");
   const is274 = valid && special(row,274);
   const is318 = valid && special(row,318);
@@ -249,8 +251,16 @@ function paintSelection(card, model, restoreInput) {
   if (!valid) return;
   selection.textContent = model.productName ? productLabel(model.productName,row.un) :
     optionText(row,model.name) + (tunnel(row) ? " · " + tunnel(row) : "");
-  notes.textContent = [model.productNote,row.c["6"] && "SP " + row.c["6"],sourceNote(row)].filter(Boolean).join(" · ");
-  notes.hidden = !notes.textContent;
+  const details = [
+    ["Særlige bestemmelser",row.c["6"]?.trim().split(/\s+/).join(", ") || "Ingen angivet"],
+    ["Emballeringsforskrifter",row.c["8"] || "Ingen angivet"],
+    ["Særlige emballeringsbestemmelser",row.c["9a"]],
+    ["Sammenpakning",row.c["9b"]]
+  ];
+  info.innerHTML = details.filter(([,value]) => value).map(([label,value]) =>
+    `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join("") +
+    [model.productNote,sourceNote(row)].filter(Boolean).map(note =>
+      `<div class="goods-info-note"><dt>Bemærkning</dt><dd>${escapeHtml(note)}</dd></div>`).join("");
 }
 function paintRows() {
   rowArea.replaceChildren();
@@ -261,6 +271,14 @@ function paintRows() {
     card.dataset.selectedId = model.id;
     card.dataset.productId = model.productId;
     card.querySelector("h3").textContent = "Godslinje " + (index+1);
+    const info = card.querySelector(".goods-info");
+    const toggle = card.querySelector(".goods-info-toggle");
+    info.id = "goods-info-" + (index+1);
+    toggle.setAttribute("aria-controls",info.id);
+    toggle.addEventListener("click", () => {
+      info.hidden = !info.hidden;
+      toggle.setAttribute("aria-expanded",String(!info.hidden));
+    });
     card.querySelector("[data-remove]").hidden = draft.rows.length === 1;
     card.querySelector('[data-field="together"]').closest("label").hidden = index === 0;
     for (const input of card.querySelectorAll("[data-field]")) {
