@@ -24,16 +24,14 @@ button {cursor:pointer}
 .brand img {width:66px; height:61px; object-fit:contain; display:block}
 .brand span {border-left:1px solid #ffffff53; padding-left:13px; font-size:1.28rem; letter-spacing:-.025em}
 .login {display:grid; grid-template-columns:minmax(0,1.3fr) minmax(410px,1fr); min-height:100vh; min-height:100svh}
-.login-hero {background:#0b1c2f; color:white; position:relative; isolation:isolate; display:grid; grid-template-rows:auto 1fr auto; min-height:630px; padding:clamp(28px,5.3vw,82px); overflow:hidden}
+.login-hero {background:#0b1c2f; color:white; position:relative; isolation:isolate; display:grid; grid-template-rows:auto 1fr; min-height:630px; padding:clamp(28px,5.3vw,82px); overflow:hidden}
 .login-hero::before {content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(180deg,#071525a8 0%,#091c3455 41%,#071525e8 89%),url('/assets/login-truck.webp') center 53%/cover}
 .login-hero::after {content:""; position:absolute; inset:auto 0 0; height:5px; background:linear-gradient(90deg,#77aafa,#2264d6 63%,#173b6d)}
 .hero-copy {align-self:end; max-width:650px; padding-bottom:35px}
 .hero-copy h1 {font-size:clamp(2.6rem,6.2vw,6.3rem); max-width:11ch; letter-spacing:-.065em; line-height:.97; margin:18px 0}
-.hero-copy p {font-size:clamp(1rem,1.6vw,1.2rem); color:#e0e9f4; max-width:36ch}
+.hero-copy p {font-size:clamp(1rem,1.6vw,1.2rem); color:#e0e9f4; max-width:62ch}
 .eyebrow {color:var(--blue-deep); text-transform:uppercase; font-weight:750; font-size:.8rem; letter-spacing:.12em}
 .login-hero .brand img {width:83px; height:77px}
-.login-hero .eyebrow {color:#bcd8ff}
-.hero-footer {color:#bfd1e7; border-top:1px solid #ffffff36; padding-top:17px; font-size:.9rem}
 .login-right {display:grid; place-items:center; background:#fff; padding:44px clamp(28px,6vw,100px)}
 .login-panel {width:min(100%,410px)}
 .login-panel h2 {font-size:clamp(2rem,4vw,3rem); margin:9px 0}
@@ -137,7 +135,6 @@ dialog.preview {width:min(94vw,920px)}
   .login-hero {min-height:270px; grid-template-rows:auto 1fr}
   .hero-copy {padding-bottom:0}
   .hero-copy h1 {font-size:2.9rem; max-width:14ch; margin:9px 0}
-  .hero-footer {display:none}
   .login-right {padding:29px 20px 46px; place-items:start center}
   .topbar-inner {flex-wrap:wrap; padding-top:12px}
   .topbar .brand {margin-right:auto}
@@ -164,3 +161,8 @@ dialog.preview {width:min(94vw,920px)}
 .pdf-preview-pages {background:#e8eef5;overflow:auto;max-height:62vh;border:1px solid var(--line);border-radius:8px;padding:8px}
 .pdf-preview-pages img {display:block;width:min(100%,793px);height:auto;margin:0 auto 8px;background:white}
 .pdf-preview-pages img:last-child {margin-bottom:0}
+
+.product-environmental {display:block;margin-top:3px;font-size:.88rem}
+.product-weights {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:12px}
+.product-nem {border:1px solid var(--line);border-radius:8px;padding:8px 12px 12px}
+.product-nem legend {font-weight:700;padding:0 6px}

@@ -75,13 +75,13 @@ Når en PDF genereres, gemmes PDF-filen og transportdataene i kontoens historik 
 
 Det fælles stofopslag bruger ADR. Det multimodale dokument henter EmS fra stofopslaget. Formularen markerer angivne marine pollutants og viser mulighederne for tank og bulk fra IMDG-kodens Dangerous Goods List ([MSC.556(108), ændring 42‑24](https://wwwcdn.imo.org/localresources/en/KnowledgeCentre/IndexofIMOResolutions/MSCResolutions/MSC.556%28108%29.pdf)). `imdg-defaults.json` grupperer ADR-posternes ID'er efter EmS-kode og oplysninger om marine pollutant (1), tank (2) og bulk (4). Oplysninger udelades, hvis matchende IMDG-poster er uenige. Blandinger og konkrete transportbetingelser kan kræve en særskilt vurdering.
 
-Produktlisten deles af portalens brugerkonti. Hvert produkt knyttes til en post i ADR-stoflisten og kan få en standardemballage. Godslinjer kopierer produktets klassifikation og emballage, så ændringer i produktlisten ikke ændrer eksisterende kladder.
+Produktlisten deles af portalens brugerkonti. Hvert produkt knyttes til en post i ADR-stoflisten og kan få standardemballage, en miljøfaremarkering og standardvægte pr. kolli. For klasse 1 kan produktet have fast NEM pr. kolli eller en faktor, der ganges med godslinjens nettovægt. Fyrværkeriprodukter kan have en fast klassifikationsreference. Produktets standarder kopieres til godslinjen ved valg.
 
 Frimængdeberegningen medtages automatisk, når transporten kan beregnes efter ADR 1.1.3.6 og holder sig inden for grænsen. Historikken gemmer PDF'en, når brugeren vælger **Download PDF**. Gentagne downloads fra samme transport erstatter PDF og oplysninger i den eksisterende post. Ryd kladden for at starte en ny transport.
 
 ## Datagrundlag
 
-ADR 2025 er bygget fra dansk og engelsk tabel A i kapitel 3.2. ADR 2027 indeholder ændringerne fra UNECE-dokumenterne ECE/TRANS/WP.15/274, Corr.1, Add.1 og Add.1/Corr.1. Ændringerne til tabel A omfatter fire nye UN-numre, to nye varianter ved eksisterende UN-numre og sletning af UN 2941. ADR 2027-listen indeholder 2.944 tabelposter, hvor varianter tælles separat. Nye eller ændrede danske betegnelser er arbejdsoversættelser. Kontrollér dem mod den danske udgave, når den officielle ordlyd skal bruges.
+ADR 2025 er bygget fra dansk og engelsk tabel A i kapitel 3.2. ADR 2027 indeholder ændringerne fra UNECE-dokumenterne ECE/TRANS/WP.15/274, Corr.1, Add.1 og Add.1/Corr.1. Ændringerne til tabel A omfatter fire nye UN-numre, to nye varianter ved eksisterende UN-numre og sletning af UN 2941. ADR 2027-listen indeholder 2.944 tabelposter, hvor varianter tælles separat. De danske betegnelser og beskrivelser er afstemt mod tabel A i det danske udkast. De fem forskelle i ordlyd indlæses fra `catalog-da-draft.json`. Posternes ID’er og rækkefølgen af betegnelsesvalg bevares for gemte dokumenter.
 
 - [Dansk ADR 2025 fra Færdselsstyrelsen og Beredskabsstyrelsen](https://www.brs.dk/da/nyheder-og-publikationer/publikationer2/alle-publikationer/2024/adr-konventionen---2025-udgaven/)
 - [Engelsk ADR 2025, rettelsesblade og ændringer til ADR 2027 hos UNECE](https://unece.org/adr-2025-files)

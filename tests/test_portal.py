@@ -99,7 +99,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.fetch(anonymous, "/api/products")[0], 401)
         self.assertEqual(self.login_admin(admin)[0], 200)
         product = {"action": "create", "name": "Eksempelvæske", "classification": "1203-1",
-                   "packaging": "Papkasse(r)"}
+                   "packaging": "Papkasse(r)", "net": "2,5", "gross": "3", "environmental": True}
         self.assertEqual(self.fetch(admin, "/api/products", {**product, "classification": "missing"})[0], 400)
         self.assertEqual(self.fetch(admin, "/api/products", {**product, "packaging": "missing"})[0], 400)
         self.assertEqual(self.fetch(admin, "/api/products", product)[0], 200)
@@ -107,11 +107,35 @@ class PortalTest(unittest.TestCase):
         saved = json.loads(self.fetch(admin, "/api/products")[1])["products"][0]
         self.assertEqual(saved["classification"], "1203-1")
         self.assertEqual(saved["packaging"], "Papkasse(r)")
+        self.assertEqual((saved["net"], saved["gross"], saved["environmental"]), ("2.5", "3", True))
+        self.assertEqual(self.fetch(admin, "/api/products", {**saved, "action": "update", "gross": "2"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", {**saved, "action": "update", "nem": "1"})[0], 400)
+        fireworks = {**saved, "action": "update", "classification": "0336-1", "nemFactor": "0.25",
+                     "firework": "DK/DEMO1234"}
+        self.assertEqual(self.fetch(admin, "/api/products", {**fireworks, "nem": "1"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", {**fireworks, "nemFactor": "2"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", fireworks)[0], 200)
+        updated = json.loads(self.fetch(admin, "/api/products")[1])["products"][0]
+        self.assertEqual((updated["nemFactor"], updated["firework"]), ("0.25", "DK/DEMO1234"))
+        fixed = {**fireworks, "nemFactor": "", "nem": "0.75"}
+        self.assertEqual(self.fetch(admin, "/api/products", fixed)[0], 200)
+        updated = json.loads(self.fetch(admin, "/api/products")[1])["products"][0]
+        self.assertEqual((updated["nem"], updated["nemFactor"]), ("0.75", ""))
         self.assertIn("Eksempelvæske".encode(), self.fetch(admin, "/editor")[1])
         self.assertEqual(self.fetch(admin, "/api/products", {**saved, "action": "update", "name": "Nyt navn"})[0], 200)
         self.assertIn(b"Nyt navn", self.fetch(admin, "/editor")[1])
         self.assertEqual(self.fetch(admin, "/api/products", {"action": "delete", "id": saved["id"]})[0], 200)
         self.assertEqual(json.loads(self.fetch(admin, "/api/products")[1])["products"], [])
+
+    def test_danish_draft_names(self):
+        admin = self.browser()
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        rows = {row["id"]: row for row in json.loads(self.fetch(admin, "/api/catalog")[1])}
+        self.assertEqual(len(rows), 2944)
+        self.assertEqual(rows["3358-1"]["names"][1][0], "VARMEAGGREGATER")
+        self.assertIn("partikler som kan indåndes", rows["2862-2"]["da"])
+        self.assertTrue(rows["3560-1"]["names"][0][0].startswith("TETRAMETHYLAMMONIUM"))
+        self.assertIn(b"VARMEAGGREGATER", self.fetch(admin, "/editor")[1])
 
     def test_account_roles_and_draft_isolation(self):
         admin, user = self.browser(), self.browser()

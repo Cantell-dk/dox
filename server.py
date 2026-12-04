@@ -140,6 +140,10 @@ def init_db():
             id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
             classification TEXT NOT NULL, packaging TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS product_defaults (
+            product_id TEXT PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+            settings TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS documents_user_created ON documents(user_id, created DESC, id);
 
         """
@@ -187,15 +191,82 @@ def packaging_options():
 
 
 @lru_cache(maxsize=1)
+def catalog_rows():
+    rows = json.loads((ROOT / f"catalog-{ADR_DRAFT_SLOT}.json").read_text(encoding="utf-8"))
+    danish = json.loads((ROOT / "catalog-da-draft.json").read_text(encoding="utf-8"))
+    for row in rows:
+        row.update(danish.get(row["id"], {}))
+    return rows
+
+
+@lru_cache(maxsize=1)
+def catalog_json():
+    return export_json(catalog_rows())
+
+
+@lru_cache(maxsize=1)
 def catalog_classifications():
-    catalog = json.loads((ROOT / f"catalog-{ADR_DRAFT_SLOT}.json").read_text(encoding="utf-8"))
-    return frozenset(row["id"] for row in catalog if row["names"])
+    return {row["id"]: (row["cl"], row["un"]) for row in catalog_rows() if row["names"]}
+
+
+@lru_cache(maxsize=1)
+def environmental_classifications():
+    groups = json.loads((ROOT / "imdg-defaults.json").read_text(encoding="utf-8"))
+    return frozenset(row_id for _, flags, ids in groups if flags & 1 for row_id in ids.split())
 
 
 def product_listing(db):
-    return [dict(row) for row in db.execute(
-        "SELECT id, name, classification, packaging FROM products ORDER BY name_key"
-    ).fetchall()]
+    result = []
+    for row in db.execute(
+        "SELECT p.id, p.name, p.classification, p.packaging, d.settings FROM products p "
+        "LEFT JOIN product_defaults d ON d.product_id=p.id ORDER BY p.name_key"
+    ).fetchall():
+        product = dict(row)
+        settings = product.pop("settings")
+        product.update(json.loads(settings) if settings else {})
+        result.append(product)
+    return result
+
+
+def product_weight(data, field, label):
+    value = data.get(field, "")
+    if value == "":
+        return ""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,9}(?:[.,][0-9]{1,9})?", value):
+        raise ValueError(f"{label} skal være et positivt tal med højst ni decimaler.")
+    value = value.replace(",", ".")
+    if float(value) <= 0:
+        raise ValueError(f"{label} skal være større end nul.")
+    return value
+
+
+def product_settings(data, classification):
+    class_code, un_number = catalog_classifications()[classification]
+    env = data.get("environmental", False)
+    if type(env) is not bool:
+        raise ValueError("Vælg, om produktet er miljøfarligt.")
+    net = product_weight(data, "net", "Nettovægt")
+    gross = product_weight(data, "gross", "Bruttovægt")
+    nem = product_weight(data, "nem", "NEM")
+    factor = product_weight(data, "nemFactor", "Omregningsfaktor")
+    firework = data.get("firework", "")
+    if not isinstance(firework, str) or len(firework) > 160:
+        raise ValueError("Fyrværkerireferencen må højst have 160 tegn.")
+    firework = firework.strip()
+    if firework and (not re.fullmatch(r"033[3-7]", un_number) or not re.fullmatch(r"[A-Za-z]{1,3}/\S.+", firework)):
+        raise ValueError("Angiv en fyrværkerireference med landekode for et fyrværkeriprodukt.")
+    if (nem or factor) and class_code != "1":
+        raise ValueError("Standard-NEM gælder kun produkter i klasse 1.")
+    if nem and factor:
+        raise ValueError("Vælg fast NEM eller en omregningsfaktor.")
+    if factor and float(factor) > 1:
+        raise ValueError("NEM-faktoren skal være større end 0 og højst 1.")
+    if net and gross and float(gross) < float(net):
+        raise ValueError("Bruttovægten må ikke være mindre end nettovægten.")
+    if nem and net and float(nem) > float(net):
+        raise ValueError("NEM må ikke være højere end nettovægten.")
+    return {"net": net, "gross": gross, "environmental": env or classification in environmental_classifications(),
+            "nem": nem, "nemFactor": factor, "firework": firework}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -265,7 +336,8 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self.json(401, {"error": "Du skal være logget ind."})
             if path == "/api/products":
-                return self.json(200, {"products": product_listing(db), "packaging": packaging_options()})
+                return self.json(200, {"products": product_listing(db), "packaging": packaging_options(),
+                                       "environmentalClassifications": sorted(environmental_classifications())})
             if path == "/api/documents":
                 return self.document_history(db, user["id"], parsed.query)
             pdf_route = re.fullmatch(r"/api/documents/([a-f0-9]{32})/pdf", path)
@@ -300,7 +372,7 @@ class Handler(BaseHTTPRequestHandler):
                     draft.update(self.read_draft(db, user["id"], "addresses"))
                     previous_multimodal = self.read_draft(db, user["id"], "multimodal")
                     html = (ROOT / "public/road.html").read_text(encoding="utf-8")
-                    catalog = (ROOT / f"catalog-{ADR_DRAFT_SLOT}.json").read_text(encoding="utf-8")
+                    catalog = catalog_json()
                     html = html.replace("__CANTELL_CATALOG__", catalog.replace("<", "\\u003c"))
                     imdg = (ROOT / "imdg-defaults.json").read_text(encoding="utf-8")
                     html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
@@ -309,7 +381,7 @@ class Handler(BaseHTTPRequestHandler):
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if slot != "multimodal":
-                    return self.file(ROOT / f"catalog-{ADR_DRAFT_SLOT}.json")
+                    return self.respond(200, catalog_json().encode())
         self.json(404, {"error": "Siden blev ikke fundet."})
 
     def do_POST(self):
@@ -532,14 +604,20 @@ class Handler(BaseHTTPRequestHandler):
         existing = db.execute("SELECT id FROM products WHERE name_key=?", (name_key,)).fetchone()
         if existing and existing["id"] != product_id:
             raise ValueError("Der findes allerede et produkt med det navn.")
+        settings = export_json(product_settings(data, classification))
         values = (name, name_key, classification, packaging)
         if action == "create":
-            db.execute("INSERT INTO products VALUES (?,?,?,?,?)", (secrets.token_hex(16), *values))
+            product_id = secrets.token_hex(16)
+            db.execute("INSERT INTO products VALUES (?,?,?,?,?)", (product_id, *values))
         else:
             result = db.execute("UPDATE products SET name=?,name_key=?,classification=?,packaging=? WHERE id=?",
                                 (*values, product_id))
             if not result.rowcount:
                 raise ValueError("Produktet blev ikke fundet.")
+        db.execute(
+            "INSERT INTO product_defaults (product_id,settings) VALUES (?,?) "
+            "ON CONFLICT(product_id) DO UPDATE SET settings=excluded.settings", (product_id, settings),
+        )
 
     @staticmethod
     def manage_user(db, actor, data):

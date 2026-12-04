@@ -1,0 +1,43 @@
+{
+  "2857-1": {
+    "da": "KØLEMASKINER eller VARMEAGGREGATER, der indeholder ikke-brandfarlige, ikke-giftige gasser eller ammoniakopløsninger (UN 2672)",
+    "names": [
+      [
+        "KØLEMASKINER",
+        "REFRIGERATING MACHINES"
+      ],
+      [
+        "VARMEAGGREGATER",
+        "HEATING MACHINES"
+      ]
+    ]
+  },
+  "2862-1": {
+    "da": "VANADIUMPENTOXID, ikke smeltet, indeholdende mindre end 10 % partikler som kan indåndes"
+  },
+  "2862-2": {
+    "da": "VANADIUMPENTOXID, ikke smeltet, indeholdende mindst 10 % partikler som kan indåndes"
+  },
+  "3358-1": {
+    "da": "KØLEMASKINER eller VARMEAGGREGATER, der indeholder brandfarlig, ikke-giftig, fordråbet gas",
+    "names": [
+      [
+        "KØLEMASKINER",
+        "REFRIGERATING MACHINES"
+      ],
+      [
+        "VARMEAGGREGATER",
+        "HEATING MACHINES"
+      ]
+    ]
+  },
+  "3560-1": {
+    "da": "TETRAMETHYLAMMONIUMHYDROXID, VANDIG OPLØSNING, med mindst 25 % tetramethylammoniumhydroxid",
+    "names": [
+      [
+        "TETRAMETHYLAMMONIUMHYDROXID, VANDIG OPLØSNING",
+        "TETRAMETHYLAMMONIUM HYDROXIDE AQUEOUS SOLUTION"
+      ]
+    ]
+  }
+}

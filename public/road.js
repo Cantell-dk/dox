@@ -34,7 +34,8 @@ const common = ["sender","recipient","issuer","issuerName","date","reference","a
 let mode = "adr";
 const transitional = new Set(["0081","0082","0084","0241","0331","0332","0482","1005","1017"]);
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"", techDa:"", techEn:"", firework:"",
-  hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:"catalog", productName:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",marine:false});
+  hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:"catalog", productName:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
+  standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
 const initialDoc = () => ({transportId:transportId(),sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
@@ -108,6 +109,33 @@ const sourceNote = row => row.note || "";
 
 const special = (row, code) => row.c["6"]?.split(/\s+/).includes(String(code));
 const fireworks = row => /^033[3-7]$/.test(row?.un);
+const listedEnvironmental = row => Boolean(imdgById.get(row?.id)?.marine);
+const weightText = value => value > 0 && Number.isFinite(value) ? String(Number(value.toPrecision(14))) : "";
+function paintNetLocation(card, model) {
+  const adrNet = card.querySelector(".adr-net");
+  const shared = mode === "adr" && Boolean(model.id && model.nemFactor);
+  adrNet.hidden = !shared;
+  const destination = shared ? adrNet : card.querySelector(".multimodal-line");
+  const label = card.querySelector(".net-weight");
+  if (label.parentElement !== destination) {
+    if (shared) adrNet.append(label);
+    else destination.querySelector(".flashpoint").before(label);
+  }
+}
+function applyProductWeights(card, model) {
+  const count = Number(model.count);
+  const hasCount = Number.isSafeInteger(count) && count > 0;
+  const totals = {};
+  if (model.standardNet) totals.net = hasCount ? weightText(Number(model.standardNet) * count) : "";
+  if (model.standardGross) totals.gross = hasCount ? weightText(Number(model.standardGross) * count) : "";
+  if (model.standardNem) totals.nem = hasCount ? weightText(Number(model.standardNem) * count) : "";
+  if (model.nemFactor && !model.nemManual) totals.nem = weightText(Number(totals.net ?? model.net) * Number(model.nemFactor));
+  if (model.amountFromNet) totals.amount = totals.net ?? model.net;
+  for (const [field,value] of Object.entries(totals)) {
+    model[field] = value;
+    card.querySelector(`[data-field="${field}"]`).value = value;
+  }
+}
 function transportOptions(row) {
   if (mode === "multimodal") return imdgById.get(row.id) || {};
   const instruction = row.c["10"] || "";
@@ -183,9 +211,10 @@ function paintSelection(card, model, restoreInput) {
   nem.hidden = !valid || row.cl !== "1";
   nem.querySelector("input").disabled = nem.hidden;
   card.querySelector(".residues").hidden = !valid || row.un !== "3509";
-  const marine = card.querySelector('[data-field="marine"]');
-  marine.disabled = !valid || Boolean(imdgById.get(row.id)?.marine);
-  marine.checked = model.marine || Boolean(valid && imdgById.get(row.id)?.marine);
+  const env = card.querySelector('[data-field="env"]');
+  env.disabled = !valid || listedEnvironmental(row);
+  env.checked = model.env || listedEnvironmental(row);
+  paintNetLocation(card,model);
   if (!valid) return;
   selection.textContent = optionText(row,model.name) + (tunnel(row) ? " · " + tunnel(row) : "");
   notes.textContent = [row.c["6"] && "SP " + row.c["6"],sourceNote(row)].filter(Boolean).join(" · ");
@@ -221,6 +250,7 @@ function paintMode() {
   for (const card of rowArea.children) {
     const model = cards.get(card);
     paintTransport(card,model,byId.get(model.id));
+    paintNetLocation(card,model);
   }
   paintPoints();
 }
@@ -237,21 +267,30 @@ function paintForm() {
 }
 function select(card, row, nameIndex, product) {
   const model = cards.get(card);
-  if (card.dataset.selectedId !== row.id) {
+  const productChanged = card.dataset.productName !== (product?.name || "");
+  if (card.dataset.selectedId !== row.id || productChanged) {
     const {tank,bulk} = transportOptions(row);
     if (!tank && !bulk) model.bulk = false;
-    const imdg = imdgById.get(row.id);
-    model.marine = Boolean(imdg?.marine);
-    model.firework = model.flashpoint = "";
-    model.techDa = model.techEn = "";
-    for (const field of ["firework","flashpoint","techDa","techEn"]) {
+    model.env = listedEnvironmental(row) || Boolean(product?.environmental);
+    model.firework = product?.firework || "";
+    model.flashpoint = model.techDa = model.techEn = "";
+    if (model.amountFromNet) model.amount = "";
+    model.amountFromNet = Boolean(row.cl === "1" && (product?.net || product?.nemFactor) && !model.amount && model.unit === "kg");
+    if (model.standardNet || product?.net) model.net = "";
+    if (model.standardGross || product?.gross) model.gross = "";
+    model.nem = "";
+    model.standardNet = product?.net || "";
+    model.standardGross = product?.gross || "";
+    model.standardNem = product?.nem || "";
+    model.nemFactor = product?.nemFactor || "";
+    model.nemManual = false;
+    if (productChanged && product) model.pack = product.packaging;
+    for (const field of ["firework","flashpoint","techDa","techEn","amount","net","gross","nem"]) {
       card.querySelector(`[data-field="${field}"]`).value = model[field];
     }
     card.dataset.selectedId = row.id;
-  }
-  if (card.dataset.productName !== (product?.name || "")) {
-    if (product) model.pack = product.packaging;
     paintPackaging(card,model);
+    applyProductWeights(card,model);
   }
   model.productName = product?.name || "";
   model.source = product ? "products" : "catalog";
@@ -311,6 +350,15 @@ rowArea.addEventListener("input", event => {
   } else if (input.dataset.field) {
     model[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
     if (input.dataset.field === "count") paintPackaging(card,model);
+    if (input.dataset.field === "net") model.standardNet = "";
+    if (input.dataset.field === "gross") model.standardGross = "";
+    if (input.dataset.field === "nem") {
+      model.standardNem = "";
+      model.nemManual = Boolean(input.value);
+      if (!input.value) applyProductWeights(card,model);
+    }
+    if (input.dataset.field === "amount" || input.dataset.field === "unit") model.amountFromNet = false;
+    if (["count","net"].includes(input.dataset.field)) applyProductWeights(card,model);
     if (input.dataset.field === "hazards") paintFlashpoint(card,byId.get(model.id),model);
   }
   paintPoints();
@@ -539,9 +587,8 @@ function sanitizeImport(source, sameVersion) {
       model.name = 0;
     }
     if (!["kg","L"].includes(model.unit)) model.unit = "kg";
-    const imdg = imdgById.get(model.id);
     if (!["catalog","products"].includes(model.source)) model.source = "catalog";
-    if (imdg?.marine) model.marine = true;
+    model.env = model.env || input?.marine === true || listedEnvironmental(byId.get(model.id));
     return model;
   });
   return result;
@@ -679,6 +726,12 @@ function validate() {
     }
     if (!model.empty && row.un !== "3509" && Number(model.amount)<=0) throw new Error(prefix + "Indtast en positiv mængde.");
     if (row.cl === "1" && !model.empty && Number(model.nem)<=0) throw new Error(prefix + "Indtast NEM i kg.");
+    if (model.net && model.gross && Number(model.gross) < Number(model.net)) {
+      throw new Error(prefix + "Bruttovægten må ikke være mindre end nettovægten.");
+    }
+    if (row.cl === "1" && model.net && Number(model.nem) > Number(model.net)) {
+      throw new Error(prefix + "NEM må ikke være højere end nettovægten.");
+    }
     if (row.c["5"]?.startsWith("Se ") && !/^\d(?:\.\d)?(?: \(\d(?:\.\d)?(?:, \d(?:\.\d)?)*\))?$/.test(model.hazards.trim())) {
       throw new Error(prefix + "Indtast hovedfare og eventuelle sekundærfarer, fx 3 (8).");
     }
@@ -686,7 +739,7 @@ function validate() {
       throw new Error(prefix + (special(row,274) ? "Indtast teknisk betegnelse på dansk og engelsk." :
         "Udfyld oplysningerne om smitstoffet på dansk og engelsk efter SP 318."));
     }
-    if ((mode === "adr" || draft.carriageClause) && fireworks(row) && !/^[A-Z]{1,3}\/\S.+$/i.test(model.firework.trim())) {
+    if (fireworks(row) && !/^[A-Z]{1,3}\/\S.+$/i.test(model.firework.trim())) {
       throw new Error(prefix + "Indtast fyrværkerireferencen med landekode, fx DK/…");
     }
     if (model.lq && (!row.c["7a"] || row.c["7a"] === "0")) throw new Error(prefix + "ADR tabel A angiver ingen tilladt begrænset mængde.");
@@ -714,7 +767,9 @@ function goodsText(row, model, lang, multimodal = false) {
   const group = row.c["4"];
   const restrictions = [[labels(row,model),group].filter(Boolean).join(", "),multimodal ? "" : tunnel(row)].filter(Boolean).join(" ");
   const empty = model.empty && row.un !== "3509" ? (en ? "EMPTY, UNCLEANED" : "TOM, URENSET") : "";
-  const rest = [multimodal && (model.marine || imdgById.get(row.id)?.marine) && "MARINE POLLUTANT", !multimodal && model.env && !["3077","3082"].includes(row.un) && (en ? "ENVIRONMENTALLY HAZARDOUS" : "MILJØFARLIGT"),
+  const environment = (model.env || listedEnvironmental(row)) && (multimodal ? "MARINE POLLUTANT" :
+    !["3077","3082"].includes(row.un) && (en ? "ENVIRONMENTALLY HAZARDOUS" : "MILJØFARLIGT"));
+  const rest = [environment,
     model.lq && (en ? "LIMITED QUANTITY" : "BEGRÆNSET MÆNGDE")].filter(Boolean);
   return [empty,description,restrictions,...rest].filter(Boolean).join(", ");
 }
@@ -793,7 +848,7 @@ function makeMultimodalPdf() {
   </div>`;
   const handling = [draft.carriageClause && "Carriage in accordance with ADR 1.1.4.2.1",
     draft.emergencyPhone && "Emergency telephone: " + draft.emergencyPhone,
-    ...(draft.carriageClause ? fireworkNotes().map(note => note.en) : []),
+    ...fireworkNotes().map(note => note.en),
     draft.carriageClause && pointsEnglish(),draft.additional].filter(Boolean).join("\n");
   const details = `<div class="imdg-details">
     ${field("6. Consignee",draft.recipient)}

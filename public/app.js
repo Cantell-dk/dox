@@ -73,10 +73,8 @@ function showLogin() {
   app.innerHTML = `<main class="login">
     <section class="login-hero">
       <div>${brand}</div>
-      <div class="hero-copy"><span class="eyebrow">Cantells transportportal</span>
-        <h1>Cantell Dox</h1>
-        <p>Slå stoffer op, udarbejd transportdokumenter og hent dem som PDF.</p></div>
-      <p class="hero-footer">Transportdokumenter · ADR-stofopslag · Adressebog</p>
+      <div class="hero-copy"><h1>Cantell Dox</h1>
+        <p>Lav transportdokumenter · Gem transportdokumentation · Opslag i stoflisten</p></div>
     </section>
     <section class="login-right" aria-labelledby="login-title">
       <div class="login-panel">
@@ -449,7 +447,7 @@ const fields = {
 
 async function productList() {
   shell(`<header class="intro"><h1>Produktliste</h1>
-    <p class="muted">Gem virksomhedens produkter med ADR-klassifikation og standardemballage til transportdokumenter.</p></header>
+    <p class="muted">Gem virksomhedens produkter med ADR-klassifikation, standardemballage og vægte til transportdokumenter.</p></header>
     <section class="surface" aria-label="Virksomhedens produkter">
       <div class="product-toolbar">
         <label class="field">Søg efter produkt<input class="control" id="product-search" type="search"></label>
@@ -457,7 +455,7 @@ async function productList() {
       </div>
       <p class="muted" id="product-status" role="status">Indlæser produktlisten…</p>
       <div class="table-wrap" id="product-table" hidden>
-        <table class="data-table"><thead><tr><th>Produktnavn</th><th>Klassifikation</th><th>Standardemballage</th><th>Handlinger</th></tr></thead>
+        <table class="data-table"><thead><tr><th>Produktnavn</th><th>Klassifikation</th><th>Standarder</th><th>Handlinger</th></tr></thead>
           <tbody id="product-rows"></tbody></table>
       </div>
     </section>`);
@@ -469,16 +467,21 @@ async function productList() {
   const describe = row => [`UN ${row.un} ${row.da}`,row.cl === "1" ? row.c["3b"] : row.c["5"] || row.cl,
     row.c["4"] && "EG " + row.c["4"],["1950","2037"].includes(row.un) && row.c["3b"]].filter(Boolean).join(" · ");
   const singlePackage = name => name.replace(/\([^()]+\)$/, "");
-  let products = [], packages, classified;
+  let products = [], packages, classified, environmentalClassifications;
+  const kg = (value,label) => value ? label + ": " + Number(value).toLocaleString("da-DK",{maximumFractionDigits:9}) + " kg" : "";
   function paint() {
     const term = fold(search.value.trim());
     const filtered = products.filter(product => fold(product.name).includes(term));
     table.hidden = !filtered.length;
     body.innerHTML = filtered.map(product => {
       const classification = classified.get(product.classification);
-      return `<tr><td><strong>${clean(product.name)}</strong></td>
+      const standards = [singlePackage(product.packaging),kg(product.net,"Netto"),kg(product.gross,"Brutto"),
+        kg(product.nem,"NEM"),product.nemFactor && "NEM-faktor " + Number(product.nemFactor).toLocaleString("da-DK",{maximumFractionDigits:9})]
+        .filter(Boolean);
+      return `<tr><td><strong>${clean(product.name)}</strong>
+        ${product.environmental || environmentalClassifications.has(product.classification) ? '<span class="muted product-environmental">Miljøfarligt</span>' : ""}</td>
         <td>${clean(classification?.label || "Vælg en ny klassifikation")}</td>
-        <td>${clean(singlePackage(product.packaging) || "—")}</td>
+        <td>${standards.length ? standards.map(clean).join("<br>") : "—"}</td>
         <td><div class="history-actions">
           <button type="button" class="button secondary small" data-edit="${clean(product.id)}">Rediger</button>
           <button type="button" class="button secondary small" data-delete="${clean(product.id)}">Slet</button>
@@ -492,6 +495,9 @@ async function productList() {
     paint();
   }
   function edit(product) {
+    const numberField = (field,label,max = "") => `<label class="field">${label}
+      <input class="control" name="${field}" type="number" step="any" min="0.000000001" ${max ? 'max="' + max + '"' : ""}
+        inputmode="decimal" value="${clean(product?.[field])}"></label>`;
     openModal(product ? "Rediger produkt" : "Tilføj produkt", `<form class="stack">
       <label class="field">Produktnavn<input class="control" name="name" maxlength="150" value="${clean(product?.name)}" required></label>
       <label class="field">Søg i klassifikationer<input type="search" class="control" id="classification-search" placeholder="Fx 1170, ethanol eller benzin"></label>
@@ -500,12 +506,48 @@ async function productList() {
         <option value="">Ingen standardemballage</option>${Object.keys(packages).map(key =>
           `<option value="${clean(key)}">${clean(singlePackage(key))}</option>`).join("")}</select></label>
       <p class="error" role="alert" hidden></p>
+      <div class="product-weights">
+        ${numberField("net","Standardnettovægt pr. kolli (kg)")}
+        ${numberField("gross","Standardbruttovægt pr. kolli (kg)")}
+      </div>
+      <label class="check"><input type="checkbox" name="environmental"> Miljøfarligt</label>
+      <fieldset class="stack product-nem" hidden>
+        <legend>NEM</legend>
+        <label class="field">Beregningsmetode<select class="control" name="nemMethod" aria-label="Beregningsmetode">
+          <option value="">Angiv NEM i dokumentet</option><option value="fixed">Fast NEM pr. kolli</option>
+          <option value="factor">Omregningsfaktor fra nettovægt</option></select></label>
+        ${numberField("nem","Standard-NEM pr. kolli (kg)")}
+        ${numberField("nemFactor","NEM-faktor (fx 0,25 for 25 % af nettovægten)","1")}
+      </fieldset>
+      <label class="field product-firework" hidden>Standardfyrværkerireference
+        <input class="control" name="firework" maxlength="160" placeholder="Fx DK/…" value="${clean(product?.firework)}"></label>
       <button type="submit" class="button">Gem produkt</button>
     </form>`);
     const form = modal.querySelector("form");
     const dropdown = form.elements.classification;
     const lookup = form.querySelector("#classification-search");
     form.elements.packaging.value = product?.packaging || "";
+    const {environmental,nemMethod,nem,nemFactor,firework} = form.elements;
+    let manualEnvironmental = Boolean(product?.environmental) && !environmentalClassifications.has(product?.classification);
+    nemMethod.value = product?.nemFactor ? "factor" : product?.nem ? "fixed" : "";
+    function paintStandards() {
+      const row = classified.get(dropdown.value)?.row;
+      const isClassOne = row?.cl === "1";
+      const automatic = environmentalClassifications.has(dropdown.value);
+      environmental.disabled = automatic;
+      environmental.checked = automatic || manualEnvironmental;
+      form.querySelector(".product-nem").hidden = !isClassOne;
+      for (const [input,type] of [[nem,"fixed"],[nemFactor,"factor"]]) {
+        input.disabled = !isClassOne || nemMethod.value !== type;
+        input.required = !input.disabled;
+        input.closest("label").hidden = input.disabled;
+      }
+      firework.disabled = !/^033[3-7]$/.test(row?.un);
+      firework.closest("label").hidden = firework.disabled;
+    }
+    environmental.addEventListener("change", () => {manualEnvironmental = environmental.checked;});
+    dropdown.addEventListener("change", paintStandards);
+    nemMethod.addEventListener("change", paintStandards);
     function fillClassifications(selected) {
       const words = fold(lookup.value.trim()).replace(/^un(?=\d)/,"un ").split(/\s+/).filter(Boolean);
       const matching = [...classified.values()].filter(item => words.every(word => item.text.includes(word)));
@@ -519,9 +561,11 @@ async function productList() {
       dropdown.value = selected && classified.has(selected) ? selected : "";
     }
     fillClassifications(product?.classification);
+    paintStandards();
     lookup.addEventListener("input", () => fillClassifications(dropdown.value));
     bindForm(form, async data => {
-      await api("/api/products", {...data, action:product ? "update" : "create", id:product?.id});
+      await api("/api/products", {...data, environmental:environmental.checked,
+        action:product ? "update" : "create", id:product?.id});
       await reload();
       modal.close();
       notify("Produktet er gemt.");
@@ -548,6 +592,7 @@ async function productList() {
     const [listing,rows] = await Promise.all([api("/api/products"),api("/api/catalog")]);
     products = listing.products;
     packages = listing.packaging;
+    environmentalClassifications = new Set(listing.environmentalClassifications);
     const labels = new Map();
     const entries = rows.filter(row => row.names.length).map(row => {
       const label = describe(row);
@@ -571,7 +616,7 @@ async function productList() {
 async function catalog() {
   shell(`<header class="intro"><p class="eyebrow">Tabel A · Kapitel 3.2</p><h1>ADR-stofliste</h1>
     <p class="muted">Søg på UN-nummer eller dansk og engelsk godsbetegnelse.</p></header>
-    <p class="note">Opdateret efter UNECE’s vedtagne ændringer. Nye og ændrede danske betegnelser er arbejdsoversættelser.</p>
+    <p class="note">De danske godsbetegnelser følger det danske ADR-udkast.</p>
     <section class="surface" aria-label="Stofopslag">
       <div class="filters">
         <label class="field">Søg i stoflisten<input type="search" class="control" id="search" placeholder="Fx 1203, benzin eller sodium ion"></label>
