@@ -229,9 +229,10 @@ def iata_catalog():
     if path:
         return json.loads(Path(path).read_text(encoding="utf-8"))
     return {"edition": "67", "entries": [
-        {"id": "1088-acetal", "number": "UN 1088", "name": "Acetal", "hazard": "3", "group": "II",
+        {"id": "1088-acetal", "number": "UN 1088", "name": "Acetal", "nameDa": "ACETAL", "hazard": "3", "group": "II",
          "options": [["lq", "Y341", 1, "L"], ["pax", "353", 5, "L"], ["cao", "364", 60, "L"]]},
-        {"id": "1950-flammable", "number": "UN 1950", "name": "Aerosols, flammable", "hazard": "2.1",
+        {"id": "1950-flammable", "number": "UN 1950", "name": "Aerosols, flammable",
+         "nameDa": "AEROSOLER, brandfarlige", "hazard": "2.1",
          "group": "", "options": [["lq", "Y203", 30, "kg G"], ["pax", "203", 75, "kg"],
                                  ["cao", "203", 150, "kg"]]},
     ]}

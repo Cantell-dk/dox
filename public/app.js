@@ -372,9 +372,9 @@ function editor() {
     <p class="muted">${historyId ? "Download PDF for at opdatere transportens post i historikken." : "Transportdokumentet gemmes i historikken, når du trykker Download PDF."}</p></header>
     <div class="toolbar"><fieldset class="segment" id="document-mode">
       <legend class="sr-only">Dokumenttype</legend>
-      <label><input type="radio" name="document-mode" value="adr" aria-label="ADR" title="ADR"> <span aria-hidden="true">🚛</span></label>
-      <label><input type="radio" name="document-mode" value="multimodal" aria-label="Multimodalt transportdokument" title="Multimodalt transportdokument"> <span aria-hidden="true">🚢</span></label>
-      <label><input type="radio" name="document-mode" value="iata" aria-label="IATA Shipper’s Declaration" title="IATA Shipper’s Declaration"> <span aria-hidden="true">✈️</span></label>
+      <label><input type="radio" name="document-mode" value="adr" aria-label="ADR" title="ADR"> <span aria-hidden="true">🚛 ADR</span></label>
+      <label><input type="radio" name="document-mode" value="multimodal" aria-label="Multimodalt transportdokument" title="Multimodalt transportdokument"> <span aria-hidden="true">🚢 Multimodal</span></label>
+      <label><input type="radio" name="document-mode" value="iata" aria-label="IATA Shipper’s Declaration" title="IATA Shipper’s Declaration"> <span aria-hidden="true">✈️ IATA</span></label>
     </fieldset><a class="button secondary" href="/stoffer">Slå stof op</a></div>
     <p class="status" id="save-status" role="status">Indlæser kladde…</p>
     <iframe class="editor-frame" id="editor" title="Transportdokumentets felter" sandbox="allow-scripts allow-downloads allow-modals"></iframe>`, true);

@@ -1,7 +1,8 @@
-.is-iata .goods-card > :is(.lookup,.selection-heading,.goods-info,.technical,.battery-condition,.fireworks,
+.is-iata .goods-card > :is(.goods-info,.technical,.battery-condition,.fireworks,
   .variable,.residues,.amounts,.adr-net,.checks),
 .is-iata :is(label[for="additional"],#additional) {display:none}
 .iata-line > * + * {margin-top:10px}
+.iata-row-details > .columns + .columns {margin-top:10px}
 .iata-catalog-note {margin:8px 0;color:#7a2d21}
 .iata-overpack {display:flex;flex-wrap:wrap;align-items:end;gap:8px;padding:8px 0}
 .iata-overpack label {flex:1;min-width:180px}

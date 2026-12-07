@@ -161,7 +161,7 @@ dialog.preview {width:min(94vw,920px)}
 .history h2 {padding:18px 18px 10px;margin:0;font-size:1.24rem}
 .history-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 
-.segment label span {min-width:44px;text-align:center;font-size:1.28rem;padding:5px 10px}
+.segment label span {min-width:44px;text-align:center;white-space:nowrap;padding:6px 9px}
 .products-surface {overflow:hidden}
 .product-toolbar {display:grid;grid-template-columns:minmax(0,420px) auto;align-items:end;justify-content:space-between;gap:9px 16px;padding:18px 20px}
 #product-status {grid-column:1/-1;font-size:.88rem}
