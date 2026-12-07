@@ -50,8 +50,13 @@ button:disabled {opacity:.55;cursor:wait}
 .suggestions {position:absolute;z-index:3;inset:auto 0 auto;max-height:242px;overflow:auto;background:white;border:1px solid #aebaca;border-radius:8px;box-shadow:0 12px 25px #27344522}
 .suggestions button {display:block;border:0;border-bottom:1px solid #e6eaf0;border-radius:0;text-align:left;background:white;width:100%;font-size:.9rem;padding:8px 10px}
 .suggestions button:hover,.suggestions button:focus-visible {background:#e8edf3;outline-offset:-3px}
-.selection {font-weight:700;color:var(--blue);overflow-wrap:anywhere}
-.goods-info-toggle {display:inline-flex;align-items:center;justify-content:center;min-height:32px;min-width:32px;margin-inline-start:4px;padding:2px;border-color:transparent;background:transparent;vertical-align:middle}
+.selection-heading {display:flex;align-items:center;gap:4px}
+.selection {font-weight:400;color:var(--blue);overflow-wrap:anywhere}
+.goods-info-toggle {display:inline-flex;align-items:center;justify-content:center;min-height:32px;min-width:32px;margin:0;padding:2px;border-color:transparent;background:transparent;vertical-align:middle}
+.technical-english {position:relative}
+.technical-english input[data-field] {padding-right:42px}
+.copy-technical {position:absolute;right:4px;bottom:4px;padding:0;width:32px;height:32px;min-height:0;display:grid;place-items:center}
+.language-flag {width:1.25em;height:.8em;vertical-align:-.05em;margin-right:.35em}
 .goods-info-toggle[aria-expanded=true] {background:#e8edf3;border-color:var(--line)}
 .goods-info {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:10px 14px;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:.88rem;overflow-wrap:anywhere}
 .goods-info dt {font-weight:700}
