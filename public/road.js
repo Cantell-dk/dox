@@ -228,10 +228,11 @@ function paintSelection(card, model, restoreInput) {
   const is274 = valid && special(row,274);
   const is318 = valid && special(row,318);
   technical.hidden = !is274 && !is318;
-  const names = is274 ? ["Teknisk betegnelse på dansk","Teknisk betegnelse på engelsk"] :
-    ["Smitstof på dansk (SP 318)","Smitstof på engelsk (SP 318)"];
-  technical.querySelectorAll("label span").forEach((label,index) => label.textContent = names[index]);
+  for (const label of technical.querySelectorAll(".term-label")) {
+    label.textContent = is274 ? "Teknisk betegnelse" : "Smitstof (SP 318)";
+  }
   const usePyrotechnicNames = Boolean(valid && row.un === "0478");
+  technical.querySelector(".copy-technical").hidden = usePyrotechnicNames;
   const picker = technical.querySelector(".pyrotechnic-name");
   const danish = technical.querySelector('[data-field="techDa"]');
   const english = technical.querySelector('[data-field="techEn"]');
@@ -278,6 +279,12 @@ function paintRows() {
     card.dataset.selectedId = model.id;
     card.dataset.productId = model.productId;
     card.querySelector("h3").textContent = "Godslinje " + (index+1);
+    card.querySelector(".copy-technical").addEventListener("click", () => {
+      if (!model.techDa.trim()) return;
+      model.techEn = model.techDa;
+      card.querySelector('[data-field="techEn"]').value = model.techEn;
+      save();
+    });
     const info = card.querySelector(".goods-info");
     const toggle = card.querySelector(".goods-info-toggle");
     info.id = "goods-info-" + (index+1);

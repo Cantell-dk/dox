@@ -140,7 +140,7 @@
         </div>
         <label class="iata-variant" hidden>IATA-stofvariant<select class="iata-entry"></select></label>
         <p class="iata-catalog-note" role="status" hidden></p>
-        <label class="iata-technical" hidden>Teknisk betegnelse (engelsk)<input data-air="technical" maxlength="240" lang="en"></label>
+        <label class="iata-technical" hidden><span><svg class="language-flag" viewBox="0 0 60 36" aria-label="Engelsk" role="img"><path fill="#012169" d="M0 0h60v36H0z"/><path stroke="white" stroke-width="7" d="m0 0 60 36m0-36L0 36"/><path stroke="#c8102e" stroke-width="2.5" d="m0 0 60 36m0-36L0 36"/><path stroke="white" stroke-width="12" d="M30 0v36M0 18h60"/><path stroke="#c8102e" stroke-width="7" d="M30 0v36M0 18h60"/></svg>Teknisk betegnelse</span><input data-air="technical" maxlength="240" lang="en"></label>
         <details class="multimodal-details iata-row-details">
           <summary>IATA-specifikke oplysninger for godslinjen</summary>
           <div class="columns">
@@ -150,14 +150,16 @@
         </details>
       </div>
       <div class="columns technical" hidden>
-        <label><span>Teknisk betegnelse på dansk</span><input data-field="techDa" maxlength="240"></label>
+        <label><span><svg class="language-flag" viewBox="0 0 37 28" aria-label="Dansk" role="img"><path fill="#c8102e" d="M0 0h37v28H0z"/><path stroke="white" stroke-width="4" d="M14 0v28M0 14h37"/></svg><span class="term-label">Teknisk betegnelse</span></span><input data-field="techDa" maxlength="240"></label>
         <label hidden>
-          Teknisk betegnelse på dansk
+          <span><svg class="language-flag" viewBox="0 0 37 28" aria-label="Dansk" role="img"><path fill="#c8102e" d="M0 0h37v28H0z"/><path stroke="white" stroke-width="4" d="M14 0v28M0 14h37"/></svg>Teknisk betegnelse</span>
           <select class="pyrotechnic-name" disabled>
             <option value="">Vælg teknisk betegnelse</option>
           </select>
         </label>
-        <label><span>Teknisk betegnelse på engelsk</span><input data-field="techEn" maxlength="240"></label>
+        <div class="technical-english"><label><span><svg class="language-flag" viewBox="0 0 60 36" aria-label="Engelsk" role="img"><path fill="#012169" d="M0 0h60v36H0z"/><path stroke="white" stroke-width="7" d="m0 0 60 36m0-36L0 36"/><path stroke="#c8102e" stroke-width="2.5" d="m0 0 60 36m0-36L0 36"/><path stroke="white" stroke-width="12" d="M30 0v36M0 18h60"/><path stroke="#c8102e" stroke-width="7" d="M30 0v36M0 18h60"/></svg><span class="term-label">Teknisk betegnelse</span></span><input data-field="techEn" lang="en" maxlength="240"></label>
+          <button type="button" class="copy-technical quiet" aria-label="Kopiér dansk betegnelse til engelsk" title="Kopiér dansk betegnelse til engelsk">⧉</button>
+        </div>
       </div>
       <label class="battery-condition" hidden>Transportkategori for beskadiget eller defekt batteri
         <select data-field="batteryCategory" aria-label="Transportkategori for beskadiget eller defekt batteri">

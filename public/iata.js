@@ -124,7 +124,18 @@ function makeOverpackOption(overpack,index) {
 function paintIataLine(card,model) {
   const line = model.air;
   const entries = iataEntries(line);
-  const {record} = iataDetails(line);
+  const {record,option} = iataDetails(line);
+  const options = record?.options || [];
+  const standard = options.find(([type]) => type === "pax") || options.find(([type]) => type === "cao") || options[0];
+  const unit = (option || standard)?.[3];
+  const unitInput = card.querySelector('[data-air="unit"]');
+  if (unit && line.unit !== unit) {
+    if (line.unit) line.quantity = "";
+    line.unit = unit;
+    card.querySelector('[data-air="quantity"]').value = line.quantity;
+  }
+  unitInput.value = record ? line.unit : "";
+  unitInput.disabled = Boolean(unit) || !record;
   const picker = card.querySelector(".iata-entry");
   picker.replaceChildren(new Option("Vælg IATA-varianten",""),
     ...entries.map(entry => new Option(iataLabel(entry),entry.id)));
@@ -253,13 +264,6 @@ function bindIata() {
         draft.iataAircraft = "cao";
         document.querySelector("#iataAircraft").value = "cao";
         status("Flytypen er sat til Cargo Aircraft Only.");
-      }
-      const unit = iataDetails(line).option?.[3];
-      if (unit && line.unit !== unit) {
-        if (line.unit) line.quantity = "";
-        line.unit = unit;
-        card.querySelector('[data-air="unit"]').value = unit;
-        card.querySelector('[data-air="quantity"]').value = line.quantity;
       }
     }
     paintIataLine(card,model);
