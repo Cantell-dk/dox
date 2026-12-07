@@ -9,7 +9,7 @@ const clean = value => String(value ?? "").replace(/[&<>"']/g, ch =>
 const fold = value => String(value).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 const hazardLabels = value => value.replace(/\s*\+\s*/g, " + ");
 const brand = '<a class="brand" href="/" aria-label="Cantell Dox, forside"><img src="/assets/logo-dark.webp" alt="Cantell, Part of Presto Group"><span>Dox</span></a>';
-const tagline = "Lav transportdokumenter · Gem transportdokumentation · Opslag i stoflisten";
+const tagline = "Opret transportdokumenter og gem transportdokumentation";
 const adrSource = 'https://unece.org/adr-2025-files';
 const dnaSource = 'https://www.brs.dk/da/nyheder-og-publikationer/publikationer2/alle-publikationer/2024/adr-konventionen---2025-udgaven/';
 let currentUser, toastTimer, displayUrl;
@@ -344,12 +344,11 @@ function documentHistory() {
 
 function home() {
   const cards = [
-    ["file","Transportdokument","Lav transportdokumenter til vej, sø og luft, og hent den færdige PDF.","/dokument","Åbn dokument"],
+    ["file","Transportdokument","Lav transportdokumenter til vej, sø og luft, og hent den færdige PDF.","/dokument","Opret dokument"],
     ["search","Opslag i stoflisten","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
   ];
   shell(`<section class="dash-hero"><div><h1>Cantell Dox</h1>
-    <p>${tagline}</p></div>
-    <div class="adr-sign" aria-hidden="true"><div>ADR</div></div></section>
+    <p>${tagline}</p></div></section>
     <section class="cards" aria-label="Værktøjer">${cards.map(([symbol,title,desc,href,label]) =>
       `<article class="card">${icon(symbol)}<h2>${title}</h2><p class="muted">${desc}</p><a class="button subtle" href="${href}">${label}</a></article>`).join("")}</section>
     <section class="surface history" id="documents" aria-labelledby="history-heading">
