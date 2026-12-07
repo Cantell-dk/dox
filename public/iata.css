@@ -34,7 +34,7 @@
 .iata-goods table {width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px}
 .iata-goods :is(th,td) {padding:4px;vertical-align:top;overflow-wrap:anywhere}
 .iata-goods th {vertical-align:middle;border-block:1px solid #000;text-align:center}
-.iata-goods :is(th,td):not(:last-child),.iata-goods th[rowspan],.iata-blank span:not(:last-child) {border-right:1px solid #000}
+.iata-goods :is(th,td):not(:last-child),.iata-goods thead tr:nth-child(2) th,.iata-blank span:not(:last-child) {border-right:1px solid #000}
 .iata-goods td {font-size:11px}
 .iata-overpack-marker td {font-weight:bold;padding-bottom:8px}
 .iata-blank {flex:1;display:flex}
