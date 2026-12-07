@@ -375,7 +375,7 @@ function editor() {
       <label><input type="radio" name="document-mode" value="adr" aria-label="ADR" title="ADR"> <span aria-hidden="true">🚛 ADR</span></label>
       <label><input type="radio" name="document-mode" value="multimodal" aria-label="Multimodalt transportdokument" title="Multimodalt transportdokument"> <span aria-hidden="true">🚢 Multimodal</span></label>
       <label><input type="radio" name="document-mode" value="iata" aria-label="IATA Shipper’s Declaration" title="IATA Shipper’s Declaration"> <span aria-hidden="true">✈️ IATA</span></label>
-    </fieldset><a class="button secondary" href="/stoffer">Slå stof op</a></div>
+    </fieldset><a class="button secondary" id="adr-lookup" href="/stoffer">Slå stof op</a></div>
     <p class="status" id="save-status" role="status">Indlæser kladde…</p>
     <iframe class="editor-frame" id="editor" title="Transportdokumentets felter" sandbox="allow-scripts allow-downloads allow-modals"></iframe>`, true);
 
@@ -383,6 +383,7 @@ function editor() {
   const status = document.querySelector("#save-status");
   const modeControl = document.querySelector("#document-mode");
   function paintMode() {
+    document.querySelector("#adr-lookup").hidden = mode !== "adr";
     modeControl.querySelector(`input[value="${mode}"]`).checked = true;
     frame.contentWindow?.postMessage({type:"cantell:mode",mode}, "*");
   }
@@ -616,7 +617,7 @@ async function productList(police = false) {
       <input class="control" name="${field}" type="number" step="any" min="0.000000001" ${max ? 'max="' + max + '"' : ""}
         inputmode="decimal" value="${clean(product?.[field])}"></label>`;
     openModal(product ? "Rediger produkt" : "Tilføj produkt", `<form class="stack">
-      <label class="field">Produktnavn<input class="control" name="name" maxlength="150" value="${clean(product?.name)}" required></label>
+      <label class="field">Eget produktnavn<input class="control" name="name" maxlength="150" value="${clean(product?.name)}" required></label>
       <div class="classification-picker">
         <label class="field" for="classification-search">Klassifikation</label>
         <input type="search" class="control" id="classification-search" role="combobox" aria-autocomplete="list"
