@@ -309,6 +309,7 @@ function paintRows() {
 }
 function paintMode() {
   const air = mode === "iata";
+  document.querySelector(air ? "#air-phone-slot" : "#sea-phone-slot").after(document.querySelector("#emergencyPhone").closest("label"));
   document.body.classList.toggle("is-iata",air);
   for (const field of document.querySelectorAll("[data-iata]")) field.hidden = !air;
   const multimodal = mode === "multimodal";

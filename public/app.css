@@ -155,6 +155,8 @@ dialog.preview {width:min(94vw,920px)}
 .pdf-render-frame {position:fixed;left:-2000px;top:0;width:900px;height:1100px;border:0;pointer-events:none}
 .history {margin-top:24px}
 .history h2 {padding:18px 18px 10px;margin:0;font-size:1.24rem}
+.history th:last-child {text-align:center}
+.history .history-actions {justify-content:center}
 .history-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 
 .segment label span {min-width:44px;text-align:center;white-space:nowrap;padding:6px 9px}

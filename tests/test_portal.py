@@ -234,11 +234,14 @@ class PortalTest(unittest.TestCase):
         self.assertIn(marker.encode(), self.fetch(admin, "/editor")[1])
 
         updated_entry = {**history_entry, "name": "Opdateret.pdf", "mode": "adr",
-                         "snapshot": json.dumps({"sender": "Ny afsender"})}
+                         "snapshot": json.dumps({"sender": "Ny afsender", "recipient": "Modtager", "issuerName": "Udsteder", "reference": "A85"})}
         self.assertEqual(self.fetch(admin, "/api/documents", updated_entry)[0], 200)
         saved = json.loads(self.fetch(admin, "/api/documents")[1])["documents"]
         self.assertEqual([(doc["id"], doc["name"], doc["mode"]) for doc in saved],
                          [(document_id, "Opdateret.pdf", "adr")])
+        self.assertEqual((saved[0]["sender"], saved[0]["recipient"], saved[0]["issuer"]),
+                         ("Ny afsender", "Modtager", "Udsteder"))
+        self.assertEqual(saved[0]["reference"], "A85")
         self.assertIn(b"Ny afsender", self.fetch(admin, f"/editor?history={document_id}")[1])
         self.assertEqual(self.fetch(user, "/api/documents/delete", {"id": document_id})[0], 200)
         self.assertEqual(self.fetch(admin, f"/api/documents/{document_id}/pdf")[0], 200)

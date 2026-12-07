@@ -378,7 +378,7 @@ function makeIataPdf() {
       <div class="iata-quad">
         <div><b>Shipper</b><div class="lines">${h(draft.sender)}</div></div>
         <div><b>Air Waybill No.</b> ${h(draft.iataWaybill)}<p class="pdf-page-number"></p>
-          <div>Shipper’s Reference No. (optional)</div><div class="lines">${h(draft.reference)}</div></div>
+          <div>Shipper’s Reference No. ${h(draft.reference)}</div></div>
         <div><b>Consignee</b><div class="lines">${h(draft.recipient)}</div></div>
         <div class="iata-brand">${logo}</div>
         <div class="iata-transport">
@@ -396,7 +396,7 @@ function makeIataPdf() {
         </div>
       </div>
       ${goods}
-      <div class="iata-handling">Additional Handling Information<div class="lines">${h(draft.iataHandling)}</div></div>
+      <div class="iata-handling">Additional Handling Information<div class="lines">${h([draft.emergencyPhone && "Emergency telephone: " + draft.emergencyPhone,draft.iataHandling].filter(Boolean).join("\n"))}</div></div>
       <div class="iata-declaration">
         <div>I hereby declare that the contents of this consignment are fully and accurately described above by the proper shipping name, and are classified, packaged, marked and labelled/placarded, and are in all respects in proper condition for transport according to applicable international and national governmental regulations. I declare that all of the applicable air transport requirements have been met.</div>
         <div><div>Name of Signatory</div><b>${h(draft.issuerName)}</b><div>Date</div><b>${h(draft.date)}</b>

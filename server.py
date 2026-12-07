@@ -585,8 +585,12 @@ class Handler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[1-9][0-9]{0,5}", raw_page):
             return self.json(400, {"error": "Ugyldigt sidenummer."})
         page_size = 10
+        snapshot = "snapshot::json" if db.postgres else "snapshot"
         rows = db.execute(
-            "SELECT id, name, mode, created FROM documents WHERE user_id=? "
+            f"SELECT id, name, mode, created, {snapshot} ->> 'sender' AS sender, "
+            f"{snapshot} ->> 'recipient' AS recipient, {snapshot} ->> 'issuerName' AS issuer, "
+            f"{snapshot} ->> 'reference' AS reference "
+            "FROM documents WHERE user_id=? "
             "ORDER BY created DESC, id DESC LIMIT ? OFFSET ?", (user_id, page_size + 1,
                                                                 (int(raw_page) - 1) * page_size),
         ).fetchall()

@@ -133,6 +133,7 @@ dialog::backdrop {background:#293547b5}
 .imdg-top .imdg-forwarder {grid-area:3/3/4/4}
 .imdg-field {padding:4px 6px;border-right:1px solid #000;border-bottom:1px solid #000;overflow-wrap:anywhere;min-width:0}
 .imdg-field p {margin-top:3px}
+.imdg-shipper > p,.imdg-consignee > p {padding-left:1.4em}
 .imdg-field:nth-child(2n),.imdg-top :is(.imdg-docno,.imdg-reference,.imdg-forwarder),.imdg-container .imdg-field:last-child {border-right:0}
 .imdg-top .imdg-reference + .imdg-field {border-right:0}
 .imdg-details > .imdg-field:nth-child(-n+2) {min-height:87px}

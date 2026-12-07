@@ -160,7 +160,7 @@ function shell(content, editor = false) {
 function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
   openModal("Gennemse transportdokument", `
     <div class="modal-actions preview-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
-    <a class="button" download="${clean(name)}">Download PDF</a></div>
+    <a class="button" download="${clean(name)}">Download og gem</a></div>
     ${pages.length ? '<div class="pdf-preview-pages" aria-label="Forhåndsvisning af PDF"></div>' :
       '<iframe title="Forhåndsvisning af PDF"></iframe>'}`, true);
   displayUrl = URL.createObjectURL(blob);
@@ -303,8 +303,10 @@ function documentHistory() {
       list.innerHTML = documents.map(doc => {
         const mode = {adr:"ADR",multimodal:"Multimodal",iata:"IATA"}[doc.mode];
         const id = encodeURIComponent(doc.id);
-        return `<tr><td>${clean(doc.name.replace(/\.pdf$/i,""))}</td><td>${mode}</td>
-          <td>${date.format(doc.created * 1000)}</td><td><div class="history-actions">
+        const parties = [doc.sender,doc.recipient].map(address => String(address || "").trim().split(/\r?\n/,1)[0].trim()).filter(Boolean);
+        const title = parties.join(" - ") || doc.name.replace(/\.pdf$/i,"").replace(/(?:^| - )\d{4}-\d{2}-\d{2} - (?:ADR|Multimodal|IATA)$/i,"") || "Transportdokument";
+        return `<tr><td>${clean(title)}</td><td>${clean(doc.reference || "—")}</td><td>${mode}</td>
+          <td>${date.format(doc.created * 1000)}</td><td>${clean(doc.issuer || "—")}</td><td><div class="history-actions">
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
           <a class="button secondary small" href="/dokument?history=${id}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn</a>
           <button type="button" class="button secondary small" data-delete="${id}">Slet</button>
@@ -354,7 +356,7 @@ function home() {
     <section class="surface history" id="documents" aria-labelledby="history-heading">
       <h2 id="history-heading">Historik over genererede transportdokumenter</h2>
       <div class="table-wrap" hidden><table class="data-table">
-        <thead><tr><th>Dokument</th><th>Type</th><th>Genereret</th><th>Handlinger</th></tr></thead><tbody></tbody>
+        <thead><tr><th>Dokument</th><th>Forsendelsesreference</th><th>Type</th><th>Genereret</th><th>Udstedt af</th><th>Handlinger</th></tr></thead><tbody></tbody>
       </table></div>
       <div class="table-foot"><span class="muted" role="status">Indlæser historik…</span>
         <div class="pager"><button class="button secondary small" id="history-prev" disabled>Forrige</button>
@@ -368,7 +370,7 @@ function editor() {
   let historySave;
   let mode = ["multimodal","iata"].includes(query.get("version")) ? query.get("version") : "adr";
   shell(`<header class="intro"><h1>Transportdokument</h1>
-    <p class="muted">${historyId ? "Download PDF for at opdatere transportens post i historikken." : "Transportdokumentet gemmes i historikken, når du trykker Download PDF."}</p></header>
+    <p class="muted">${historyId ? "Klik på »Download og gem« for at opdatere dokumentet i historikken." : "Transportdokumentet gemmes i historikken, når du vælger »Download og gem«."}</p></header>
     <div class="toolbar"><fieldset class="segment" id="document-mode">
       <legend class="sr-only">Dokumenttype</legend>
       <label><input type="radio" name="document-mode" value="adr" aria-label="ADR" title="ADR"> <span aria-hidden="true">🚛 ADR</span></label>
