@@ -108,6 +108,7 @@ select.control {appearance:none; padding-right:34px; background:linear-gradient(
 .settings-panel {max-width:780px}
 .settings-fields {margin:0;padding:0;border:0;min-inline-size:0}
 .settings-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px}
+.settings-grid input.control {font-weight:400}
 .settings-grid > div {gap:8px;align-content:start}
 .settings-image {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .settings-image img {max-width:155px;max-height:76px;object-fit:contain}
