@@ -588,7 +588,8 @@ class Handler(BaseHTTPRequestHandler):
         snapshot = "snapshot::json" if db.postgres else "snapshot"
         rows = db.execute(
             f"SELECT id, name, mode, created, {snapshot} ->> 'sender' AS sender, "
-            f"{snapshot} ->> 'recipient' AS recipient, {snapshot} ->> 'issuerName' AS issuer "
+            f"{snapshot} ->> 'recipient' AS recipient, {snapshot} ->> 'issuerName' AS issuer, "
+            f"{snapshot} ->> 'reference' AS reference "
             "FROM documents WHERE user_id=? "
             "ORDER BY created DESC, id DESC LIMIT ? OFFSET ?", (user_id, page_size + 1,
                                                                 (int(raw_page) - 1) * page_size),
