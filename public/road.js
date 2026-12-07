@@ -37,8 +37,9 @@ function packageText(model, english = false) {
 }
 function paintPackaging(card, model) {
   const input = card.querySelector('[data-field="pack"]');
-  input.setAttribute("list", Number(model.count) > 1 ? "packaging-many" : "packaging-single");
-  input.value = packageText(model);
+  const count = mode === "iata" ? model.air.count : model.count;
+  input.setAttribute("list", Number(count) > 1 ? "packaging-many" : "packaging-single");
+  input.value = packageText({pack:model.pack,count});
 }
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
@@ -308,17 +309,20 @@ function paintMode() {
   let seeded = false;
   for (const card of rowArea.children) {
     const model = cards.get(card);
+    const pack = card.querySelector('[data-field="pack"]');
+    card.querySelector(air ? ".iata-pack-slot" : ".road-pack-slot").after(pack.closest("label"));
     if (air) {
+      pack.disabled = false;
       const row = byId.get(model.id);
       if (!model.air.number && !model.air.source && row?.names[model.name]) {
         selectIataGoods(model,row,model.name,model.productName ?
           {name:model.productName,packaging:model.pack} : undefined);
-        card.querySelector('[data-air="number"]').value = model.air.number;
         seeded = true;
       }
       paintIataLine(card,model);
     }
     paintSelection(card,model,true);
+    paintPackaging(card,model);
   }
   if (air) paintIataControls();
   if (seeded) save();
@@ -348,12 +352,7 @@ function select(card, row, nameIndex, product) {
   const model = cards.get(card);
   if (mode === "iata") {
     selectIataGoods(model,row,nameIndex,product);
-    for (const input of card.querySelectorAll("[data-air]")) input.value = model.air[input.dataset.air];
-    card.querySelector(".suggestions").hidden = true;
-    paintIataLookup(card,model,true);
-    paintIataLine(card,model);
-    if (!iataRecord(model.air)) card.querySelector(".iata-row-details").open = true;
-    save();
+    refreshIataSelection(card,model);
     return;
   }
   const productChanged = card.dataset.productId !== (product?.id || "");
@@ -415,20 +414,25 @@ function searchGoods(input, card, model, selectedId) {
     const index = product.nameIndex ?? 0;
     return row?.names[index] ? [{product,row,index,label:productLabel(product.name,row.un),
       text:searchFold(product.name + " UN " + row.un)}] : [];
-  }) : options;
+  }) : mode === "iata" ? iataSearchOptions() : options;
   const matches = available.filter(option => (!selectedId || option.row.id === selectedId)
     && words.every(word => option.text.includes(word))).slice(0, productSearch && boot.police ? 60 : 30);
   for (const option of matches) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = option.label;
-    button.addEventListener("click", () => {select(card,option.row,option.index,option.product);input.focus();});
+    button.addEventListener("click", () => {
+      if (option.record) chooseIataRecord(card,model,option.record);
+      else select(card,option.row,option.index,option.product);
+      input.focus();
+    });
     list.append(button);
   }
   if (!matches.length) {
     const no = document.createElement("p");
     no.className = "no-result";
     no.textContent = productSearch ? "Ingen produkter fundet. Tilføj produkter under Produktliste." :
+      mode === "iata" ? "Ingen match i det tilsluttede IATA-opslag for DGR " + draft.iataEdition + "." :
       "Ingen valgbare poster. Kontrollér UN-nummeret i stoflisten.";
     list.append(no);
   }
@@ -676,7 +680,9 @@ function sanitizeDraft(source) {
   if (Array.isArray(source.rows) && source.rows.length) result.rows = source.rows.slice(0,30).map(input => {
     const model = defaultRow();
     for (const key of Object.keys(model)) {
-      if (typeof input?.[key]===typeof model[key]) model[key] = typeof input[key] === "string" ? input[key].slice(0,300) : input[key];
+      if (key !== "air" && typeof input?.[key] === typeof model[key]) {
+        model[key] = typeof input[key] === "string" ? input[key].slice(0,300) : input[key];
+      }
     }
     if (!byId.get(model.id)?.names[model.name]) {
       if (model.id && !model.search) model.search = "UN " + model.id.split("-")[0];
@@ -692,6 +698,7 @@ function sanitizeDraft(source) {
     for (const key of Object.keys(model.air)) {
       if (typeof input?.air?.[key] === "string") model.air[key] = input.air[key].slice(0,240);
     }
+    if (!model.pack.trim() && typeof input?.air?.pack === "string") model.pack = input.air.pack.slice(0,140);
     if (!result.iataOverpacks.some(overpack => overpack.id === model.air.overpack)) model.air.overpack = "";
     return model;
   });
@@ -992,8 +999,6 @@ pdfButton.addEventListener("click", () => {
     post("render",{transportId:mode === "iata" ? draft.iataTransportId : draft.transportId,design,html:node.outerHTML,name:docName("pdf"),snapshot:JSON.stringify(draft)});
   } catch (error) {
     if (mode === "iata") {
-      const rowNumber = error.message?.match(/^Godslinje (\d+) ·/)?.[1];
-      if (rowNumber) rowArea.children[Number(rowNumber) - 1].querySelector(".iata-row-details").open = true;
       if (error.message?.includes("Vælg flytype") || error.message?.includes("Cargo Aircraft Only")) {
         document.querySelector("#iata-details").open = true;
       }
