@@ -130,32 +130,21 @@
       <div class="iata-line" data-iata hidden>
         <div class="amounts iata-amounts">
           <label>Antal kolli<input data-air="count" type="number" min="1" step="1"></label>
-          <label>Emballage<input data-air="pack" list="packaging-single" maxlength="140" placeholder="Vælg eller indtast på engelsk"></label>
+          <span class="iata-pack-slot" hidden></span>
           <label>Mængde pr. kolli<input data-air="quantity" type="number" min="0" step="any"></label>
           <label>Enhed<select data-air="unit"><option value="">Vælg enhed</option><option>kg</option><option>L</option><option>kg G</option></select></label>
           <label class="iata-net-total" hidden>Nettomængde pr. kolli (kg)<input data-air="net" type="number" min="0" step="any"></label>
         </div>
         <div class="columns iata-packing">
-          <label class="iata-pi-picker">Pakkeinstruktion<select class="iata-pi"></select></label>
-          <label class="iata-pi-manual">Pakkeinstruktion (Section 4.2)<input data-air="instruction" maxlength="32"></label>
-          <label class="iata-pi-manual">Kolonne i Section 4.2<select data-air="transport">
-            <option value="">Vælg kolonne</option><option value="lq">G · Begrænset mængde</option>
-            <option value="pax">I · Passenger and Cargo Aircraft</option><option value="cao">K · Cargo Aircraft Only</option>
-          </select></label>
+          <label>Pakkeinstruktion<select class="iata-pi"></select></label>
           <label>Tilknyttet overpack<select class="iata-assignment"></select></label>
         </div>
+        <label class="iata-variant" hidden>IATA-stofvariant<select class="iata-entry"></select></label>
+        <p class="iata-catalog-note" role="status" hidden></p>
+        <label class="iata-technical" hidden>Teknisk betegnelse (engelsk)<input data-air="technical" maxlength="240" lang="en"></label>
         <details class="multimodal-details iata-row-details">
           <summary>IATA-specifikke oplysninger for godslinjen</summary>
           <div class="columns">
-            <label>UN- eller ID-nummer<input data-air="number" placeholder="UN 1088" maxlength="12"></label>
-            <label>IATA-post<select class="iata-entry"></select></label>
-          </div>
-          <p class="iata-catalog-note" hidden></p>
-          <div class="columns">
-            <label>Engelsk IATA-godsbetegnelse<input data-air="name" maxlength="240" lang="en"></label>
-            <label>Klasse eller division (sekundærfare)<input data-air="hazard" placeholder="Fx 3 (8)" maxlength="40"></label>
-            <label>Emballagegruppe<select data-air="group"><option value="">Ikke relevant</option><option>I</option><option>II</option><option>III</option></select></label>
-            <label>Teknisk betegnelse (hvis påkrævet)<input data-air="technical" maxlength="240" lang="en"></label>
             <label>Godkendelse (Authorization)<input data-air="authorization" maxlength="200" lang="en"></label>
             <label>Supplerende kollioplysninger (engelsk)<input data-air="notes" maxlength="240" lang="en"></label>
           </div>
@@ -187,6 +176,7 @@
       </div>
       <div class="amounts">
         <label>Antal kolli<input data-field="count" type="number" min="1" step="1" inputmode="numeric"></label>
+        <span class="road-pack-slot" hidden></span>
         <label>Emballage<input data-field="pack" list="packaging-single" maxlength="100" placeholder="Vælg eller indtast"></label>
         <label>Mængde<input data-field="amount" type="number" min="0" step="any" inputmode="decimal"></label>
         <label>Enhed<select data-field="unit" aria-label="Enhed"><option>kg</option><option>L</option></select></label>
