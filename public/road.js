@@ -207,6 +207,8 @@ function paintTransport(card, model, row) {
 }
 
 function paintSelection(card, model, restoreInput) {
+  if (mode === "iata") return paintIataLookup(card,model,restoreInput);
+  card.querySelector(".goods-info-toggle").hidden = false;
   const row = byId.get(model.id);
   const valid = row?.names[model.name];
   const selection = card.querySelector(".selection");
@@ -291,7 +293,6 @@ function paintRows() {
       else input.value = value;
     }
     for (const input of card.querySelectorAll("[data-air]")) input.value = model.air[input.dataset.air];
-    paintSelection(card,model,true);
     paintPackaging(card,model);
     rowArea.append(card);
   });
@@ -304,13 +305,23 @@ function paintMode() {
   for (const field of document.querySelectorAll("[data-iata]")) field.hidden = !air;
   const multimodal = mode === "multimodal";
   for (const field of document.querySelectorAll("[data-multimodal]")) field.hidden = !multimodal;
+  let seeded = false;
   for (const card of rowArea.children) {
     const model = cards.get(card);
-    paintTransport(card,model,byId.get(model.id));
-    paintNetLocation(card,model);
-    if (air) paintIataLine(card,model);
+    if (air) {
+      const row = byId.get(model.id);
+      if (!model.air.number && !model.air.source && row?.names[model.name]) {
+        selectIataGoods(model,row,model.name,model.productName ?
+          {name:model.productName,packaging:model.pack} : undefined);
+        card.querySelector('[data-air="number"]').value = model.air.number;
+        seeded = true;
+      }
+      paintIataLine(card,model);
+    }
+    paintSelection(card,model,true);
   }
   if (air) paintIataControls();
+  if (seeded) save();
 }
 function paintForm() {
   iataMarks.clear();
@@ -335,6 +346,16 @@ applyDefaults.addEventListener("click", () => {
 });
 function select(card, row, nameIndex, product) {
   const model = cards.get(card);
+  if (mode === "iata") {
+    selectIataGoods(model,row,nameIndex,product);
+    for (const input of card.querySelectorAll("[data-air]")) input.value = model.air[input.dataset.air];
+    card.querySelector(".suggestions").hidden = true;
+    paintIataLookup(card,model,true);
+    paintIataLine(card,model);
+    if (!iataRecord(model.air)) card.querySelector(".iata-row-details").open = true;
+    save();
+    return;
+  }
   const productChanged = card.dataset.productId !== (product?.id || "");
   if (card.dataset.selectedId !== row.id || productChanged) {
     const {tank,bulk} = transportOptions(row);
@@ -383,7 +404,8 @@ function searchGoods(input, card, model, selectedId) {
   const list = card.querySelector(".suggestions");
   const words = searchFold(input.value.trim()).replace(/^un(?=\d)/,"un ").split(/\s+/).filter(Boolean);
   list.replaceChildren();
-  const productSearch = model.source === "products" && !selectedId;
+  const source = mode === "iata" ? model.air.source || model.source : model.source;
+  const productSearch = source === "products" && !selectedId;
   if (!words.length && !productSearch) {
     list.hidden = true;
     return;
@@ -417,7 +439,11 @@ rowArea.addEventListener("input", event => {
   const card = input.closest(".goods-card");
   if (!card) return;
   const model = cards.get(card);
-  if (input.matches(".search")) {
+  if (input.matches(".search") && mode === "iata") {
+    model.air.search = input.value.slice(0,300);
+    paintIataLookup(card,model,false);
+    searchGoods(input,card,model);
+  } else if (input.matches(".search")) {
     model.id = "";
     model.productName = model.productId = "";
     model.search = input.value.slice(0,300);
@@ -457,6 +483,17 @@ rowArea.addEventListener("change", event => {
   }
   if (input.dataset.field === "pack") paintPackaging(card,model);
   if (input.matches(".goods-source")) {
+    if (mode === "iata") {
+      model.air.source = input.value;
+      model.air.search = "";
+      paintIataLookup(card,model,false);
+      const search = card.querySelector(".search");
+      search.value = "";
+      search.focus();
+      searchGoods(search,card,model);
+      save();
+      return;
+    }
     model.source = input.value;
     model.id = model.search = model.productName = model.productId = "";
     paintSelection(card,model,true);
@@ -471,7 +508,8 @@ rowArea.addEventListener("focusin", event => {
   if (!input.matches(".search")) return;
   const card = input.closest(".goods-card");
   const model = cards.get(card);
-  if (model.source === "products" && !model.id) searchGoods(input,card,model);
+  if (mode === "iata" ? (model.air.source || model.source) === "products" :
+      model.source === "products" && !model.id) searchGoods(input,card,model);
 });
 rowArea.addEventListener("keydown", event => {
   const card = event.target.closest(".goods-card");
@@ -502,7 +540,7 @@ document.querySelector("#add").addEventListener("click", () => {
   if (draft.rows.length>=30) return;
   draft.rows.push(defaultRow());
   paintRows();
-  rowArea.lastElementChild.querySelector(mode === "iata" ? '[data-air="number"]' : ".search").focus();
+  rowArea.lastElementChild.querySelector(".search").focus();
   save();
 });
 rowArea.addEventListener("click", event => {
@@ -953,6 +991,13 @@ pdfButton.addEventListener("click", () => {
     save();
     post("render",{transportId:mode === "iata" ? draft.iataTransportId : draft.transportId,design,html:node.outerHTML,name:docName("pdf"),snapshot:JSON.stringify(draft)});
   } catch (error) {
+    if (mode === "iata") {
+      const rowNumber = error.message?.match(/^Godslinje (\d+) ·/)?.[1];
+      if (rowNumber) rowArea.children[Number(rowNumber) - 1].querySelector(".iata-row-details").open = true;
+      if (error.message?.includes("Vælg flytype") || error.message?.includes("Cargo Aircraft Only")) {
+        document.querySelector("#iata-details").open = true;
+      }
+    }
     status(error.message || "PDF'en kunne ikke oprettes.",true);
     pdfButton.disabled = false;
   }
