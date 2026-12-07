@@ -35,13 +35,15 @@ async function renderPages(source, template, continuation) {
 
   let current = appendPage();
   let body = current.querySelector("tbody");
-  for (const row of rows) {
-    body.append(row);
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index];
+    const block = row.hasAttribute("data-keep-next") && index + 1 < rows.length ? [row,rows[++index]] : [row];
+    body.append(...block);
     if (!pageFits(current)) {
-      if (body.rows.length === 1) throw new Error("Godslinjen er for lang til en side.");
+      if (body.rows.length === block.length) throw new Error("Godslinjen er for lang til en side.");
       current = appendPage();
       body = current.querySelector("tbody");
-      body.append(row);
+      body.append(...block);
     }
     if (!pageFits(current)) throw new Error("Godslinjen er for lang til en side.");
   }
@@ -68,7 +70,7 @@ async function renderPages(source, template, continuation) {
 addEventListener("message", async event => {
   if (event.source !== parent || event.origin !== location.origin) return;
   const {type, html, design, id} = event.data || {};
-  if (type !== "cantell:render" || rendering || !["road","multimodal"].includes(design)
+  if (type !== "cantell:render" || rendering || !["road","multimodal","iata"].includes(design)
       || typeof html !== "string" || html.length > 4_500_000) return;
   rendering = true;
   const source = document.createElement("div");

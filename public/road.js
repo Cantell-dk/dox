@@ -45,15 +45,17 @@ const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c =>
 const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Copenhagen"}).format(new Date());
 const multimodalFields = ["documentNumber","forwarder","emergencyPhone","vessel","loadingPort","dischargePort",
   "destination","container","seal","containerType","tare","totalGross","issuerPlace","issuerRole","carriageClause"];
-const common = ["sender","recipient","issuer","issuerName","date","reference","additional",...multimodalFields];
+const common = ["sender","recipient","issuer","issuerName","date","reference","additional",...multimodalFields,...iataFields];
 let mode = "adr";
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"", techDa:"", techEn:"", firework:"",
   hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
-  standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false});
+  standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
-const initialDoc = () => ({transportId:transportId(),sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
+const initialDoc = () => ({transportId:transportId(),iataTransportId:transportId(),iataOverpacks:[],sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
   additional:"", logo:"", signature:"",
+  iataAircraft:"pax", iataWaybill:"", iataDeparture:"", iataDestination:"",
+  iataEdition:String(Number(today.slice(0,4)) - 1959), iataHandling:"",
   ...Object.fromEntries(multimodalFields.map(key => [key, key === "carriageClause" ? false : ""])), rows:[defaultRow()]});
 const userDefaults = boot.defaults || {};
 const newDocument = () => ({...initialDoc(),...userDefaults});
@@ -89,7 +91,7 @@ function imageData(value) {
 function docName(extension) {
   const sender = draft.sender.split("\n")[0].trim();
   const recipient = draft.recipient.split("\n")[0].trim();
-  return [...[sender,recipient].filter(Boolean).map(s => s.slice(0,55)),draft.date || today, mode === "multimodal" ? "Multimodal" : "ADR"]
+  return [...[sender,recipient].filter(Boolean).map(s => s.slice(0,55)),draft.date || today, {adr:"ADR",multimodal:"Multimodal",iata:"IATA"}[mode]]
     .join(" - ").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_") + "." + extension;
 }
 function labels(row, model) {
@@ -288,6 +290,7 @@ function paintRows() {
       if (input.type === "checkbox") input.checked = value;
       else input.value = value;
     }
+    for (const input of card.querySelectorAll("[data-air]")) input.value = model.air[input.dataset.air];
     paintSelection(card,model,true);
     paintPackaging(card,model);
     rowArea.append(card);
@@ -296,15 +299,21 @@ function paintRows() {
   paintMode();
 }
 function paintMode() {
+  const air = mode === "iata";
+  document.body.classList.toggle("is-iata",air);
+  for (const field of document.querySelectorAll("[data-iata]")) field.hidden = !air;
   const multimodal = mode === "multimodal";
   for (const field of document.querySelectorAll("[data-multimodal]")) field.hidden = !multimodal;
   for (const card of rowArea.children) {
     const model = cards.get(card);
     paintTransport(card,model,byId.get(model.id));
     paintNetLocation(card,model);
+    if (air) paintIataLine(card,model);
   }
+  if (air) paintIataControls();
 }
 function paintForm() {
+  iataMarks.clear();
   for (const key of common) {
     const node = document.getElementById(key);
     if (node.type === "checkbox") node.checked = draft[key];
@@ -433,7 +442,7 @@ rowArea.addEventListener("input", event => {
     if (["count","net"].includes(input.dataset.field)) applyProductWeights(card,model);
     if (input.dataset.field === "hazards") paintFlashpoint(card,byId.get(model.id),model);
   }
-  save();
+  if (input.matches(".search,[data-field]")) save();
 });
 rowArea.addEventListener("change", event => {
   const input = event.target;
@@ -493,12 +502,13 @@ document.querySelector("#add").addEventListener("click", () => {
   if (draft.rows.length>=30) return;
   draft.rows.push(defaultRow());
   paintRows();
-  rowArea.lastElementChild.querySelector(".search").focus();
+  rowArea.lastElementChild.querySelector(mode === "iata" ? '[data-air="number"]' : ".search").focus();
   save();
 });
 rowArea.addEventListener("click", event => {
   if (!event.target.matches("[data-remove]") || draft.rows.length === 1) return;
   const model = cards.get(event.target.closest(".goods-card"));
+  iataMarks.delete(model);
   draft.rows = draft.rows.filter(row => row !== model);
   draft.rows[0].together = false;
   paintRows();
@@ -617,7 +627,10 @@ for (const key of ["logo","signature"]) document.querySelector("#" + key + "-inp
 
 function sanitizeDraft(source) {
   const result = initialDoc();
-  if (/^[a-f0-9]{32}$/.test(source.transportId)) result.transportId = source.transportId;
+  for (const key of ["transportId","iataTransportId"]) {
+    if (/^[a-f0-9]{32}$/.test(source[key])) result[key] = source[key];
+  }
+  result.iataOverpacks = readIataOverpacks(source.iataOverpacks);
   for (const key of common) {
     if (typeof source[key] === typeof result[key]) result[key] = typeof source[key] === "string" ? source[key].slice(0,2500) : source[key];
   }
@@ -638,6 +651,10 @@ function sanitizeDraft(source) {
     model.env = model.env || input?.marine === true || listedEnvironmental(row);
     if (row && (!allowsLq(row) || model.bulk)) model.lq = false;
     if (row?.un === "0478") syncPyrotechnicName(model);
+    for (const key of Object.keys(model.air)) {
+      if (typeof input?.air?.[key] === "string") model.air[key] = input.air[key].slice(0,240);
+    }
+    if (!result.iataOverpacks.some(overpack => overpack.id === model.air.overpack)) model.air.overpack = "";
     return model;
   });
   return result;
@@ -720,6 +737,7 @@ function fireworkNotes() {
 function validate() {
   if (!draft.sender.trim() || !draft.recipient.trim()) throw new Error("Udfyld afsender og modtager.");
   if (!draft.date || !/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) throw new Error("Indtast dato for dokumentet under udsteder.");
+  if (mode === "iata") return validateIata();
   for (const [index,model] of draft.rows.entries()) {
     const prefix = "Godslinje " + (index + 1) + " · ";
     const row = byId.get(model.id);
@@ -930,10 +948,10 @@ pdfButton.addEventListener("click", () => {
     validate();
     pdfButton.disabled = true;
     status("Klargør PDF…");
-    const multimodal = mode === "multimodal";
-    const node = multimodal ? makeMultimodalPdf() : makePdfNode();
+    const design = mode === "adr" ? "road" : mode;
+    const node = {road:makePdfNode,multimodal:makeMultimodalPdf,iata:makeIataPdf}[design]();
     save();
-    post("render",{transportId:draft.transportId,design:multimodal ? "multimodal" : "road",html:node.outerHTML,name:docName("pdf"),snapshot:JSON.stringify(draft)});
+    post("render",{transportId:mode === "iata" ? draft.iataTransportId : draft.transportId,design,html:node.outerHTML,name:docName("pdf"),snapshot:JSON.stringify(draft)});
   } catch (error) {
     status(error.message || "PDF'en kunne ikke oprettes.",true);
     pdfButton.disabled = false;
@@ -942,7 +960,7 @@ pdfButton.addEventListener("click", () => {
 addEventListener("message", event => {
   if (event.source !== parent) return;
   if (event.data?.type === "cantell:save-now") save();
-  if (event.data?.type === "cantell:mode" && ["adr","multimodal"].includes(event.data.mode)) {
+  if (event.data?.type === "cantell:mode" && ["adr","multimodal","iata"].includes(event.data.mode)) {
     mode = event.data.mode;
     paintMode();
   }
@@ -953,6 +971,7 @@ addEventListener("message", event => {
 });
 new ResizeObserver(() => post("height",{height:document.body.scrollHeight})).observe(document.body);
 
+bindIata();
 paintForm();
 function applyLinkedSelection() {
   const search = new URLSearchParams(location.search);

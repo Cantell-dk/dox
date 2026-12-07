@@ -1,0 +1,45 @@
+.is-iata .goods-card > :is(.lookup,.selection-heading,.goods-info,.technical,.battery-condition,.fireworks,
+  .variable,.residues,.amounts,.adr-net,.checks),
+.is-iata :is(label[for="additional"],#additional) {display:none}
+.iata-line > * + * {margin-top:10px}
+.iata-catalog-note {margin:8px 0;color:#7a2d21}
+.iata-overpack {display:flex;flex-wrap:wrap;align-items:end;gap:8px;padding:8px 0}
+.iata-overpack label {flex:1;min-width:180px}
+.pdf-paper.pdf-iata {font-size:11px;padding-bottom:29px}
+.pdf-iata .pdf-top {letter-spacing:0;padding:0;align-items:center}
+.pdf-iata .pdf-top h1 {font-size:15px}
+.pdf-iata .pdf-page-number {font-style:normal;margin:9px 0}
+.iata-quad {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.iata-quad > div {padding:6px 9px;border-bottom:1px solid #000;min-height:84px;overflow-wrap:anywhere}
+.iata-quad > div:nth-child(odd) {border-right:1px solid #000}
+.iata-quad .iata-brand {display:grid;place-items:center}
+.iata-brand img {max-width:170px;max-height:68px;object-fit:contain}
+.iata-quad .iata-transport {padding:0}
+.iata-copy {min-height:27px;padding:4px 8px;font-size:9px}
+.pdf-paper .iata-heading {margin:0;padding:5px 8px;font-size:11px}
+.iata-transport .iata-heading {border-block:1px solid #000}
+.iata-route {display:grid;grid-template-columns:1fr 1fr}
+.iata-route > div {padding:6px 8px}
+.iata-route > div + div {border-left:1px solid #000}
+.iata-choices {display:flex;margin-top:6px}
+.iata-choices > * {display:grid;place-items:center;flex:1;border:1px solid #000;padding:3px;text-align:center;font-size:9px;font-weight:bold}
+.iata-choices > * + * {border-left:0}
+.iata-destination {min-height:39px;border-top:1px solid #000;padding:5px 8px}
+.iata-warning {display:flex;flex-direction:column}
+.iata-warning p {margin:8px 0 14px;font-weight:bold}
+.iata-shipment {border-top:1px solid #000;margin-top:auto;padding-top:4px}
+.iata-shipment .iata-choices {max-width:230px}
+.iata-goods {flex:1 0 auto;min-height:38px;display:flex;flex-direction:column}
+.iata-goods table {width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px}
+.iata-goods :is(th,td) {padding:4px;vertical-align:top;overflow-wrap:anywhere}
+.iata-goods th {vertical-align:middle;border-block:1px solid #000;text-align:center}
+.iata-goods :is(th,td):not(:last-child),.iata-goods th[rowspan],.iata-blank span:not(:last-child) {border-right:1px solid #000}
+.iata-goods td {font-size:11px}
+.iata-overpack-marker td {font-weight:bold;padding-bottom:8px}
+.iata-blank {flex:1;display:flex}
+.iata-handling {border-top:1px solid #000;min-height:68px;padding:6px 8px}
+.iata-declaration {border-top:3px double #000;display:grid;grid-template-columns:62% 38%;min-height:98px}
+.iata-declaration > div {padding:6px 8px;overflow-wrap:anywhere}
+.iata-declaration > div + div {border-left:1px solid #000}
+.iata-declaration b {display:block;min-height:13px;margin:2px 0}
+.iata-declaration .pdf-signature img {display:block;max-height:28px}

@@ -254,6 +254,34 @@ class PortalTest(unittest.TestCase):
         })[0], 200)
         self.assertEqual(self.fetch(user, "/api/catalog?version=2027")[0], 401)
 
+    def test_iata_editor_and_document_history(self):
+        admin = self.browser()
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        status, html, _ = self.fetch(admin, "/editor?version=iata")
+        self.assertEqual(status, 200)
+        self.assertIn(b'IATA Shipper', html)
+        self.assertIn(b"1088-acetal", html)
+        self.assertIn(b'"Y341",1,"L"', html)
+        self.assertEqual(self.fetch(admin, "/assets/iata.js")[0], 200)
+        self.assertEqual(self.fetch(admin, "/assets/iata.css")[0], 200)
+        self.assertIn(b'"/assets/iata.css"', self.fetch(admin, "/pdf-render")[1])
+
+        document_id, overpack_id = secrets.token_hex(16), secrets.token_hex(16)
+        snapshot = {"iataTransportId": document_id, "iataEdition": "67",
+                    "iataOverpacks": [{"id": overpack_id, "mark": "FLIGHT-A1"}],
+                    "rows": [{"air": {"number": "UN 1088", "entry": "1088-acetal",
+                                      "option": "pax", "overpack": overpack_id}}]}
+        pdf = b"%PDF-1.4\n%%EOF\n"
+        self.assertEqual(self.fetch(admin, "/api/documents", {
+            "id": document_id, "name": "Acetal - IATA.pdf", "mode": "iata",
+            "pdf": base64.b64encode(pdf).decode(), "snapshot": json.dumps(snapshot),
+        })[0], 200)
+        history = json.loads(self.fetch(admin, "/api/documents")[1])["documents"]
+        self.assertEqual(next(doc["mode"] for doc in history if doc["id"] == document_id), "iata")
+        self.assertEqual(self.fetch(admin, f"/api/documents/{document_id}/pdf")[1], pdf)
+        self.assertIn(b"FLIGHT-A1", self.fetch(admin, f"/editor?history={document_id}&version=iata")[1])
+        self.assertEqual(self.fetch(admin, "/api/documents/delete", {"id": document_id})[0], 200)
+
     def test_six_character_passwords_across_account_flows(self):
         admin, user = self.browser(), self.browser()
         self.assertEqual(self.login_admin(admin)[0], 200)
