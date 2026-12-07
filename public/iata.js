@@ -1,7 +1,7 @@
 "use strict";
 
 const iataFields = ["iataAircraft","iataWaybill","iataDeparture","iataDestination","iataEdition","iataHandling"];
-const iataLine = () => ({number:"",entry:"",technical:"",option:"",
+const iataLine = () => ({number:"",entry:"",option:"",
   authorization:"",quantity:"",unit:"",net:"",notes:"",overpack:"",
   classification:"",label:"",source:"",search:""});
 const iataOptionNames = {lq:"Begrænset mængde",pax:"Passenger and Cargo Aircraft",cao:"Cargo Aircraft Only"};
@@ -39,7 +39,7 @@ function iataSearchOptions() {
 function applyIataRecord(line,record) {
   const entry = record?.id || "";
   if (line.entry !== entry || (record && airNumber(line.number) !== record.number)) {
-    Object.assign(line,{entry,technical:"",option:"",authorization:""});
+    Object.assign(line,{entry,option:"",authorization:""});
   }
   if (record) line.number = record.number;
 }
@@ -75,6 +75,7 @@ function selectIataGoods(model,row,index,product) {
 
 function chooseIataRecord(card,model,record) {
   const line = model.air;
+  const changed = line.entry !== record.id;
   applyIataRecord(line,record);
   const matches = options.filter(({row,index}) => matchesIataRow(record,row,index,model));
   const match = matches.find(({row,index}) => row.id === model.id && index === model.name) ||
@@ -82,6 +83,11 @@ function chooseIataRecord(card,model,record) {
   if (match) {
     applyRoadSelection(card,model,match.row,match.index);
   } else {
+    if (changed) {
+      model.techDa = model.techEn = "";
+      card.querySelector('[data-field="techDa"]').value = "";
+      card.querySelector('[data-field="techEn"]').value = "";
+    }
     Object.assign(model,{id:"",name:0,productId:"",productName:"",source:"catalog",search:record.number});
     card.dataset.selectedId = card.dataset.productId = "";
   }
@@ -291,7 +297,7 @@ function validateIata() {
     }
   }
   const radioactive = new Set();
-  for (const [index,{air:line,pack,count}] of draft.rows.entries()) {
+  for (const [index,{air:line,pack,count,techEn}] of draft.rows.entries()) {
     const prefix = "Godslinje " + (index + 1) + " · ";
     const {hazard,record,option} = iataDetails(line);
     if (line.search || !record) {
@@ -299,7 +305,7 @@ function validateIata() {
     }
     const primary = airClass({hazard});
     radioactive.add(primary === "7");
-    if (needsIataTechnical(record) && !line.technical.trim()) throw new Error(prefix + "Angiv den påkrævede tekniske betegnelse.");
+    if (needsIataTechnical(record) && !techEn.trim()) throw new Error(prefix + "Angiv den påkrævede tekniske betegnelse.");
     if (!option) {
       throw new Error(prefix + (record.options.length ? "Vælg den relevante pakkeinstruktion." :
         "Der er ingen tilladt pakkeinstruktion i den valgte tabelpost."));
@@ -343,10 +349,10 @@ function makeIataPdf() {
   const logo = imageData(draft.logo) ? '<img alt="" src="' + h(draft.logo) + '">' : "";
   const signature = imageData(draft.signature) ? '<img alt="" src="' + h(draft.signature) + '">' : "";
   const {groups,loose} = iataGroups();
-  const cells = ({air:line,pack,count},keep) => {
+  const cells = ({air:line,pack,count,techEn},keep) => {
     const data = iataDetails(line);
     const quantity = Number(count) + " " + packageText({pack,count},true) + (line.quantity ? " × " + airAmount(line.quantity) + " " + line.unit : "");
-    const fields = [data.number,data.name + (needsIataTechnical(data.record) && line.technical.trim() ? " (" + line.technical.trim() + ")" : ""),
+    const fields = [data.number,data.name + (needsIataTechnical(data.record) && techEn.trim() ? " (" + techEn.trim() + ")" : ""),
       data.hazard,data.group,[quantity,line.notes.trim()].filter(Boolean).join("\n"),data.instruction,line.authorization];
     return '<tr' + (keep ? ' data-keep-next=""' : '') + '>' +
       fields.map(value => '<td class="lines">' + h(value) + '</td>').join("") + '</tr>';
