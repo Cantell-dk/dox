@@ -880,7 +880,7 @@ async function admin() {
     <div class="admin-grid"><section class="surface admin-form"><h2>Opret bruger</h2>
       <form class="stack" id="create-user"><label class="field">Navn<input class="control" name="name" maxlength="100" required></label>
         <label class="field">E-mail<input class="control" name="email" type="email" maxlength="250" required></label>
-        <label class="field">Rolle<select class="control" name="role"><option value="user">Bruger</option><option value="admin">Administrator</option></select></label>
+        <label class="field">Rolle<select class="control" name="role"><option value="user">Standard</option><option value="admin">Administrator</option></select></label>
         <label class="check"><input name="police" type="checkbox"> Politi-profil</label>
         ${newPasswordField("Adgangskode")}
         <p class="error" hidden role="alert"></p><button class="button" type="submit">Opret bruger</button>
@@ -894,7 +894,8 @@ async function admin() {
   async function refresh() {
     ({users} = await api("/api/users"));
     list.innerHTML = users.map(user => `<tr><td><strong>${clean(user.name)}</strong><br><span class="muted">${clean(user.email)}</span></td>
-     <td>${user.role === "admin" ? "Administrator" : "Bruger"}</td><td>${user.active ? "Aktiv" : "Deaktiveret"}</td>
+     <td><button class="button secondary small" type="button" data-id="${user.id}" data-action="role"
+       aria-pressed="${user.role === "admin"}" ${user.id === currentUser.id ? 'disabled title="En anden administrator skal ændre din rolle."' : ""}>${user.role === "admin" ? "Administrator" : "Standard"}</button></td><td>${user.active ? "Aktiv" : "Deaktiveret"}</td>
      <td><button class="button secondary small" type="button" data-id="${user.id}" data-action="police"
        aria-pressed="${Boolean(user.police)}">${user.police ? "Politi" : "Standard"}</button></td>
      <td>${user.id === currentUser.id ? "Din konto" : `<div class="admin-actions">
@@ -912,17 +913,21 @@ async function admin() {
     const user = users.find(candidate => candidate.id === Number(button?.dataset.id));
     if (!user) return;
     const action = button.dataset.action;
-    if (action === "police") {
-      const enable = !user.police;
-      const title = enable ? "Aktivér Politi-profil" : "Slå Politi-profil fra";
-      openModal(title, `<form class="stack"><p>${clean(user.name)} ${enable ?
-        "får Politiets standardprodukter i produktlisten." : "får den almindelige produktliste."}</p>
+    if (action === "role" || action === "police") {
+      const roleChange = action === "role";
+      const enable = roleChange ? user.role !== "admin" : !user.police;
+      const title = roleChange ? (enable ? "Gør til administrator" : "Skift til standardbruger") :
+        (enable ? "Aktivér Politi-profil" : "Slå Politi-profil fra");
+      const change = roleChange ? (enable ? "får administratoradgang." : "mister administratoradgangen.") :
+        (enable ? "får Politiets standardprodukter i produktlisten." : "får den almindelige produktliste.");
+      openModal(title, `<form class="stack"><p>${clean(user.name)} ${change}</p>
         <p class="error" hidden role="alert"></p><button class="button" type="submit">${title}</button></form>`);
       bindForm(modal.querySelector("form"), async () => {
-        await api("/api/users", {action, id:user.id, police:enable});
+        const update = roleChange ? {role:enable ? "admin" : "user"} : {police:enable};
+        await api("/api/users", {action, id:user.id, ...update});
         await refresh();
         modal.close();
-        notify("Brugerens profil er opdateret.");
+        notify(roleChange ? "Brugerens rolle er opdateret." : "Brugerens profil er opdateret.");
       });
       return;
     }
