@@ -834,6 +834,14 @@ class Handler(BaseHTTPRequestHandler):
         if action == "police":
             Handler.set_police_profile(db, target_id, data.get("police"))
             return
+        if action == "role":
+            if target_id == actor["id"]:
+                raise ValueError("En anden administrator skal ændre din rolle.")
+            role = data.get("role")
+            if role not in ("admin", "user"):
+                raise ValueError("Vælg en gyldig rolle.")
+            db.execute("UPDATE users SET role=? WHERE id=?", (role, target_id))
+            return
         if target_id == actor["id"]:
             raise ValueError("Brug Min konto til at ændre din egen adgangskode.")
         if action == "active" and type(data.get("active")) is bool:
