@@ -37,7 +37,7 @@ function packageText(model, english = false) {
 }
 function paintPackaging(card, model) {
   const input = card.querySelector('[data-field="pack"]');
-  const count = mode === "iata" ? model.air.count : model.count;
+  const count = model.count;
   input.setAttribute("list", Number(count) > 1 ? "packaging-many" : "packaging-single");
   input.value = packageText({pack:model.pack,count});
 }
@@ -310,7 +310,8 @@ function paintMode() {
   for (const card of rowArea.children) {
     const model = cards.get(card);
     const pack = card.querySelector('[data-field="pack"]');
-    card.querySelector(air ? ".iata-pack-slot" : ".road-pack-slot").after(pack.closest("label"));
+    const count = card.querySelector('[data-field="count"]');
+    card.querySelector(air ? ".iata-pack-slot" : ".road-pack-slot").after(count.closest("label"),pack.closest("label"));
     if (air) {
       pack.disabled = false;
       const row = byId.get(model.id);
@@ -350,11 +351,12 @@ applyDefaults.addEventListener("click", () => {
 });
 function select(card, row, nameIndex, product) {
   const model = cards.get(card);
-  if (mode === "iata") {
-    selectIataGoods(model,row,nameIndex,product);
-    refreshIataSelection(card,model);
-    return;
-  }
+  applyRoadSelection(card,model,row,nameIndex,product);
+  selectIataGoods(model,row,nameIndex,product);
+  refreshIataSelection(card,model);
+}
+
+function applyRoadSelection(card,model,row,nameIndex,product) {
   const productChanged = card.dataset.productId !== (product?.id || "");
   if (card.dataset.selectedId !== row.id || productChanged) {
     const {tank,bulk} = transportOptions(row);
@@ -394,9 +396,6 @@ function select(card, row, nameIndex, product) {
   model.id = row.id;
   model.name = nameIndex;
   model.search = "";
-  card.querySelector(".suggestions").hidden = true;
-  paintSelection(card,model,true);
-  save();
 }
 
 function searchGoods(input, card, model, selectedId) {
@@ -513,7 +512,7 @@ rowArea.addEventListener("focusin", event => {
   const card = input.closest(".goods-card");
   const model = cards.get(card);
   if (mode === "iata" ? (model.air.source || model.source) === "products" :
-      model.source === "products" && !model.id) searchGoods(input,card,model);
+      !model.id && (model.source === "products" || model.search)) searchGoods(input,card,model);
 });
 rowArea.addEventListener("keydown", event => {
   const card = event.target.closest(".goods-card");
@@ -697,6 +696,9 @@ function sanitizeDraft(source) {
     if (row?.un === "0478") syncPyrotechnicName(model);
     for (const key of Object.keys(model.air)) {
       if (typeof input?.air?.[key] === "string") model.air[key] = input.air[key].slice(0,240);
+    }
+    if (typeof input?.air?.count === "string" && (!model.count || (boot.historyId && boot.historyId === source.iataTransportId))) {
+      model.count = input.air.count || model.count;
     }
     if (!model.pack.trim() && typeof input?.air?.pack === "string") model.pack = input.air.pack.slice(0,140);
     if (!result.iataOverpacks.some(overpack => overpack.id === model.air.overpack)) model.air.overpack = "";
