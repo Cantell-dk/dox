@@ -3,12 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Vejtransport · Cantell Dox</title>
+  <title>Transportdokument · Cantell Dox</title>
   <link rel="stylesheet" href="/assets/road.css">
   <link rel="stylesheet" href="/assets/uploads.css">
   <script type="application/json" id="bootstrap">__CANTELL_BOOTSTRAP__</script>
   <script type="application/json" id="catalog">__CANTELL_CATALOG__</script>
   <script type="application/json" id="imdg-defaults">__CANTELL_IMDG_DEFAULTS__</script>
+  <link rel="stylesheet" href="/assets/iata.css">
+  <script src="/assets/iata.js" defer></script>
   <script src="/assets/road.js" defer></script>
 </head>
 <body>
@@ -61,14 +63,35 @@
         </div>
         <label class="check"><input type="checkbox" id="carriageClause"> Medtag erklæring om transport efter ADR 1.1.4.2.1</label>
       </details>
+      <section class="section" data-iata hidden aria-labelledby="iata-title">
+        <h2 id="iata-title">IATA Shipper’s Declaration</h2>
+        <div class="columns">
+          <label>Flytype<select id="iataAircraft">
+            <option value="pax">Passenger and Cargo Aircraft</option>
+            <option value="cao">Cargo Aircraft Only</option>
+          </select></label>
+          <label>Air Waybill No.<input id="iataWaybill" maxlength="60"></label>
+          <label>Afgangslufthavn (valgfri)<input id="iataDeparture" maxlength="100"></label>
+          <label>Destinationslufthavn (valgfri)<input id="iataDestination" maxlength="100"></label>
+          <label>IATA DGR-udgave<select id="iataEdition"></select></label>
+        </div>
+      </section>
       <section class="section" aria-labelledby="goods">
         <div class="section-head"><h2 id="goods">Farligt gods</h2><button type="button" id="add">+ Tilføj godslinje</button></div>
+        <div data-iata hidden>
+          <div class="buttons line-buttons"><button type="button" id="iata-group" disabled>Saml markerede linjer i en overpack</button></div>
+          <div id="iata-overpacks"></div>
+        </div>
         <div id="rows"></div>
       </section>
       <section class="section" aria-labelledby="info-heading">
         <h2 id="info-heading">Øvrige oplysninger</h2>
         <label for="additional">Supplerende tekst til transportdokumentet</label>
         <textarea id="additional" maxlength="2500" rows="3"></textarea>
+        <div data-iata hidden>
+          <label for="iataHandling">Additional Handling Information (engelsk)</label>
+          <textarea id="iataHandling" maxlength="2500" rows="3"></textarea>
+        </div>
       </section>
       <section class="section action-bar" aria-label="Dokumenthandlinger">
         <div class="buttons">
@@ -93,7 +116,37 @@
   </dialog>
   <template id="row-template">
     <article class="goods-card">
-      <div class="section-head"><h3></h3><button type="button" data-remove class="quiet">Fjern</button></div>
+      <div class="section-head"><h3></h3><label class="check" data-iata hidden><input type="checkbox" class="iata-mark"> Markér til overpack</label><button type="button" data-remove class="quiet">Fjern</button></div>
+      <div class="iata-line" data-iata hidden>
+        <button type="button" class="iata-copy-number" hidden></button>
+        <div class="columns">
+          <label>UN- eller ID-nummer<input data-air="number" placeholder="UN 1088" maxlength="12"></label>
+          <label>IATA-post<select class="iata-entry"></select></label>
+        </div>
+        <p class="iata-catalog-note" hidden></p>
+        <div class="columns">
+          <label>Proper Shipping Name<input data-air="name" maxlength="240" lang="en"></label>
+          <label>Klasse eller division (sekundærfare)<input data-air="hazard" placeholder="Fx 3 (8)" maxlength="40"></label>
+          <label>Emballagegruppe<select data-air="group"><option value="">Ikke relevant</option><option>I</option><option>II</option><option>III</option></select></label>
+          <label>Teknisk betegnelse (hvis påkrævet)<input data-air="technical" maxlength="240" lang="en"></label>
+          <label class="iata-pi-picker">Pakkeinstruktion<select class="iata-pi"></select></label>
+          <label class="iata-pi-manual">Pakkeinstruktion (Section 4.2)<input data-air="instruction" maxlength="32"></label>
+          <label class="iata-pi-manual">Kolonne i Section 4.2<select data-air="transport">
+            <option value="">Vælg kolonne</option><option value="lq">G · Begrænset mængde</option>
+            <option value="pax">I · Passenger and Cargo Aircraft</option><option value="cao">K · Cargo Aircraft Only</option>
+          </select></label>
+          <label>Authorization (hvis relevant)<input data-air="authorization" maxlength="200" lang="en"></label>
+        </div>
+        <div class="columns">
+          <label>Antal kolli<input data-air="count" type="number" min="1" step="1"></label>
+          <label>Emballagetype (engelsk)<input data-air="pack" maxlength="140" placeholder="Fx fibreboard boxes" lang="en"></label>
+          <label>Mængde pr. kolli<input data-air="quantity" type="number" min="0" step="any"></label>
+          <label>Enhed<select data-air="unit"><option value="">Vælg enhed</option><option>kg</option><option>L</option><option>kg G</option></select></label>
+          <label class="iata-net-total" hidden>Nettomængde pr. kolli (kg)<input data-air="net" type="number" min="0" step="any"></label>
+          <label>Supplerende kollioplysninger (engelsk)<input data-air="notes" maxlength="240" lang="en"></label>
+        </div>
+        <label>Tilknyttet overpack<select class="iata-assignment"></select></label>
+      </div>
       <div class="lookup">
         <label>Vælg fra<select class="goods-source" aria-label="Vælg fra"><option value="catalog">Stoflisten</option><option value="products">Produktlisten</option></select></label>
         <label><span class="search-label">UN-nummer eller godsbetegnelse</span><input type="search" class="search" placeholder="Fx 1203 eller benzin" autocomplete="off"></label>

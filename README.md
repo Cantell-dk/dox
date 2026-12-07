@@ -67,7 +67,7 @@ GitHub Actions kører tests ved push og pull requests. Kontrollér lokalt med `p
 
 ## Transportdokument og adressebog
 
-Åbn **Transportdokument**, og skift mellem ADR og Multimodal øverst i editoren. Adresser, godslinjer og udsteder deles. Skiftet viser eller skjuler de ekstra felter til multimodal transport uden at fjerne deres værdier. En tidligere separat multimodal kladde kan indlæses fra editoren.
+Åbn **Transportdokument**, og skift mellem ADR, Multimodal og IATA øverst i editoren. Adresser og udsteder deles. ADR og Multimodal deler de samme godsoplysninger. IATA har egne felter pr. godslinje. Skiftet viser eller skjuler de ekstra felter til multimodal transport uden at fjerne deres værdier. En tidligere separat multimodal kladde kan indlæses fra editoren.
 
 Når en PDF genereres, gemmes PDF-filen og transportdataene i kontoens historik på **Oversigt**. **Genåbn** åbner en redigerbar kopi af det genererede dokument uden at overskrive den aktuelle kladde.
 
@@ -92,3 +92,28 @@ ADR 2025 er bygget fra dansk og engelsk tabel A i kapitel 3.2. ADR 2027 indehold
 - [Vektor Group, ADR 2027 Table A Synopsis, version 2026.09.1](https://vektorgroup.eu/adr-2027-changes), anvendt til krydstjek ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))
 
 Foto på login-siden af [Jeremi Joseph](https://unsplash.com/photos/a-semi-truck-driving-down-a-road-at-sunset-oILnSnA50-k), [Unsplash-licensen](https://unsplash.com/license). [Cantell-logo med Presto-branding](https://www.cantell.dk/image/catalog/images/logo/cantell_-_presto_logo_2_rgb.png) fra Cantells hjemmeside. Licenser for de medfølgende JavaScript-biblioteker ligger i `licenses`.
+
+
+### IATA Shipper’s Declaration
+
+Flyformularen bruger Section 4.2 til IATA-godsbetegnelser og pakkeinstruktioner, og PDF’en bruger Section 8’s kolonneformat. Dokumentet viser overpackens godslinjer samlet, efterfulgt af **Overpack Used**. Ved flere overpacks skal den enkelte overpack have sin egen mærkning. Den samlede mængde vises pr. UN- eller ID-nummer og enhed for hver overpack. Ved bruttomængder i kg G angives nettovægten separat til denne beregning.
+
+Appen indeholder to demonstrationsposter for udgave 67. Øvrige poster udfyldes fra den valgte DGR-udgave. Når en dokumentdato falder i en ny udgave, kan en bruger vælge den nye udgave og indtaste oplysningerne fra Section 4.2 manuelt. Katalogvalget kontrollerer angivet mængde og enhed pr. kolli mod den valgte instruktion. Klassificering, egnet emballage, forenelighed i overpacks, særlige bestemmelser samt landes og operatørers afvigelser kontrolleres af afsenderen.
+
+Tilslut Cantells licenserede Section 4.2-data ved at montere en JSON-fil uden for Git og sætte `CANTELL_IATA_CATALOG` til filens sti. Importen forventer normaliserede data med en udgave og et stabilt, særskilt ID for hver variant. Brug kolonnerne G, I og K til henholdsvis `lq`, `pax` og `cao`. Tag kun valgbare instruktioner med. Forbudte poster kan have en tom `options`-liste. Navnet indeholder den præcise Proper Shipping Name, mens `qualifier` kan indeholde eventuelle særskilte kvalifikationer til visning i menuen. Tilføj eventuelt `"technicalRequired": true`, når en teknisk betegnelse er påkrævet. Det tredje og fjerde element i hver instruktion er henholdsvis mængdegrænsen og dens enhed. Angiv `null` og `""`, hvis der ikke er en numerisk grænse i tabellen.
+
+```json
+{
+  "edition": "67",
+  "entries": [
+    {
+      "id": "1088-acetal",
+      "number": "UN 1088",
+      "name": "Acetal",
+      "hazard": "3",
+      "group": "II",
+      "options": [["lq", "Y341", 1, "L"], ["pax", "353", 5, "L"], ["cao", "364", 60, "L"]]
+    }
+  ]
+}
+```

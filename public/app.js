@@ -301,12 +301,12 @@ function documentHistory() {
       documents = result.documents;
       if (!documents.length && page > 1) {page--; return load();}
       list.innerHTML = documents.map(doc => {
-        const mode = doc.mode === "multimodal" ? "Multimodal" : "ADR";
+        const mode = {adr:"ADR",multimodal:"Multimodal",iata:"IATA"}[doc.mode];
         const id = encodeURIComponent(doc.id);
         return `<tr><td>${clean(doc.name.replace(/\.pdf$/i,""))}</td><td>${mode}</td>
           <td>${date.format(doc.created * 1000)}</td><td><div class="history-actions">
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
-          <a class="button secondary small" href="/dokument?history=${id}${doc.mode === "multimodal" ? "&amp;version=multimodal" : ""}">Genåbn</a>
+          <a class="button secondary small" href="/dokument?history=${id}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn</a>
           <button type="button" class="button secondary small" data-delete="${id}">Slet</button>
           </div></td></tr>`;
       }).join("");
@@ -344,7 +344,7 @@ function documentHistory() {
 
 function home() {
   const cards = [
-    ["file","Transportdokument","Udfyld én kladde til ADR eller multimodal transport, og hent den færdige PDF.","/dokument","Åbn dokument"],
+    ["file","Transportdokument","Lav transportdokumenter til vej, sø og luft, og hent den færdige PDF.","/dokument","Åbn dokument"],
     ["search","Opslag i stoflisten","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
   ];
   shell(`<section class="dash-hero"><div><h1>Cantell Dox</h1>
@@ -367,13 +367,14 @@ function home() {
 function editor() {
   const historyId = query.get("history");
   let historySave;
-  let mode = query.get("version") === "multimodal" ? "multimodal" : "adr";
+  let mode = ["multimodal","iata"].includes(query.get("version")) ? query.get("version") : "adr";
   shell(`<header class="intro"><h1>Transportdokument</h1>
     <p class="muted">${historyId ? "Download PDF for at opdatere transportens post i historikken." : "Transportdokumentet gemmes i historikken, når du trykker Download PDF."}</p></header>
     <div class="toolbar"><fieldset class="segment" id="document-mode">
       <legend class="sr-only">Dokumenttype</legend>
       <label><input type="radio" name="document-mode" value="adr" aria-label="ADR" title="ADR"> <span aria-hidden="true">🚛</span></label>
       <label><input type="radio" name="document-mode" value="multimodal" aria-label="Multimodalt transportdokument" title="Multimodalt transportdokument"> <span aria-hidden="true">🚢</span></label>
+      <label><input type="radio" name="document-mode" value="iata" aria-label="IATA Shipper’s Declaration" title="IATA Shipper’s Declaration"> <span aria-hidden="true">✈️</span></label>
     </fieldset><a class="button secondary" href="/stoffer">Slå stof op</a></div>
     <p class="status" id="save-status" role="status">Indlæser kladde…</p>
     <iframe class="editor-frame" id="editor" title="Transportdokumentets felter" sandbox="allow-scripts allow-downloads allow-modals"></iframe>`, true);
@@ -387,7 +388,7 @@ function editor() {
   }
   modeControl.addEventListener("change", event => {
     mode = event.target.value;
-    if (mode === "multimodal") query.set("version", mode);
+    if (mode !== "adr") query.set("version", mode);
     else query.delete("version");
     const params = query.toString();
     history.replaceState(null,"",location.pathname + (params ? "?" + params : ""));
@@ -469,7 +470,7 @@ function editor() {
       clearTimeout(timer);
       timer = setTimeout(() => persist().catch(() => {}), reset ? 0 : 240);
     } else if (message.type === "cantell:render" && !renderRequest) {
-      if (!["road","multimodal"].includes(message.design) ||
+      if (!["road","multimodal","iata"].includes(message.design) ||
           typeof message.html !== "string" || message.html.length > 4_500_000 ||
           typeof message.snapshot !== "string" || message.snapshot.length > 3_000_000 ||
           !/^[a-f0-9]{32}$/.test(message.transportId)) {
@@ -489,7 +490,7 @@ function editor() {
         renderRequest = undefined;
       };
       renderRequest = {name:String(message.name || "Transportdokument.pdf").slice(0,200),
-        renderer,id,finish,transportId:message.transportId,snapshot:message.snapshot,mode:message.design === "multimodal" ? "multimodal" : "adr",timer:setTimeout(() => finish("PDF’en blev ikke oprettet inden for tidsgrænsen."),25000)};
+        renderer,id,finish,transportId:message.transportId,snapshot:message.snapshot,mode:message.design === "road" ? "adr" : message.design,timer:setTimeout(() => finish("PDF’en blev ikke oprettet inden for tidsgrænsen."),25000)};
       renderer.addEventListener("load", () => {
         renderer.contentWindow.postMessage({type:"cantell:render",id,html:message.html,design:message.design},location.origin);
       },{once:true});
