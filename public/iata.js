@@ -2,7 +2,7 @@
 
 const iataFields = ["iataAircraft","iataWaybill","iataDeparture","iataDestination","iataEdition","iataHandling"];
 const iataLine = () => ({number:"",entry:"",technical:"",option:"",
-  authorization:"",count:"",quantity:"",unit:"",net:"",notes:"",overpack:"",
+  authorization:"",quantity:"",unit:"",net:"",notes:"",overpack:"",
   classification:"",label:"",source:"",search:""});
 const iataOptionNames = {lq:"Begrænset mængde",pax:"Passenger and Cargo Aircraft",cao:"Cargo Aircraft Only"};
 const iataMarks = new Set();
@@ -51,17 +51,21 @@ function iataDetails(line) {
     hazard:record?.hazard,group:record?.group,instruction:option?.[1]};
 }
 
+function matchesIataRow(entry,row,index,model) {
+  if (entry.number !== "UN " + row.un) return false;
+  if (entry.id === "1950-flammable") return row.c["3b"] === "5F";
+  const english = row.names[index][1];
+  return english && !entry.qualifier && searchFold(english) === searchFold(iataName(entry)) &&
+    entry.group === (row.c["4"] || "") && entry.hazard === labels(row,model);
+}
+
 function selectIataGoods(model,row,index,product) {
   const line = model.air;
   const number = "UN " + row.un;
-  const [danish,english] = row.names[index];
+  const [danish] = row.names[index];
   const classification = row.id + ":" + index;
   const entries = iataEntries({number});
-  const candidates = entries.filter(entry => {
-    if (row.un === "1950" && entry.id === "1950-flammable") return row.c["3b"] === "5F";
-    return english && !entry.qualifier && searchFold(english) === searchFold(iataName(entry)) &&
-      entry.group === (row.c["4"] || "") && entry.hazard === labels(row,model);
-  });
+  const candidates = entries.filter(entry => matchesIataRow(entry,row,index,model));
   const match = candidates.length === 1 ? candidates[0] : undefined;
   if (line.classification !== classification || !iataRecord(line)) applyIataRecord(line,match);
   Object.assign(line,{number,classification,label:product ? productLabel(product.name,row.un) : number + " " + (match?.nameDa || danish),
@@ -72,14 +76,23 @@ function selectIataGoods(model,row,index,product) {
 function chooseIataRecord(card,model,record) {
   const line = model.air;
   applyIataRecord(line,record);
-  Object.assign(line,{classification:"",label:"",source:"catalog",search:""});
+  const matches = options.filter(({row,index}) => matchesIataRow(record,row,index,model));
+  const match = matches.find(({row,index}) => row.id === model.id && index === model.name) ||
+    (matches.length === 1 ? matches[0] : null);
+  if (match) {
+    applyRoadSelection(card,model,match.row,match.index);
+  } else {
+    Object.assign(model,{id:"",name:0,productId:"",productName:"",source:"catalog",search:record.number});
+    card.dataset.selectedId = card.dataset.productId = "";
+  }
+  Object.assign(line,{classification:match ? model.id + ":" + model.name : "",label:"",source:"catalog",search:""});
   refreshIataSelection(card,model);
 }
 
 function refreshIataSelection(card,model) {
   for (const input of card.querySelectorAll("[data-air]")) input.value = model.air[input.dataset.air];
   card.querySelector(".suggestions").hidden = true;
-  paintIataLookup(card,model,true);
+  paintSelection(card,model,true);
   paintIataLine(card,model);
   paintPackaging(card,model);
   save();
@@ -211,7 +224,6 @@ function bindIata() {
     const model = cards.get(card);
     model.air[key] = event.target.value;
     if (key === "unit") paintIataLine(card,model);
-    if (key === "count") paintPackaging(card,model);
     save();
   });
   rowArea.addEventListener("change", event => {
@@ -230,8 +242,7 @@ function bindIata() {
     if (target.matches(".iata-entry")) {
       const record = iataEntries(line).find(entry => entry.id === target.value);
       if (record) {
-        applyIataRecord(line,record);
-        refreshIataSelection(card,model);
+        chooseIataRecord(card,model,record);
         card.querySelector(".iata-pi").focus();
       }
       return;
@@ -276,7 +287,7 @@ function validateIata() {
     }
   }
   const radioactive = new Set();
-  for (const [index,{air:line,pack}] of draft.rows.entries()) {
+  for (const [index,{air:line,pack,count}] of draft.rows.entries()) {
     const prefix = "Godslinje " + (index + 1) + " · ";
     const {hazard,record,option} = iataDetails(line);
     if (line.search || !record) {
@@ -290,7 +301,7 @@ function validateIata() {
         "Der er ingen tilladt pakkeinstruktion i den valgte tabelpost."));
     }
     if (option[0] === "cao" && !airCargo()) throw new Error(prefix + "Den valgte pakkeinstruktion kræver Cargo Aircraft Only.");
-    if (!Number.isSafeInteger(Number(line.count)) || !positive(line.count) || !pack.trim()) {
+    if (!Number.isSafeInteger(Number(count)) || !positive(count) || !pack.trim()) {
       throw new Error(prefix + "Udfyld antal kolli og vælg emballage.");
     }
     const customQuantity = primary === "7" && line.notes.trim();
@@ -310,9 +321,9 @@ function validateIata() {
 
 function iataTotals(lines) {
   const totals = new Map();
-  for (const {air:line} of lines) {
+  for (const {air:line,count} of lines) {
     const unit = line.unit === "kg G" ? "kg" : line.unit;
-    const amount = Number(line.unit === "kg G" ? line.net : line.quantity) * Number(line.count);
+    const amount = Number(line.unit === "kg G" ? line.net : line.quantity) * Number(count);
     if (!unit || !amount) continue;
     const number = airNumber(line.number);
     const key = number + "|" + unit;
@@ -328,9 +339,9 @@ function makeIataPdf() {
   const logo = imageData(draft.logo) ? '<img alt="" src="' + h(draft.logo) + '">' : "";
   const signature = imageData(draft.signature) ? '<img alt="" src="' + h(draft.signature) + '">' : "";
   const {groups,loose} = iataGroups();
-  const cells = ({air:line,pack},keep) => {
+  const cells = ({air:line,pack,count},keep) => {
     const data = iataDetails(line);
-    const quantity = Number(line.count) + " " + packageText({pack,count:line.count},true) + (line.quantity ? " × " + airAmount(line.quantity) + " " + line.unit : "");
+    const quantity = Number(count) + " " + packageText({pack,count},true) + (line.quantity ? " × " + airAmount(line.quantity) + " " + line.unit : "");
     const fields = [data.number,data.name + (needsIataTechnical(data.record) && line.technical.trim() ? " (" + line.technical.trim() + ")" : ""),
       data.hazard,data.group,[quantity,line.notes.trim()].filter(Boolean).join("\n"),data.instruction,line.authorization];
     return '<tr' + (keep ? ' data-keep-next=""' : '') + '>' +
