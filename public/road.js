@@ -317,6 +317,9 @@ function paintMode() {
   let seeded = false;
   for (const card of rowArea.children) {
     const model = cards.get(card);
+    const english = card.querySelector('[data-field="techEn"]');
+    card.querySelector(air ? ".iata-technical" : ".technical-english label").append(english);
+    if (air) english.readOnly = false;
     const pack = card.querySelector('[data-field="pack"]');
     const count = card.querySelector('[data-field="count"]');
     card.querySelector(air ? ".iata-pack-slot" : ".road-pack-slot").after(count.closest("label"),pack.closest("label"));
@@ -373,7 +376,10 @@ function applyRoadSelection(card,model,row,nameIndex,product) {
     model.firework = product?.firework || "";
     model.flashpoint = "";
     model.techDa = product?.techDa || "";
-    model.techEn = product?.techEn || "";
+    const resolvedAirVariant = !productChanged && !card.dataset.selectedId && iataRecord(model.air);
+    if (!resolvedAirVariant || !matchesIataRow(resolvedAirVariant,row,nameIndex,model)) {
+      model.techEn = product?.techEn || "";
+    }
     if (row.un === "0478") syncPyrotechnicName(model);
     model.productNote = product?.note || "";
     model.battery376 = Boolean(product?.special376);
@@ -704,6 +710,11 @@ function sanitizeDraft(source) {
     if (row?.un === "0478") syncPyrotechnicName(model);
     for (const key of Object.keys(model.air)) {
       if (typeof input?.air?.[key] === "string") model.air[key] = input.air[key].slice(0,240);
+    }
+    const legacyEnglish = input?.air?.technical;
+    if (typeof legacyEnglish === "string" && legacyEnglish.trim() &&
+        (!model.techEn.trim() || (boot.historyId && boot.historyId === source.iataTransportId))) {
+      model.techEn = legacyEnglish.slice(0,240);
     }
     if (typeof input?.air?.count === "string" && (!model.count || (boot.historyId && boot.historyId === source.iataTransportId))) {
       model.count = input.air.count || model.count;
