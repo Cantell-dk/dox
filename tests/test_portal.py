@@ -148,6 +148,25 @@ class PortalTest(unittest.TestCase):
         self.assertTrue(rows["3560-1"]["names"][0][0].startswith("TETRAMETHYLAMMONIUM"))
         self.assertIn(b"VARMEAGGREGATER", self.fetch(admin, "/editor")[1])
 
+    def test_existing_user_role(self):
+        admin, user = self.browser(), self.browser()
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        credentials = {"email": "role@example.com", "password": secrets.token_urlsafe(24)}
+        self.assertEqual(self.fetch(admin, "/api/users", {**credentials, "action": "create",
+                              "name": "Rolletest", "role": "user", "police": True})[0], 200)
+        self.assertEqual(self.fetch(user, "/api/login", credentials)[0], 200)
+        account = json.loads(self.fetch(user, "/api/session")[1])["user"]
+        change = {"action": "role", "id": account["id"], "role": "admin"}
+        self.assertEqual(self.fetch(user, "/api/users", change)[0], 403)
+        self.assertEqual(self.fetch(admin, "/api/users", {**change, "role": "invalid"})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/users", change)[0], 200)
+        self.assertEqual(self.fetch(user, "/api/users")[0], 200)
+        change["role"] = "user"
+        self.assertEqual(self.fetch(user, "/api/users", change)[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/users", change)[0], 200)
+        self.assertEqual(self.fetch(user, "/api/users")[0], 403)
+        self.assertTrue(json.loads(self.fetch(user, "/api/session")[1])["user"]["police"])
+
     def test_police_profile_scopes_presets_and_keeps_shared_products(self):
         admin, user, standard = self.browser(), self.browser(), self.browser()
         self.assertEqual(self.login_admin(admin)[0], 200)
