@@ -174,7 +174,7 @@ function qualification(row, name) {
 const productLabel = (name, un) => name + " · UN " + un;
 function optionText(row, nameIndex) {
   const name = row.names[nameIndex][0];
-  const classInfo = row.cl === "1" ? row.c["3b"] : row.c["5"] || row.cl;
+  const classInfo = row.cl === "1" ? row.c["3b"] : (row.c["5"] || row.cl).replace(/\s*\+\s*/g, " + ");
   const classification = ["1950","2037"].includes(row.un) ? row.c["3b"] : "";
   return ["UN " + row.un + " " + name, qualification(row,name), classInfo,
     row.c["4"],classification].filter(Boolean).join(" · ");
