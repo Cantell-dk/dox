@@ -105,7 +105,7 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(status, 401)
             self.assertEqual(json.loads(body), {"error": "Ugyldig e-mail eller adgangskode."})
 
-    def test_shared_product_list(self):
+    def test_private_product_list(self):
         admin, anonymous = self.browser(), self.browser()
         self.assertEqual(self.fetch(anonymous, "/api/products")[0], 401)
         self.assertEqual(self.login_admin(admin)[0], 200)
@@ -167,7 +167,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.fetch(user, "/api/users")[0], 403)
         self.assertTrue(json.loads(self.fetch(user, "/api/session")[1])["user"]["police"])
 
-    def test_police_profile_scopes_presets_and_keeps_shared_products(self):
+    def test_police_presets_and_private_product_isolation(self):
         admin, user, standard = self.browser(), self.browser(), self.browser()
         self.assertEqual(self.login_admin(admin)[0], 200)
         marker = "Eksempel til Politi-profil"
@@ -184,10 +184,20 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.fetch(user, "/api/users",
                                    {"action": "police", "id": target["id"], "police": False})[0], 403)
 
-        shared = {"action": "create", "name": "Fælles eksempel", "classification": "1648-1", "packaging": ""}
-        self.assertEqual(self.fetch(admin, "/api/products", shared)[0], 200)
+        product = {"action": "create", "name": "Privat eksempel", "classification": "1648-1", "packaging": ""}
+        self.assertEqual(self.fetch(user, "/api/products", product)[0], 200)
         products = json.loads(self.fetch(user, "/api/products")[1])["products"]
-        self.assertEqual([item["name"] for item in products], [marker, shared["name"]])
+        self.assertEqual([item["name"] for item in products], [marker, product["name"]])
+        for other in (admin, standard):
+            self.assertNotIn(product["name"].encode(), self.fetch(other, "/editor")[1])
+            self.assertNotIn(product["name"].encode(), self.fetch(other, "/api/products")[1])
+            for action in ("update", "delete"):
+                self.assertEqual(self.fetch(other, "/api/products", {**product, "action": action,
+                                           "id": products[1]["id"]})[0], 400)
+        self.assertEqual(self.fetch(admin, "/api/products", product)[0], 200)
+        admin_product = json.loads(self.fetch(admin, "/api/products")[1])["products"][0]
+        self.assertNotEqual(admin_product["id"], products[1]["id"])
+        self.assertEqual(self.fetch(admin, "/api/products", {"action": "delete", "id": admin_product["id"]})[0], 200)
         self.assertIn(marker.encode(), self.fetch(user, "/editor")[1])
         self.assertNotIn(marker.encode(), self.fetch(standard, "/editor")[1])
         self.assertNotIn(marker.encode(), self.fetch(standard, "/api/products")[1])
@@ -199,7 +209,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.fetch(admin, "/api/users",
                                    {"action": "police", "id": target["id"], "police": True})[0], 200)
         self.assertIn(marker.encode(), self.fetch(user, "/api/products")[1])
-        self.assertEqual(self.fetch(admin, "/api/products",
+        self.assertEqual(self.fetch(user, "/api/products",
                                    {"action": "delete", "id": products[1]["id"]})[0], 200)
 
     def test_account_roles_and_draft_isolation(self):
