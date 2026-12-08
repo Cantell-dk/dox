@@ -39,7 +39,14 @@ function paintPackaging(card, model) {
   const input = card.querySelector('[data-field="pack"]');
   const count = model.count;
   input.setAttribute("list", Number(count) > 1 ? "packaging-many" : "packaging-single");
-  input.value = packageText({pack:model.pack,count});
+  input.value = input.disabled ? "" : packageText({pack:model.pack,count});
+}
+function setPackagingDisabled(card, model, disabled) {
+  const count = card.querySelector('[data-field="count"]');
+  count.disabled = disabled;
+  count.value = disabled ? "" : model.count;
+  card.querySelector('[data-field="pack"]').disabled = disabled;
+  paintPackaging(card,model);
 }
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
@@ -49,7 +56,7 @@ const multimodalFields = ["documentNumber","forwarder","emergencyPhone","vessel"
 const common = ["sender","recipient","issuer","issuerName","date","reference","additional",...multimodalFields,...iataFields];
 let mode = "adr";
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"", techDa:"", techEn:"", firework:"",
-  hazards:"", residue:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
+  hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
@@ -200,7 +207,8 @@ function paintTransport(card, model, row) {
   label.hidden = input.disabled;
   label.querySelector("span").textContent = tank && bulk ? "Tank eller bulk" : (tank ? "Tanktransport" : "Bulktransport");
   input.checked = model.bulk && !input.disabled;
-  card.querySelector('[data-field="pack"]').disabled = input.checked;
+  card.querySelector('[data-field="emptyTransport"]').closest("label").hidden = !(mode === "adr" && model.empty && input.checked && tank && bulk);
+  setPackagingDisabled(card,model,input.checked);
   const lq = card.querySelector('[data-field="lq"]');
   lq.disabled = !allowsLq(row) || model.bulk;
   lq.closest("label").hidden = lq.disabled;
@@ -324,7 +332,7 @@ function paintMode() {
     const count = card.querySelector('[data-field="count"]');
     card.querySelector(air ? ".iata-pack-slot" : ".road-pack-slot").after(count.closest("label"),pack.closest("label"));
     if (air) {
-      pack.disabled = false;
+      setPackagingDisabled(card,model,false);
       const row = byId.get(model.id);
       if (!model.air.number && !model.air.source && row?.names[model.name]) {
         selectIataGoods(model,row,model.name,model.productName ?
@@ -368,6 +376,8 @@ function select(card, row, nameIndex, product) {
 }
 
 function applyRoadSelection(card,model,row,nameIndex,product) {
+  if (model.id !== row.id) model.emptyTransport = "";
+  card.querySelector('[data-field="emptyTransport"]').value = model.emptyTransport;
   const productChanged = card.dataset.productId !== (product?.id || "");
   if (card.dataset.selectedId !== row.id || productChanged) {
     const {tank,bulk} = transportOptions(row);
@@ -478,7 +488,7 @@ rowArea.addEventListener("input", event => {
     }
     if (input.dataset.field === "amount" || input.dataset.field === "unit") model.amountFromNet = false;
     if (input.dataset.field === "unit") paintNetLocation(card,model);
-    if (input.dataset.field === "bulk") {
+    if (["bulk","empty"].includes(input.dataset.field)) {
       if (model.bulk) model.lq = false;
       paintTransport(card,model,byId.get(model.id));
     }
@@ -812,6 +822,9 @@ function validate() {
       throw new Error(prefix + "Angiv transportkategori efter vurdering af det beskadigede eller defekte batteri.");
     }
     const {tank,bulk} = transportOptions(row);
+    if (mode === "adr" && model.bulk && model.empty && tank && bulk && !["tank","bulk"].includes(model.emptyTransport)) {
+      throw new Error(prefix + "Vælg tankvogn eller bulktransport.");
+    }
     if (model.bulk && !tank && !bulk) {
       throw new Error(prefix + "Den valgte tabelpost angiver ingen tank- eller bulktransport.");
     }
@@ -865,12 +878,20 @@ function goodsText(row, model, lang, multimodal = false) {
     (tech && (special(row,274) || special(row,318)) ? " (" + tech + ")" : "") + residue;
   const group = row.c["4"];
   const restrictions = [[labels(row,model),group].filter(Boolean).join(", "),multimodal ? "" : tunnel(row)].filter(Boolean).join(" ");
-  const empty = model.empty && row.un !== "3509" ? (en ? "EMPTY, UNCLEANED" : "TOM, URENSET") : "";
+
   const environment = (model.env || listedEnvironmental(row)) && (multimodal ? "MARINE POLLUTANT" :
     !["3077","3082"].includes(row.un) && (en ? "ENVIRONMENTALLY HAZARDOUS" : "MILJØFARLIGT"));
   const rest = [environment,
     model.lq && (en ? "LIMITED QUANTITY" : "BEGRÆNSET MÆNGDE")].filter(Boolean);
-  return [empty,description,restrictions,...rest].filter(Boolean).join(", ");
+  const goods = [description,restrictions,...rest].filter(Boolean).join(", ");
+  if (!model.empty || row.un === "3509") return goods;
+  if (!multimodal && model.bulk) {
+    const {tank,bulk} = transportOptions(row);
+    if (tank && (!bulk || model.emptyTransport === "tank")) {
+      return (en ? "EMPTY TANK-VEHICLE, LAST LOAD: " : "TOM TANKVOGN, HAR SIDST INDEHOLDT: ") + goods;
+    }
+  }
+  return (en ? "EMPTY, UNCLEANED, " : "TOM, URENSET, ") + goods;
 }
 
 function pdfImage(value, cls, alt) {

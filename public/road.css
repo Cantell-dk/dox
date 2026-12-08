@@ -17,11 +17,12 @@ label input,label select,textarea {margin-top:5px}
 input,textarea,select,button {font:inherit}
 input:not([type=checkbox],[type=file]),textarea,select {display:block;width:100%; min-height:40px;padding:8px 10px;border:1px solid #cbd2dd;border-radius:8px;background:#fff;color:#273445}
 input[type=file] {max-width:100%;display:block}
-input[data-field="pack"]:disabled {background:#e8edf3;color:var(--muted);cursor:default}
+input:is([data-field="pack"],[data-field="count"]):disabled {background:#e8edf3;color:var(--muted);cursor:default}
 textarea {resize:vertical;min-height:74px}
 :focus-visible {outline:3px solid var(--blue);outline-offset:2px}
 button {border:1px solid #d0d7e1;border-radius:8px;min-height:35px;padding:5px 11px;background:#edf0f5;color:var(--blue);font-weight:700;cursor:pointer}
 button:hover {background:#dce2eb}
+input[data-field="pack"]:disabled::placeholder {color:transparent}
 button:disabled {opacity:.55;cursor:wait}
 .primary {background:var(--blue);border-color:var(--blue);color:#fff}
 .primary:hover {background:#354255}
