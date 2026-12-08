@@ -563,7 +563,7 @@ async function productList(police = false) {
   const productApi = police ? "/api/admin/police-products" : "/api/products";
   shell(`<header class="intro"><h1>${title}</h1>
     <p class="muted">${police ? "Standardprodukter for alle brugere med Politi-profil." :
-      "Gem virksomhedens produkter med ADR-klassifikation, standardemballage og vægte til transportdokumenter."}</p></header>
+      "Gem dine egne produkter med ADR-klassifikation, standardemballage og vægte til transportdokumenter."}</p></header>
     <section class="surface products-surface" aria-label="${title}">
       <div class="product-toolbar">
         <label class="field">Søg efter produkt<input class="control" id="product-search" type="search"></label>
