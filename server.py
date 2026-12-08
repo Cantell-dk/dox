@@ -151,13 +151,10 @@ def init_db():
             key TEXT PRIMARY KEY, started INTEGER NOT NULL, count INTEGER NOT NULL
         );
         {documents};
-        CREATE TABLE IF NOT EXISTS products (
-            id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
-            classification TEXT NOT NULL, packaging TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS product_defaults (
-            product_id TEXT PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
-            settings TEXT NOT NULL
+        CREATE TABLE IF NOT EXISTS user_products (
+            id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL, name_key TEXT NOT NULL, classification TEXT NOT NULL,
+            packaging TEXT NOT NULL, settings TEXT NOT NULL, UNIQUE(user_id, name_key)
         );
         CREATE INDEX IF NOT EXISTS documents_user_created ON documents(user_id, created DESC, id);
 
@@ -284,11 +281,11 @@ def police_products(db):
     return json.loads(row["products"]) if row else list(configured_police_products())
 
 
-def product_listing(db, police):
-    result = police_products(db) if police else []
+def product_listing(db, user):
+    result = police_products(db) if user["police"] else []
     for row in db.execute(
-        "SELECT p.id, p.name, p.classification, p.packaging, d.settings FROM products p "
-        "LEFT JOIN product_defaults d ON d.product_id=p.id ORDER BY p.name_key"
+        "SELECT id, name, classification, packaging, settings FROM user_products "
+        "WHERE user_id=? ORDER BY name_key", (user["id"],)
     ).fetchall():
         product = dict(row)
         settings = product.pop("settings")
@@ -428,7 +425,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 return self.json(200, self.read_draft(db, user["id"], USER_DEFAULT_SLOT))
             if path == "/api/products":
-                return self.json(200, {"products": product_listing(db, user["police"]), "packaging": packaging_options(),
+                return self.json(200, {"products": product_listing(db, user), "packaging": packaging_options(),
                                        "environmentalClassifications": sorted(environmental_classifications())})
             if path == "/api/admin/police-products":
                 if user["role"] != "admin":
@@ -476,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
                     imdg = (ROOT / "imdg-defaults.json").read_text(encoding="utf-8")
                     html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
                     bootstrap = {"draft": draft, "historyId": history_id,
-                                 "products": product_listing(db, user["police"]), "police": user["police"],
+                                 "products": product_listing(db, user), "police": user["police"],
                                  "packaging": packaging_options(), "iata": iata_catalog(),
                                  "defaults": self.read_draft(db, user["id"], USER_DEFAULT_SLOT)}
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
@@ -537,7 +534,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/documents/delete":
                 self.delete_document(db, user["id"], data.get("id"))
             elif path == "/api/products":
-                self.manage_product(db, data)
+                self.manage_product(db, user["id"], data)
             elif path == "/api/admin/police-products":
                 if user["role"] != "admin":
                     return self.json(403, {"error": "Kræver administratoradgang."})
@@ -714,14 +711,18 @@ class Handler(BaseHTTPRequestHandler):
             self.write_draft(db, user_id, "addresses", addresses)
 
     @staticmethod
-    def manage_product(db, data):
+    def manage_product(db, user_id, data):
         action = data.get("action")
         product_id = data.get("id")
         if action in ("update", "delete"):
             if not isinstance(product_id, str) or not DOCUMENT_ID.fullmatch(product_id):
                 raise ValueError("Vælg et gyldigt produkt.")
+            current = db.execute("SELECT classification, settings FROM user_products WHERE user_id=? AND id=?",
+                                 (user_id, product_id)).fetchone()
+            if not current:
+                raise ValueError("Produktet blev ikke fundet.")
             if action == "delete":
-                db.execute("DELETE FROM products WHERE id=?", (product_id,))
+                db.execute("DELETE FROM user_products WHERE user_id=? AND id=?", (user_id, product_id))
                 return
         elif action == "create":
             product_id = None
@@ -730,32 +731,21 @@ class Handler(BaseHTTPRequestHandler):
 
         name, classification, packaging = product_fields(data)
         name_key = name.casefold()
-        existing = db.execute("SELECT id FROM products WHERE name_key=?", (name_key,)).fetchone()
+        existing = db.execute("SELECT id FROM user_products WHERE user_id=? AND name_key=?", (user_id, name_key)).fetchone()
         if existing and existing["id"] != product_id:
             raise ValueError("Der findes allerede et produkt med det navn.")
         settings = product_settings(data, classification)
-        if action == "update" and "nameIndex" not in settings:
-            previous = db.execute(
-                "SELECT d.settings FROM products p JOIN product_defaults d ON d.product_id=p.id "
-                "WHERE p.id=? AND p.classification=?", (product_id, classification),
-            ).fetchone()
-            if previous:
-                index = json.loads(previous["settings"]).get("nameIndex")
-                if index is not None:
-                    settings["nameIndex"] = index
-        values = (name, name_key, classification, packaging)
+        if action == "update" and current["classification"] == classification and "nameIndex" not in settings:
+            index = json.loads(current["settings"]).get("nameIndex")
+            if index is not None:
+                settings["nameIndex"] = index
+        values = (name, name_key, classification, packaging, export_json(settings))
         if action == "create":
-            product_id = secrets.token_hex(16)
-            db.execute("INSERT INTO products VALUES (?,?,?,?,?)", (product_id, *values))
+            db.execute("INSERT INTO user_products (user_id,id,name,name_key,classification,packaging,settings) "
+                       "VALUES (?,?,?,?,?,?,?)", (user_id, secrets.token_hex(16), *values))
         else:
-            result = db.execute("UPDATE products SET name=?,name_key=?,classification=?,packaging=? WHERE id=?",
-                                (*values, product_id))
-            if not result.rowcount:
-                raise ValueError("Produktet blev ikke fundet.")
-        db.execute(
-            "INSERT INTO product_defaults (product_id,settings) VALUES (?,?) "
-            "ON CONFLICT(product_id) DO UPDATE SET settings=excluded.settings", (product_id, export_json(settings)),
-        )
+            db.execute("UPDATE user_products SET name=?,name_key=?,classification=?,packaging=?,settings=? "
+                       "WHERE user_id=? AND id=?", (*values, user_id, product_id))
 
     @staticmethod
     def manage_police_product(db, data):
