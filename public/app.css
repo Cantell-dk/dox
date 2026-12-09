@@ -112,7 +112,11 @@ select.control {appearance:none; padding-right:34px; background:linear-gradient(
 .settings-grid > div {gap:8px;align-content:start}
 .settings-image {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .settings-image img {max-width:155px;max-height:76px;object-fit:contain}
-.admin-actions {display:flex; flex-wrap:wrap; gap:5px}
+.admin-actions {display:flex; flex-wrap:wrap; align-items:center; gap:5px}
+.usage-counts {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:15px; margin:0}
+.usage-counts dt {font-weight:700}
+.usage-counts dd {font-size:2rem; font-weight:700; margin:4px 0}
+.usage-counts small {display:block; font-size:.875rem; font-weight:400}
 .admin-table {align-self:start}
 .dialog-head {display:flex; justify-content:space-between; gap:18px; align-items:flex-start; margin-bottom:15px}
 dialog {width:min(92vw,640px); max-height:90vh; overflow:auto; color:var(--ink); padding:25px; border:none; border-radius:16px; box-shadow:0 30px 90px #27344560}
