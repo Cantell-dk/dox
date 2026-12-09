@@ -109,7 +109,7 @@ function paintIataLookup(card,model,restoreInput = false) {
   const record = iataRecord(line);
   const number = airNumber(line.number);
   const name = record ? iataLabel(record) : "";
-  const label = line.label || [number,name].filter(Boolean).join(" ");
+  const label = record && line.source !== "products" ? [number,name].join(" ") : line.label || number;
   const source = line.source || model.source;
   card.querySelector(".goods-source").value = source;
   card.querySelector(".search-label").textContent = source === "products" ? "Produktnavn" : "UN-nummer eller godsbetegnelse";
@@ -152,9 +152,9 @@ function paintIataLine(card,model) {
   note.textContent = "Der er ingen IATA-katalogpost for " + airNumber(line.number) +
     " i det tilsluttede opslag for den valgte DGR-udgave.";
   const pi = card.querySelector(".iata-pi");
-  pi.replaceChildren(new Option(record && !record.options.length ? "Ingen tilladt pakkeinstruktion" : "Vælg pakkeinstruktion",""),
-    ...(record?.options || []).map(([type,instruction,limit,unit]) =>
-      new Option([instruction,iataOptionNames[type],limit ? limit + " " + unit + " pr. kolli" : ""].filter(Boolean).join(" · "),type)));
+  pi.replaceChildren(new Option(record && !record.options.length ? (record.allForbidden ? "Forbudt for passager- og fragtfly" : "Ingen pakkeinstruktion angivet") : "Vælg pakkeinstruktion",""),
+    ...(record?.options || []).map(([type,instruction,limit,unit,limitText]) =>
+      new Option([instruction,iataOptionNames[type],limitText || (limit ? limit + " " + unit + " pr. kolli" : "")].filter(Boolean).join(" · "),type)));
   pi.value = line.option;
   pi.disabled = !record?.options.length;
   card.querySelector(".iata-technical").hidden = !needsIataTechnical(record);
@@ -320,6 +320,10 @@ function validateIata() {
     }
     if (option?.[3] && (option[3] !== line.unit || (option[2] && Number(line.quantity) > option[2]))) {
       throw new Error(prefix + "Mængden pr. kolli skal være højst " + option[2] + " " + option[3] + ".");
+    }
+    const alternativeLimits = option?.[5];
+    if (alternativeLimits && (!(line.unit in alternativeLimits) || Number(line.quantity) > alternativeLimits[line.unit])) {
+      throw new Error(prefix + "Mængdegrænsen pr. kolli er " + option[4] + ".");
     }
     if (groups.length > 1 && line.overpack && line.unit === "kg G" &&
         (!positive(line.net) || Number(line.net) > Number(line.quantity))) {
