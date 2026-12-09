@@ -151,6 +151,10 @@ def init_db():
             key TEXT PRIMARY KEY, started INTEGER NOT NULL, count INTEGER NOT NULL
         );
         {documents};
+        CREATE TABLE IF NOT EXISTS document_generations (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            id TEXT NOT NULL, PRIMARY KEY(user_id, id)
+        );
         CREATE TABLE IF NOT EXISTS user_products (
             id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             name TEXT NOT NULL, name_key TEXT NOT NULL, classification TEXT NOT NULL,
@@ -434,13 +438,19 @@ class Handler(BaseHTTPRequestHandler):
                                        "environmentalClassifications": sorted(environmental_classifications())})
             if path == "/api/documents":
                 return self.document_history(db, user["id"], parsed.query)
+            admin_documents = re.fullmatch(
+                r"/api/admin/users/([1-9][0-9]{0,8})/documents(?:/([a-f0-9]{32})/pdf)?", path
+            )
+            if admin_documents:
+                if user["role"] != "admin":
+                    return self.json(403, {"error": "Kræver administratoradgang."})
+                owner_id = int(admin_documents[1])
+                if admin_documents[2]:
+                    return self.document_pdf(db, owner_id, admin_documents[2])
+                return self.document_history(db, owner_id, parsed.query, admin=True)
             pdf_route = re.fullmatch(r"/api/documents/([a-f0-9]{32})/pdf", path)
             if pdf_route:
-                row = db.execute("SELECT pdf FROM documents WHERE user_id=? AND id=?",
-                                 (user["id"], pdf_route[1])).fetchone()
-                if not row:
-                    return self.json(404, {"error": "Dokumentet blev ikke fundet."})
-                return self.respond(200, bytes(row["pdf"]), "application/pdf", PDF_FILE_CSP)
+                return self.document_pdf(db, user["id"], pdf_route[1])
             if path == "/pdf-render":
                 return self.file(ROOT / "public/pdf-render.html", PDF_CSP)
             if path == "/api/users":
@@ -531,6 +541,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.save_user_defaults(db, user["id"], data)
             elif path == "/api/documents":
                 self.save_document(db, user["id"], data)
+                if "generationId" in data:
+                    self.record_generation(db, user["id"], data["generationId"])
+            elif path == "/api/documents/generations":
+                self.record_generation(db, user["id"], data.get("id"))
             elif path == "/api/documents/delete":
                 self.delete_document(db, user["id"], data.get("id"))
             elif path == "/api/products":
@@ -577,7 +591,14 @@ class Handler(BaseHTTPRequestHandler):
             db.commit()
             return self.json(200, {}, cookie=self.session_cookie(token, SESSION_SECONDS))
 
-    def document_history(self, db, user_id, query):
+    def document_pdf(self, db, user_id, document_id):
+        row = db.execute("SELECT pdf FROM documents WHERE user_id=? AND id=?",
+                         (user_id, document_id)).fetchone()
+        if not row:
+            return self.json(404, {"error": "Dokumentet blev ikke fundet."})
+        return self.respond(200, bytes(row["pdf"]), "application/pdf", PDF_FILE_CSP)
+
+    def document_history(self, db, user_id, query, admin=False):
         raw_page = parse_qs(query).get("page", ["1"])[0]
         if not re.fullmatch(r"[1-9][0-9]{0,5}", raw_page):
             return self.json(400, {"error": "Ugyldigt sidenummer."})
@@ -591,7 +612,27 @@ class Handler(BaseHTTPRequestHandler):
             "ORDER BY created DESC, id DESC LIMIT ? OFFSET ?", (user_id, page_size + 1,
                                                                 (int(raw_page) - 1) * page_size),
         ).fetchall()
-        self.json(200, {"documents": [dict(row) for row in rows[:page_size]], "more": len(rows) > page_size})
+        result = {"documents": [dict(row) for row in rows[:page_size]], "more": len(rows) > page_size}
+        if admin:
+            usage = db.execute(
+                "SELECT name, email, "
+                "(SELECT COUNT(*) FROM document_generations WHERE user_id=u.id) AS generated, "
+                "(SELECT COUNT(*) FROM documents WHERE user_id=u.id) AS saved "
+                "FROM users u WHERE id=?", (user_id,)
+            ).fetchone()
+            if not usage:
+                return self.json(404, {"error": "Brugeren blev ikke fundet."})
+            result["usage"] = dict(usage)
+        self.json(200, result)
+
+    @staticmethod
+    def record_generation(db, user_id, generation_id):
+        if not isinstance(generation_id, str) or not DOCUMENT_ID.fullmatch(generation_id):
+            raise ValueError("Ugyldigt ID for PDF-generering.")
+        db.execute(
+            "INSERT INTO document_generations (user_id,id) VALUES (?,?) "
+            "ON CONFLICT (user_id,id) DO NOTHING", (user_id, generation_id)
+        )
 
     @staticmethod
     def document_snapshot(db, user_id, document_id):

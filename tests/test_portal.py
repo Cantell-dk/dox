@@ -286,6 +286,49 @@ class PortalTest(unittest.TestCase):
         })[0], 200)
         self.assertEqual(self.fetch(user, "/api/catalog?version=2027")[0], 401)
 
+    def test_admin_document_usage_and_pdf_access(self):
+        admin, owner, anonymous = self.browser(), self.browser(), self.browser()
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        credentials = {"email": "document-usage@example.com", "password": "test-password"}
+        self.assertEqual(self.fetch(admin, "/api/users", {**credentials, "action": "create",
+                         "name": "Dokumentbruger", "role": "user"})[0], 200)
+        self.assertEqual(self.fetch(owner, "/api/login", credentials)[0], 200)
+        owner_id = json.loads(self.fetch(owner, "/api/session")[1])["user"]["id"]
+        endpoint = f"/api/admin/users/{owner_id}/documents"
+        document_id, preview_id, saved_generation, replacement_generation = (
+            secrets.token_hex(16) for _ in range(4)
+        )
+        pdf = b"%PDF-1.4\n%%EOF\n"
+        document = {"id": document_id, "name": "Transportdokument.pdf", "mode": "adr",
+                    "snapshot": json.dumps({"sender": "Afsender"}), "pdf": base64.b64encode(pdf).decode()}
+
+        self.assertEqual(self.fetch(owner, "/api/documents", document)[0], 200)
+        usage = json.loads(self.fetch(admin, endpoint)[1])["usage"]
+        self.assertEqual((usage["generated"], usage["saved"]), (0, 1))
+        generation_endpoint = "/api/documents/generations"
+        for generation_id in (preview_id, saved_generation, preview_id):
+            self.assertEqual(self.fetch(owner, generation_endpoint, {"id": generation_id})[0], 200)
+        self.assertEqual(self.fetch(owner, generation_endpoint, {"id": "invalid"})[0], 400)
+        for generation_id in (saved_generation, replacement_generation, replacement_generation):
+            self.assertEqual(self.fetch(owner, "/api/documents", {**document, "generationId": generation_id})[0], 200)
+
+        result = json.loads(self.fetch(admin, endpoint)[1])
+        self.assertEqual(result["usage"], {"name": "Dokumentbruger", "email": credentials["email"],
+                                          "generated": 3, "saved": 1})
+        self.assertEqual([doc["id"] for doc in result["documents"]], [document_id])
+        pdf_endpoint = f"{endpoint}/{document_id}/pdf"
+        status, body, headers = self.fetch(admin, pdf_endpoint)
+        self.assertEqual((status, body, headers["Cache-Control"]), (200, pdf, "no-store"))
+        for path in (endpoint, pdf_endpoint):
+            self.assertEqual(self.fetch(anonymous, path)[0], 401)
+            self.assertEqual(self.fetch(owner, path)[0], 403)
+        self.assertEqual(self.fetch(admin, f"/api/documents/{document_id}/pdf")[0], 404)
+        self.assertEqual(self.fetch(admin, pdf_endpoint, {})[0], 404)
+        self.assertEqual(self.fetch(owner, "/api/documents/delete", {"id": document_id})[0], 200)
+        self.assertEqual(self.fetch(admin, pdf_endpoint)[0], 404)
+        result = json.loads(self.fetch(admin, endpoint)[1])
+        self.assertEqual((result["usage"]["generated"], result["usage"]["saved"], result["documents"]), (3, 0, []))
+
     def test_iata_editor_and_document_history(self):
         admin = self.browser()
         self.assertEqual(self.login_admin(admin)[0], 200)

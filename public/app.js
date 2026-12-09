@@ -22,9 +22,9 @@ function releasePreview() {
 }
 let flushEditor = async () => {};
 
-async function api(url, data) {
+async function api(url, data, keepalive = false) {
   const options = data === undefined ? {} : {
-    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data), keepalive
   };
   const response = await fetch(url, options);
   const result = await response.json();
@@ -160,7 +160,7 @@ function shell(content, editor = false) {
 function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
   openModal("Gennemse transportdokument", `
     <div class="modal-actions preview-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
-    <a class="button" download="${clean(name)}">Download og gem</a></div>
+    <a class="button" download="${clean(name)}">${onDownload ? "Download og gem" : "Download kopi"}</a></div>
     ${pages.length ? '<div class="pdf-preview-pages" aria-label="Forhåndsvisning af PDF"></div>' :
       '<iframe title="Forhåndsvisning af PDF"></iframe>'}`, true);
   displayUrl = URL.createObjectURL(blob);
@@ -284,7 +284,9 @@ async function settings() {
   });
 }
 
-function documentHistory() {
+function documentHistory(adminUserId) {
+  const adminView = adminUserId !== undefined;
+  const endpoint = adminView ? `/api/admin/users/${encodeURIComponent(adminUserId)}/documents` : "/api/documents";
   const panel = document.querySelector("#documents");
   const list = panel.querySelector("tbody");
   const status = panel.querySelector("[role=status]");
@@ -297,9 +299,18 @@ function documentHistory() {
     previous.disabled = true;
     next.disabled = true;
     try {
-      const result = await api("/api/documents?page=" + page);
+      const result = await api(endpoint + "?page=" + page);
       documents = result.documents;
       if (!documents.length && page > 1) {page--; return load();}
+      if (adminView) {
+        const {name, email, generated, saved} = result.usage;
+        const format = new Intl.NumberFormat("da-DK");
+        document.querySelector("#usage-name").textContent = name;
+        document.querySelector("#usage-email").textContent = email;
+        document.querySelector("#usage-generated").textContent = format.format(generated);
+        document.querySelector("#usage-saved").textContent = format.format(saved);
+        document.querySelector("#usage-summary").hidden = false;
+      }
       list.innerHTML = documents.map(doc => {
         const mode = {adr:"ADR",multimodal:"Multimodal",iata:"IATA"}[doc.mode];
         const id = encodeURIComponent(doc.id);
@@ -308,12 +319,13 @@ function documentHistory() {
         return `<tr><td>${clean(title)}</td><td>${clean(doc.reference || "—")}</td><td>${mode}</td>
           <td>${date.format(doc.created * 1000)}</td><td>${clean(doc.issuer || "—")}</td><td><div class="history-actions">
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
-          <a class="button secondary small" href="/dokument?history=${id}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn</a>
-          <button type="button" class="button secondary small" data-delete="${id}">Slet</button>
+          ${adminView ? "" : `<a class="button secondary small" href="/dokument?history=${id}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn</a>
+          <button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
           </div></td></tr>`;
       }).join("");
       panel.querySelector(".table-wrap").hidden = !documents.length;
-      status.textContent = documents.length ? "Side " + page : "Du har endnu ikke gemt nogen transportdokumenter.";
+      status.textContent = documents.length ? "Side " + page :
+        (adminView ? "Brugeren har ingen gemte transportdokumenter." : "Du har endnu ikke gemt nogen transportdokumenter.");
       next.disabled = !result.more;
     } catch (error) {
       status.textContent = error.message;
@@ -334,7 +346,7 @@ function documentHistory() {
         notify("Dokumentet er slettet fra historikken.");
         return;
       }
-      const url = "/api/documents/" + encodeURIComponent(doc.id) + "/pdf";
+      const url = endpoint + "/" + encodeURIComponent(doc.id) + "/pdf";
       const response = await fetch(url);
       if (!response.ok) throw new Error("PDF’en kunne ikke åbnes.");
       previewPdf(await response.blob(), doc.name, url);
@@ -342,6 +354,18 @@ function documentHistory() {
     finally {button.disabled = false;}
   });
   load();
+}
+
+function documentHistoryPanel(title) {
+  return `<section class="surface history" id="documents" aria-labelledby="history-heading">
+      <h2 id="history-heading">${title}</h2>
+      <div class="table-wrap" hidden><table class="data-table">
+        <thead><tr><th>Dokument</th><th>Forsendelsesreference</th><th>Type</th><th>Genereret</th><th>Udstedt af</th><th>Handlinger</th></tr></thead><tbody></tbody>
+      </table></div>
+      <div class="table-foot"><span class="muted" role="status">Indlæser historik…</span>
+        <div class="pager"><button class="button secondary small" id="history-prev" disabled>Forrige</button>
+          <button class="button secondary small" id="history-next" disabled>Næste</button></div></div>
+    </section>`;
 }
 
 function home() {
@@ -353,15 +377,7 @@ function home() {
     <p>${tagline}</p></div></section>
     <section class="cards" aria-label="Værktøjer">${cards.map(([symbol,title,desc,href,label]) =>
       `<article class="card">${icon(symbol)}<h2>${title}</h2><p class="muted">${desc}</p><a class="button subtle" href="${href}">${label}</a></article>`).join("")}</section>
-    <section class="surface history" id="documents" aria-labelledby="history-heading">
-      <h2 id="history-heading">Historik over genererede transportdokumenter</h2>
-      <div class="table-wrap" hidden><table class="data-table">
-        <thead><tr><th>Dokument</th><th>Forsendelsesreference</th><th>Type</th><th>Genereret</th><th>Udstedt af</th><th>Handlinger</th></tr></thead><tbody></tbody>
-      </table></div>
-      <div class="table-foot"><span class="muted" role="status">Indlæser historik…</span>
-        <div class="pager"><button class="button secondary small" id="history-prev" disabled>Forrige</button>
-          <button class="button secondary small" id="history-next" disabled>Næste</button></div></div>
-    </section>`);
+    ${documentHistoryPanel("Historik over genererede transportdokumenter")}`);
   documentHistory();
 }
 
@@ -510,12 +526,14 @@ function editor() {
       return;
     }
     clearTimeout(job.timer);
+    api("/api/documents/generations", {id:job.id}, true)
+      .catch(() => notify("PDF’en er oprettet, men genereringen kunne ikke registreres."));
     const pages = Array.isArray(message.pages) ? message.pages.filter(page =>
       page instanceof Blob && page.type === "image/jpeg") : [];
     previewPdf(message.blob, job.name, undefined, () => {
       const queued = (historySave || Promise.resolve()).then(async () => {
         if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
-        await api("/api/documents", {id:job.transportId,name:job.name,mode:job.mode,
+        await api("/api/documents", {id:job.transportId,generationId:job.id,name:job.name,mode:job.mode,
           snapshot:job.snapshot,pdf:await readPdf(message.blob)});
         notify("Transportdokumentet er gemt i historikken.");
       }).catch(error => notify("Historikken kunne ikke gemmes. " + error.message))
@@ -875,6 +893,22 @@ async function admin() {
     shell('<h1>Administration</h1><p>Denne side kræver administratoradgang.</p>');
     return;
   }
+  if (query.has("bruger")) {
+    const userId = query.get("bruger");
+    shell(`<header class="intro">
+      <a class="button secondary small" href="/administration">Tilbage til Administration</a>
+      <h1 id="usage-name">Brugerens dokumentbrug</h1><p class="muted" id="usage-email"></p></header>
+      <section id="usage-summary" hidden aria-label="Dokumentbrug">
+        <dl class="usage-counts">
+          <div class="surface admin-form"><dt>Genererede PDF’er</dt><dd><span id="usage-generated"></span>
+            <small class="muted">Tælles fra funktionens indførelse, også uden download.</small></dd></div>
+          <div class="surface admin-form"><dt>Gemt lige nu</dt><dd id="usage-saved"></dd></div>
+        </dl>
+      </section>
+      ${documentHistoryPanel("Gemte transportdokumenter")}`);
+    documentHistory(userId);
+    return;
+  }
   shell(`<header class="intro"><h1>Administration</h1><p class="muted">Opret brugere, tildel adgang og nulstil adgangskoder.</p>
     <div><a class="button secondary" href="/administration/politiets-produktliste">Politiets produktliste</a></div></header>
     <div class="admin-grid"><section class="surface admin-form"><h2>Opret bruger</h2>
@@ -898,9 +932,11 @@ async function admin() {
        aria-pressed="${user.role === "admin"}" ${user.id === currentUser.id ? 'disabled title="En anden administrator skal ændre din rolle."' : ""}>${user.role === "admin" ? "Administrator" : "Standard"}</button></td><td>${user.active ? "Aktiv" : "Deaktiveret"}</td>
      <td><button class="button secondary small" type="button" data-id="${user.id}" data-action="police"
        aria-pressed="${Boolean(user.police)}">${user.police ? "Politi" : "Standard"}</button></td>
-     <td>${user.id === currentUser.id ? "Din konto" : `<div class="admin-actions">
+     <td><div class="admin-actions">
+       <a class="button secondary small" href="/administration?bruger=${user.id}" aria-label="Se brug for ${clean(user.name)}">Se brug</a>
+       ${user.id === currentUser.id ? '<span class="muted">Din konto</span>' : `
        <button class="button secondary small" type="button" data-id="${user.id}" data-action="reset">Ny adgangskode</button>
-       <button class="button secondary small" type="button" data-id="${user.id}" data-action="active">${user.active ? "Deaktiver" : "Aktivér"}</button></div>`}</td></tr>`).join("");
+       <button class="button secondary small" type="button" data-id="${user.id}" data-action="active">${user.active ? "Deaktiver" : "Aktivér"}</button>`}</div></td></tr>`).join("");
   }
   bindForm(document.querySelector("#create-user"), async data => {
     await api("/api/users", {...data, police: data.police === "on", action:"create"});
