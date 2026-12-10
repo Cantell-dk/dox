@@ -314,9 +314,23 @@ function paintPackageControls(card,model) {
   const add = card.querySelector("[data-add-package]");
   add.parentElement.hidden = !canAdd;
   add.disabled = lineCount() >= maxLines;
+  const tank = !air && model.bulk;
+  const tankAmounts = card.querySelector(".tank-amounts");
+  tankAmounts.hidden = !tank;
+  card.querySelector(".package-table").hidden = tank;
+  const quantityLabels = ["amount","unit","nem"].map(field =>
+    card.querySelector(`[data-field="${field}"]`).closest("label"));
+  if (tank) tankAmounts.append(...quantityLabels);
+  else card.querySelector(".road-quantity-slot").after(...quantityLabels);
+  const hasNem = !air && row?.cl === "1";
+  card.classList.toggle("package-has-nem",hasNem);
+  card.querySelector(".package-nem-heading").hidden = !hasNem;
   card.querySelector(".amount-basis").hidden = air || !canAdd || !row;
   card.querySelector(".amount-label").textContent = model.perPackage && !model.bulk && !model.together ?
-    "Mængde pr. kolli" : "Mængde";
+    "Mængde pr. kolli" : tank ? "Mængde i tank/bulk" : "Mængde i alt";
+  card.classList.toggle("package-mixed-amounts",!air && !model.perPackage && model.packages.length > 0);
+  card.querySelector(".package-quantity-heading").textContent = air || model.perPackage ?
+    "Mængde pr. kolli" : model.packages.length ? "Mængde" : "Mængde i alt";
   for (const field of ["bulk","together"]) {
     const input = card.querySelector(`[data-field="${field}"]`);
     const locked = !air && (model.packages.length > 0 ||
@@ -324,12 +338,16 @@ function paintPackageControls(card,model) {
     input.disabled = (locked && !input.checked) || (field === "bulk" && input.closest("label").hidden);
   }
   const area = card.querySelector(".extra-packages");
+  const openDetails = new Set([...area.children].flatMap((group,index) =>
+    group.querySelector("details[open]") ? [index] : []));
   area.replaceChildren();
   model.packages.forEach((line,packageIndex) => {
     const group = document.querySelector("#package-template").content.firstElementChild.cloneNode(true);
-    group.querySelector("legend").textContent = "Emballagelinje " + (packageIndex + 2);
+    group.setAttribute("aria-label","Emballagelinje " + (packageIndex + 2));
     group.querySelector(".package-air").hidden = !air;
+    group.querySelector(".package-pi").hidden = !air;
     group.querySelector(".package-sea").hidden = mode !== "multimodal";
+    group.querySelector(air ? ".package-air" : ".package-sea").open = openDetails.has(packageIndex);
     group.querySelector(".package-nem").hidden = air || row?.cl !== "1";
     const netLabel = group.querySelector(".package-net");
     netLabel.hidden = line.roadUnit !== "kg";
