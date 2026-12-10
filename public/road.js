@@ -292,12 +292,14 @@ function documentLines() {
     const label = "Godslinje " + (index + 1);
     const total = (amount,count) => weightText(Number(amount) * Number(count));
     const first = {...model,lineLabel:label,goodsIndex:index,
+      air:{...model.air,quantity:iataPackageAmount(model,model,model.air.quantity,model.air.unit)},
       amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
     return [first,...model.packages.map((line,packageIndex) => ({
       ...model, goodsIndex:index, count:line.count, pack:line.pack, amount:total(line.amount,line.count),
       unit:line.roadUnit, nem:line.nem, gross:line.gross, volume:line.volume, marks:line.marks, net:line.net,
       bulk:false, together:false, lineLabel:label + " · Emballagelinje " + (packageIndex + 2),
-      air:{...model.air,quantity:line.airAmount,unit:line.unit,option:line.option,overpack:line.overpack,
+      air:{...model.air,quantity:iataPackageAmount(model,line,line.airAmount,line.unit),
+        unit:line.unit,option:line.option,overpack:line.overpack,
         net:line.airNet,authorization:line.authorization,notes:line.notes}
     }))];
   });
@@ -308,7 +310,7 @@ function paintPackageControls(card,model) {
   const row = byId.get(model.id);
   const index = draft.rows.indexOf(model);
   const packedTogether = model.together || draft.rows[index + 1]?.together;
-  const eligible = air ? Boolean(iataRecord(model.air) && !model.air.search) :
+  const eligible = air ? Boolean(iataRecord(model.air,row) && !model.air.search) :
     Boolean(row && !model.bulk && !packedTogether);
   const add = card.querySelector("[data-add-package]");
   add.parentElement.hidden = !eligible;
@@ -345,12 +347,13 @@ function paintPackageControls(card,model) {
         if (line.unit !== requiredUnit && line.unit) line.airAmount = "";
         line.unit = requiredUnit;
       }
+      if (!line.unit) line.unit = line.roadUnit;
       unit.disabled = Boolean(requiredUnit);
       group.querySelector(".package-air-net").hidden = !line.overpack || line.unit !== "kg G";
     }
     for (const input of group.querySelectorAll("[data-package]")) {
       const key = input.dataset.package;
-      input.value = key === "amount" && air ? line.airAmount : key === "unit" && !air ? line.roadUnit : line[key];
+      input.value = key === "amount" && air ? iataPackageAmount(model,line,line.airAmount,line.unit) : key === "unit" && !air ? line.roadUnit : line[key];
     }
     const paintPack = () => {
       const pack = field("pack");
@@ -362,7 +365,11 @@ function paintPackageControls(card,model) {
       const key = event.target.dataset.package;
       if (!key) return;
       const storageKey = key === "amount" && air ? "airAmount" : key === "unit" && !air ? "roadUnit" : key;
-      line[storageKey] = event.target.value;
+      if (storageKey === "airAmount") {
+        line.airAmount = storeIataPackageAmount(model,line,event.target.value,line.unit);
+      } else {
+        line[storageKey] = event.target.value;
+      }
       if (key === "count") paintPack();
       if (key === "unit" && !air) netLabel.hidden = line.roadUnit !== "kg";
       save();
@@ -371,6 +378,7 @@ function paintPackageControls(card,model) {
       const key = event.target.dataset.package;
       if (key === "pack") paintPack();
       if (!air || !["option","unit","overpack"].includes(key)) return;
+      if (key === "unit") line.airAmount = "";
       if (key === "option" && line.option === "cao") selectCargoAircraft();
       paintPackageControls(card,model);
       fieldFocus(area,packageIndex,key);
@@ -568,7 +576,22 @@ function searchGoods(input, card, model, selectedId) {
     });
     list.append(button);
   }
-  if (!matches.length) {
+  const airMatches = mode === "iata" && !productSearch && !selectedId ?
+    currentIataEntries().filter(entry => words.every(word =>
+      searchFold([entry.number,iataLabel(entry)].join(" ")).includes(word)) &&
+      !matches.some(({row,index}) => matchesIataRow(entry,row,index,model)))
+      .slice(0,30 - matches.length) : [];
+  for (const record of airMatches) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = record.number + " " + iataLabel(record);
+    button.addEventListener("click", () => {
+      chooseIataRecord(card,model,record);
+      input.focus();
+    });
+    list.append(button);
+  }
+  if (!matches.length && !airMatches.length) {
     const no = document.createElement("p");
     no.className = "no-result";
     no.textContent = productSearch ? "Ingen produkter fundet. Tilføj produkter under Produktliste." :
@@ -594,7 +617,17 @@ rowArea.addEventListener("input", event => {
     searchGoods(input,card,model);
   } else if (input.dataset.field) {
     model[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
-    if (input.dataset.field === "count") paintPackaging(card,model);
+    if (input.dataset.field === "count") {
+      paintPackaging(card,model);
+      if (mode === "iata") {
+        if (model.air.quantity && !model.amount && positive(model.count)) {
+          model.air.quantity = storeIataPackageAmount(model,model,model.air.quantity,model.air.unit);
+          card.querySelector('[data-field="amount"]').value = model.amount;
+          card.querySelector('[data-field="unit"]').value = model.unit;
+        }
+        paintIataLine(card,model);
+      }
+    }
     if (input.dataset.field === "net") model.standardNet = "";
     if (input.dataset.field === "gross") model.standardGross = "";
     if (input.dataset.field === "nem") {

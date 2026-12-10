@@ -329,6 +329,97 @@ class PortalTest(unittest.TestCase):
         result = json.loads(self.fetch(admin, endpoint)[1])
         self.assertEqual((result["usage"]["generated"], result["usage"]["saved"], result["documents"]), (3, 0, []))
 
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_iata_editor_reuses_packaging_across_modes(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            executable = os.environ.get("CANTELL_CHROMIUM_PATH")
+            browser = playwright.chromium.launch(executable_path=executable)
+            page = browser.new_page(base_url=self.origin)
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            response = page.request.post("/api/login", headers={"Origin": self.origin}, data={
+                "email": "admin@example.com", "password": self.admin_password,
+            })
+            self.assertTrue(response.ok)
+            page.goto("/dokument")
+            editor = page.frame_locator("#editor")
+            page.evaluate("""() => {
+                window.renders = [];
+                addEventListener("message", event => {
+                    if (event.data?.type === "cantell:render") renders.push(event.data);
+                });
+            }""")
+
+            def mode(name):
+                page.locator(f'#document-mode label:has(input[value="{name}"])').click()
+                expect(editor.locator("body.is-iata")).to_have_count(int(name == "iata"))
+
+            editor.locator("#sender").fill("Testafsender")
+            editor.locator("#recipient").fill("Testmodtager")
+            editor.locator("#issuer-details summary").click()
+            editor.locator("#issuerName").fill("Testunderskriver")
+            editor.locator(".search").fill("1088")
+            editor.locator(".suggestions button").first.click()
+            editor.locator('[data-field="count"]').fill("2")
+            editor.locator('[data-field="pack"]').fill("Dunke")
+            editor.locator('[data-field="unit"]').select_option("L")
+            editor.locator('[data-field="amount"]').fill("8")
+            editor.locator("[data-add-package]").click()
+            editor.locator('[data-package="count"]').fill("3")
+            editor.locator('[data-package="pack"]').fill("Tromler")
+            editor.locator('[data-package="unit"]').select_option("L")
+            editor.locator('[data-package="amount"]').fill("2")
+
+            mode("iata")
+            editor.locator("#iata-details summary").click()
+            editor.locator("#iataEdition").select_option("67")
+            pi = editor.locator(".iata-pi")
+            expect(pi.locator("option")).to_have_text([
+                "Vælg pakkeinstruktion",
+                "Y341 · Begrænset mængde · 1 L pr. kolli",
+                "353 · Passenger and Cargo Aircraft · 5 L pr. kolli",
+                "364 · Cargo Aircraft Only · 60 L pr. kolli",
+            ])
+            expect(editor.locator(".iata-shipping-name")).to_have_text("IATA · Acetal · Emballagegruppe II")
+            expect(editor.locator(".iata-catalog-note")).to_contain_text("ikke verificeret")
+            expect(editor.locator(".iata-technical")).to_be_hidden()
+            expect(editor.locator('[data-field="count"]')).to_have_value("2")
+            expect(editor.locator('[data-field="pack"]')).to_have_value("Dunke")
+            expect(editor.locator('[data-air="quantity"]')).to_have_value("4")
+            expect(editor.locator('[data-package="amount"]')).to_have_value("2")
+            editor.locator('[data-air="quantity"]').fill("3")
+            editor.locator('[data-package="amount"]').fill("1")
+            pi.select_option("lq")
+            editor.locator('[data-package="option"]').select_option("pax")
+            preview = page.locator('[data-editor-action="pdf"]')
+            preview.click()
+            expect(editor.locator("#editor-message")).to_contain_text("højst 1 L")
+            pi.select_option("cao")
+            expect(editor.locator("#iataAircraft")).to_have_value("cao")
+
+            for name in ("iata", "multimodal", "adr"):
+                mode(name)
+                preview.click()
+                page.wait_for_function(
+                    'design => renders.some(render => render.design === design)',
+                    arg={"adr": "road"}.get(name, name)
+                )
+                result = page.evaluate("renders.at(-1)")
+                self.assertIn("1088", result["html"])
+                self.assertIn("II", result["html"])
+                if name == "iata":
+                    self.assertIn("364", result["html"])
+                    self.assertIn("Acetal", result["html"])
+                else:
+                    expect(editor.locator('[data-field="amount"]')).to_have_value("6")
+                    expect(editor.locator('[data-package="amount"]')).to_have_value("1")
+                expect(page.locator("dialog[open] [download]")).to_be_visible(timeout=20000)
+                page.keyboard.press("Escape")
+            self.assertEqual(errors, [])
+            browser.close()
+
     def test_iata_editor_and_document_history(self):
         admin = self.browser()
         self.assertEqual(self.login_admin(admin)[0], 200)

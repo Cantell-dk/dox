@@ -224,12 +224,93 @@ def packaging_options():
     return json.loads((ROOT / "packaging.json").read_text(encoding="utf-8"))
 
 
+IATA_OPTION_COLUMNS = (("lq", "limitedQuantity"), ("pax", "passengerCargo"), ("cao", "cargoOnly"))
+IATA_QUANTITY = re.compile(r"(\d+(?:\.\d+)?)\s*(kg G|kg|L|mL|g)")
+
+
+def working_iata_option(record, kind, column):
+    instruction = (record.get(column + "PackingInstruction") or "").strip()
+    if not re.fullmatch(r"Y\d{3}" if kind == "lq" else r"\d{3}", instruction):
+        return None
+    limit_text = (record.get(column + "MaxNetQuantityPerPackage") or "").strip()
+    if limit_text.casefold() == "no limit":
+        return [kind, instruction, None, "", limit_text]
+    limits = {}
+    for value in re.split(r"\s+or\s+", limit_text):
+        match = IATA_QUANTITY.fullmatch(value)
+        if not match:
+            return None
+        amount, unit = match.groups()
+        normalized_unit = {"mL": "L", "g": "kg"}.get(unit, unit)
+        amount = float(amount) / (1000 if unit in {"mL", "g"} else 1)
+        if amount <= 0 or normalized_unit in limits:
+            return None
+        limits[normalized_unit] = amount
+    if len(limits) == 1:
+        unit, amount = next(iter(limits.items()))
+        return [kind, instruction, amount, unit]
+    return [kind, instruction, None, "", limit_text, limits]
+
+
+def normalize_working_iata_catalog(source):
+    edition = re.match(r"IATA DGR (\d+)(?:st|nd|rd|th) Edition \((\d{4})\)", source["version"])
+    if not edition or int(edition[1]) + 1959 != int(edition[2]) or source.get("schemaVersion") != "1.0":
+        raise ValueError("Ukendt udgave eller format for Cantells IATA-arbejdsdatasæt.")
+    entries = {}
+    for record in source["records"]:
+        if record.get("includeInRegulatoryList") is not True:
+            continue
+        number = re.fullmatch(r"(UN|ID)\s*(\d{4})", record.get("unId") or "")
+        name = (record.get("iataProperShippingName") or "").strip()
+        full_name = (record.get("properShippingName") or "").strip()
+        primary = (record.get("classDivision") or "").strip()
+        subsidiary = (record.get("subsidiaryRisk") or "").strip(" ()")
+        group = (record.get("packingGroup") or "").strip()
+        if (not number or not name or not re.fullmatch(r"[1-9](?:\.\d[A-S]?)?", primary)
+                or group not in {"", "I", "II", "III"}
+                or (subsidiary and not re.fullmatch(r"[1-9](?:\.\d)?(?:,\s*[1-9](?:\.\d)?)*", subsidiary))):
+            continue
+        formatted_number = " ".join(number.groups())
+        hazard = primary + (f" ({subsidiary})" if subsidiary else "")
+        options = [option for kind, column in IATA_OPTION_COLUMNS
+                   if (option := working_iata_option(record, kind, column))]
+        marker = re.compile(re.escape(name.rstrip("*∗★").strip()) + r"\s*[*∗★]", re.IGNORECASE)
+        historical = record.get("icao2023_2024Baseline") or {}
+        # The current working export sometimes drops the star from the name.
+        historical_name = historical.get("properShippingName") or ""
+        historical_groups = (historical.get("packingGroup") or "").split()
+        same_historical_variant = (historical.get("classDivision") == primary
+                                   and (group in historical_groups or not (group or historical_groups)))
+        technical = record.get("technicalRequired")
+        if not isinstance(technical, bool):
+            technical = (bool(re.search(r"[*∗★]\s*$", name))
+                         or bool(marker.match(full_name))
+                         or bool(re.search(r"[*∗★]\s*†?$", full_name))
+                         or (same_historical_variant and bool(marker.match(historical_name))))
+        name = re.sub(r"[*∗★]\s*$", "", name).strip()
+        qualifier = full_name if full_name.casefold().rstrip("*") != name.casefold() else ""
+        key = export_json([formatted_number, name, hazard, group, qualifier])
+        entry_id = "working-" + hashlib.sha256(key.encode()).hexdigest()[:24]
+        if (formatted_number, name.casefold(), hazard, group, qualifier) == ("UN 1088", "acetal", "3", "II", ""):
+            entry_id = "1088-acetal"
+        entry = {"id": entry_id, "number": formatted_number, "name": name, "hazard": hazard,
+                 "group": group, "qualifier": qualifier, "options": options,
+                 "technicalRequired": technical, "verifiedAgainstDgr": False}
+        if entry_id in entries and entries[entry_id] != entry:
+            # Conflicting source rows need a checked catalogue entry before a PI can be selected.
+            entry["options"] = []
+            entry["technicalRequired"] |= entries[entry_id]["technicalRequired"]
+        entries[entry_id] = entry
+    return {"edition": edition[1], "verifiedAgainstDgr": False, "entries": list(entries.values())}
+
+
 @lru_cache(maxsize=1)
 def iata_catalog():
     path = os.environ.get("CANTELL_IATA_CATALOG")
     if path:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    return {"edition": "67", "entries": [
+        source = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        return normalize_working_iata_catalog(source) if "records" in source else source
+    return {"edition": "67", "verifiedAgainstDgr": False, "entries": [
         {"id": "1088-acetal", "number": "UN 1088", "name": "Acetal", "nameDa": "ACETAL", "hazard": "3", "group": "II",
          "options": [["lq", "Y341", 1, "L"], ["pax", "353", 5, "L"], ["cao", "364", 60, "L"]]},
         {"id": "1950-flammable", "number": "UN 1950", "name": "Aerosols, flammable",
