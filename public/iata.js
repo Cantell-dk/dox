@@ -5,7 +5,6 @@ const iataLine = () => ({number:"",entry:"",option:"",
   authorization:"",quantity:"",unit:"",net:"",notes:"",overpack:"",
   classification:"",label:"",source:"",search:""});
 const iataOptionNames = {lq:"Begrænset mængde",pax:"Passenger and Cargo Aircraft",cao:"Cargo Aircraft Only"};
-const iataMarks = new Set();
 const positive = value => Number.isFinite(Number(value)) && Number(value) > 0;
 const airNumber = value => value.trim().toUpperCase().replace(/^(?:(UN|ID)\s*)?(\d{4})$/,(_,type,num) => (type || "UN") + " " + num);
 const airQuantityFormat = new Intl.NumberFormat("en",{useGrouping:false,maximumFractionDigits:12});
@@ -150,8 +149,22 @@ function paintIataLookup(card,model,restoreInput = false) {
   card.querySelector(".goods-info").hidden = true;
 }
 
-function makeOverpackOption(overpack,index) {
-  return new Option("Overpack " + (overpack.mark.trim() || (index + 1)),overpack.id);
+function ensureIataOverpacks() {
+  while (draft.iataOverpacks.length < draft.rows.length) {
+    draft.iataOverpacks.push({id:transportId(),mark:""});
+  }
+}
+
+function availableOverpacks() {
+  const assigned = new Set(draft.rows.flatMap(model =>
+    [model.air.overpack,...model.packages.map(line => line.overpack)]));
+  return draft.iataOverpacks.flatMap((overpack,index) =>
+    index < draft.rows.length || assigned.has(overpack.id) ? [{overpack,index}] : []);
+}
+
+function overpackLabel(overpack,index) {
+  const label = "Overpack #" + (index + 1);
+  return overpack.mark.trim() ? label + " · " + overpack.mark.trim() : label;
 }
 
 function paintIataLine(card,model) {
@@ -192,9 +205,10 @@ function paintIataLine(card,model) {
   card.querySelector(".iata-technical").hidden = !needsIataTechnical(record);
   card.querySelector(".iata-net-total").hidden = !line.overpack || line.unit !== "kg G";
   const assignment = card.querySelector(".iata-assignment");
-  assignment.replaceChildren(new Option("Ingen overpack",""),...draft.iataOverpacks.map(makeOverpackOption));
+  assignment.replaceChildren(new Option("Ikke i overpack",""),...availableOverpacks().map(({overpack,index}) =>
+    new Option(overpackLabel(overpack,index),overpack.id)));
   assignment.value = line.overpack;
-  card.querySelector(".iata-mark").checked = iataMarks.has(model);
+  card.querySelector(".iata-overpack-split").hidden = model.packages.every(packing => packing.overpack === line.overpack);
 }
 
 function readIataOverpacks(source) {
@@ -211,11 +225,9 @@ function readIataOverpacks(source) {
 function paintIataControls() {
   const area = document.querySelector("#iata-overpacks");
   area.replaceChildren();
-  draft.iataOverpacks.forEach((overpack,index) => {
-    const box = document.createElement("div");
-    box.className = "iata-overpack";
+  for (const {overpack,index} of availableOverpacks()) {
     const label = document.createElement("label");
-    label.textContent = "Mærkning for overpack " + (index + 1);
+    label.textContent = "Navn for Overpack #" + (index + 1);
     const input = document.createElement("input");
     input.value = overpack.mark;
     input.maxLength = 40;
@@ -223,30 +235,14 @@ function paintIataControls() {
     input.addEventListener("input", () => {
       overpack.mark = input.value;
       for (const card of rowArea.children) {
-        const picker = card.querySelector(".iata-assignment");
-        const label = makeOverpackOption(overpack,index).textContent;
-        picker.options[index + 1].textContent = label;
-        for (const extra of card.querySelectorAll('[data-package="overpack"]')) extra.options[index + 1].textContent = label;
+        const option = [...card.querySelector(".iata-assignment").options].find(item => item.value === overpack.id);
+        if (option) option.textContent = overpackLabel(overpack,index);
       }
       save();
     });
     label.append(input);
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.textContent = "Opløs overpack";
-    remove.addEventListener("click", () => {
-      for (const model of draft.rows) {
-        if (model.air.overpack === overpack.id) model.air.overpack = "";
-        for (const line of model.packages) if (line.overpack === overpack.id) line.overpack = "";
-      }
-      draft.iataOverpacks = draft.iataOverpacks.filter(item => item !== overpack);
-      paintMode();
-      save();
-    });
-    box.append(label,remove);
-    area.append(box);
-  });
-  document.querySelector("#iata-group").disabled = !iataMarks.size || draft.iataOverpacks.length >= 30;
+    area.append(label);
+  }
 }
 
 function selectCargoAircraft() {
@@ -274,16 +270,6 @@ function bindIata() {
     }
     paintPackageCards();
   };
-  document.querySelector("#iata-group").addEventListener("click", () => {
-    if (!iataMarks.size || draft.iataOverpacks.length >= 30) return;
-    const overpack = {id:transportId(),mark:""};
-    draft.iataOverpacks.push(overpack);
-    for (const model of iataMarks) model.air.overpack = overpack.id;
-    iataMarks.clear();
-    paintMode();
-    document.querySelector("#iata-overpacks .iata-overpack:last-child input").focus();
-    save();
-  });
   for (const key of ["iataEdition","iataAircraft"]) {
     document.getElementById(key).addEventListener("change", repaint);
   }
@@ -308,17 +294,17 @@ function bindIata() {
   });
   rowArea.addEventListener("change", event => {
     const {target} = event;
-    if (!target.matches(".iata-mark,.iata-assignment,.iata-entry,.iata-pi")) return;
+    if (!target.matches(".iata-assignment,.iata-entry,.iata-pi")) return;
     const card = target.closest(".goods-card");
     const model = cards.get(card);
     const line = model.air;
-    if (target.matches(".iata-mark")) {
-      if (target.checked) iataMarks.add(model);
-      else iataMarks.delete(model);
-      document.querySelector("#iata-group").disabled = !iataMarks.size || draft.iataOverpacks.length >= 30;
+    if (target.matches(".iata-assignment")) {
+      line.overpack = target.value;
+      for (const packing of model.packages) packing.overpack = target.value;
+      paintMode();
+      save();
       return;
     }
-    if (target.matches(".iata-assignment")) line.overpack = target.value;
     if (target.matches(".iata-entry")) {
       const record = iataEntries(line,byId.get(model.id)).find(entry => entry.id === target.value);
       if (record) {
