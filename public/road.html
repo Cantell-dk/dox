@@ -130,26 +130,9 @@
       </p>
       <dl class="goods-info" aria-label="Oplysninger fra ADR-tabel A" hidden></dl>
       <div class="iata-line" data-iata hidden>
-        <div class="amounts iata-amounts">
-          <span class="iata-pack-slot" hidden></span>
-          <label>Mængde pr. kolli<input data-air="quantity" type="number" min="0" step="any"></label>
-          <label>Enhed<select data-air="unit"><option value="">Vælg enhed</option><option>kg</option><option>L</option><option>kg G</option></select></label>
-          <label class="iata-net-total" hidden>Nettomængde pr. kolli (kg)<input data-air="net" type="number" min="0" step="any"></label>
-        </div>
-        <div class="columns iata-packing">
-          <label>Pakkeinstruktion<select class="iata-pi"></select></label>
-          <label>Tilknyttet overpack<select class="iata-assignment"></select></label>
-        </div>
         <label class="iata-variant" hidden>IATA-stofvariant<select class="iata-entry"></select></label>
         <p class="iata-catalog-note" role="status" hidden></p>
         <label class="iata-technical" hidden><span><svg class="language-flag" viewBox="0 0 60 36" aria-label="Engelsk" role="img"><path fill="#012169" d="M0 0h60v36H0z"/><path stroke="white" stroke-width="7" d="m0 0 60 36m0-36L0 36"/><path stroke="#c8102e" stroke-width="2.5" d="m0 0 60 36m0-36L0 36"/><path stroke="white" stroke-width="12" d="M30 0v36M0 18h60"/><path stroke="#c8102e" stroke-width="7" d="M30 0v36M0 18h60"/></svg>Teknisk betegnelse</span></label>
-        <details class="multimodal-details iata-row-details">
-          <summary>IATA-specifikke oplysninger for godslinjen</summary>
-          <div class="columns">
-            <label>Godkendelse (Authorization)<input data-air="authorization" maxlength="200" lang="en"></label>
-            <label>Supplerende kollioplysninger (engelsk)<input data-air="notes" maxlength="240" lang="en"></label>
-          </div>
-        </details>
       </div>
       <div class="columns technical" hidden>
         <label><span><svg class="language-flag" viewBox="0 0 37 28" aria-label="Dansk" role="img"><path fill="#c8102e" d="M0 0h37v28H0z"/><path stroke="white" stroke-width="4" d="M14 0v28M0 14h37"/></svg><span class="term-label">Teknisk betegnelse</span></span><input data-field="techDa" maxlength="240"></label>
@@ -177,26 +160,48 @@
       <div class="columns residues" hidden>
         <label>Resternes klasser og sekundærfarer, fx 3, 6.1, 8<input data-field="residue" maxlength="60"></label>
       </div>
-      <div class="amounts">
-        <label>Antal kolli<input data-field="count" type="number" min="1" step="1" inputmode="numeric"></label>
-        <span class="road-pack-slot" hidden></span>
-        <label>Emballage<input data-field="pack" list="packaging-single" maxlength="100" placeholder="Vælg eller indtast"></label>
-        <label><span class="amount-label">Mængde</span><input data-field="amount" type="number" min="0" step="any" inputmode="decimal"></label>
-        <label>Enhed<select data-field="unit" aria-label="Enhed"><option>kg</option><option>L</option></select></label>
-        <label class="nem" hidden>NEM (kg)<input data-field="nem" type="number" min="0" step="any" inputmode="decimal"></label>
-      </div>
-      <label class="check amount-basis" hidden><input type="checkbox" data-field="perPackage"> Angiv mængde pr. kolli</label>
-      <div class="columns adr-net" hidden></div>
-      <details class="multimodal-details" data-multimodal hidden>
-        <summary>Multimodale oplysninger for godslinjen</summary>
-        <div class="columns multimodal-line">
-          <label>Kollimærker<input data-field="marks" maxlength="150"></label>
-          <label>Bruttovægt (kg)<input data-field="gross" type="number" min="0" step="any"></label>
-          <label class="net-weight">Nettovægt (kg)<input data-field="net" type="number" min="0" step="any"></label>
-          <label>Rumfang (m³)<input data-field="volume" type="number" min="0" step="any"></label>
-          <label class="flashpoint" hidden>Flammepunkt (°C, lukket kop)<input data-field="flashpoint" type="number" step="any"></label>
+      <fieldset class="package-line primary-package">
+        <legend>Emballagelinje 1</legend>
+        <div class="iata-line" data-iata hidden>
+          <div class="amounts iata-amounts">
+            <span class="iata-pack-slot" hidden></span>
+            <label>Mængde pr. kolli<input data-air="quantity" type="number" min="0" step="any"></label>
+            <label>Enhed<select data-air="unit"><option value="">Vælg enhed</option><option>kg</option><option>L</option><option>kg G</option></select></label>
+            <label class="iata-net-total" hidden>Nettomængde pr. kolli (kg)<input data-air="net" type="number" min="0" step="any"></label>
+          </div>
+          <div class="columns iata-packing">
+            <label>Pakkeinstruktion<select class="iata-pi"></select></label>
+            <label>Tilknyttet overpack<select class="iata-assignment"></select></label>
+          </div>
+          <details class="multimodal-details iata-row-details">
+            <summary>IATA-specifikke oplysninger for godslinjen</summary>
+            <div class="columns">
+              <label>Godkendelse (Authorization)<input data-air="authorization" maxlength="200" lang="en"></label>
+              <label>Supplerende kollioplysninger (engelsk)<input data-air="notes" maxlength="240" lang="en"></label>
+            </div>
+          </details>
         </div>
-      </details>
+        <div class="amounts road-amounts">
+          <label>Antal kolli<input data-field="count" type="number" min="1" step="1" inputmode="numeric"></label>
+          <span class="road-pack-slot" hidden></span>
+          <label>Emballage<input data-field="pack" list="packaging-single" maxlength="100" placeholder="Vælg eller indtast"></label>
+          <label><span class="amount-label">Mængde</span><input data-field="amount" type="number" min="0" step="any" inputmode="decimal"></label>
+          <label>Enhed<select data-field="unit" aria-label="Enhed"><option>kg</option><option>L</option></select></label>
+          <label class="nem" hidden>NEM (kg)<input data-field="nem" type="number" min="0" step="any" inputmode="decimal"></label>
+        </div>
+        <label class="check amount-basis" hidden><input type="checkbox" data-field="perPackage"> Angiv mængde pr. kolli</label>
+        <div class="columns adr-net" hidden></div>
+        <details class="multimodal-details" data-multimodal hidden>
+          <summary>Multimodale oplysninger for godslinjen</summary>
+          <div class="columns multimodal-line">
+            <label>Kollimærker<input data-field="marks" maxlength="150"></label>
+            <label>Bruttovægt (kg)<input data-field="gross" type="number" min="0" step="any"></label>
+            <label class="net-weight">Nettovægt (kg)<input data-field="net" type="number" min="0" step="any"></label>
+            <label>Rumfang (m³)<input data-field="volume" type="number" min="0" step="any"></label>
+            <label class="flashpoint" hidden>Flammepunkt (°C, lukket kop)<input data-field="flashpoint" type="number" step="any"></label>
+          </div>
+        </details>
+      </fieldset>
       <div class="checks">
         <label class="check"><input data-field="waste" type="checkbox"> Affald</label>
         <label class="check"><input data-field="env" type="checkbox"> Miljøfarligt</label>
@@ -207,7 +212,7 @@
         <label class="check"><input data-field="together" type="checkbox"> Sammenpakket med foregående</label>
       </div>
       <div class="extra-packages"></div>
-      <div hidden><button type="button" class="quiet" data-add-package>+ Emballagelinje</button></div>
+      <div hidden><button type="button" class="package-icon" data-add-package aria-label="Tilføj emballagelinje" title="Tilføj emballagelinje">+</button></div>
     </article>
   </template>
   <template id="package-template">
@@ -233,7 +238,7 @@
         <label class="package-net">Nettovægt i alt (kg)<input data-package="net" type="number" min="0" step="any"></label>
         <label>Rumfang i alt (m³)<input data-package="volume" type="number" min="0" step="any"></label>
       </div>
-      <button type="button" class="quiet" data-remove-package>Fjern emballagelinje</button>
+      <button type="button" class="package-icon" data-remove-package aria-label="Fjern emballagelinje" title="Fjern emballagelinje"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>
     </fieldset>
   </template>
   <datalist id="packaging-single"></datalist>
