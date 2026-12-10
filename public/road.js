@@ -349,6 +349,16 @@ function liquidClassification(model) {
   return liquid === solid ? null : liquid;
 }
 
+function allowsAdrLitres(model) {
+  const row = byId.get(model.id);
+  if (!row) return true;
+  // Preserve the existing unit choices for gases and articles without a known solid state.
+  const code = row.c["3b"] || "";
+  const otherArticle = (row.cl === "3" && code === "F3") || (row.cl === "8" && code === "CT3") ||
+    (row.cl === "9" && ["M5","M8"].includes(code));
+  return row.cl === "2" || otherArticle || liquidClassification(model) !== false;
+}
+
 function allowsSeaLitres(model) {
   return liquidClassification(model) ?? model.seaLiquid;
 }
@@ -381,9 +391,12 @@ function clearIataQuantityOverride(model,packing,unit) {
   else if (packing !== model && packing.unit === unit) packing.airAmount = "";
 }
 
-function switchRoadUnit(packing,unitKey,unit) {
+function switchRoadUnit(packing,unitKey,unit,litresAllowed = true) {
   const key = unit === "L" ? "litres" : "net";
-  if (packing[unitKey] !== unit && Object.hasOwn(packing.seaValues,key)) packing.amount = packing.seaValues[key];
+  if (packing[unitKey] !== unit) {
+    if (Object.hasOwn(packing.seaValues,key)) packing.amount = packing.seaValues[key];
+    else if (!litresAllowed && packing[unitKey] === "L") packing.amount = "";
+  }
   packing[unitKey] = unit;
 }
 
@@ -460,12 +473,19 @@ function documentLines() {
   });
 }
 
-function paintRoadUnit(select,unit,perPackage,totalOnly = false) {
-  select.replaceChildren(...["kg","L"].flatMap(symbol => totalOnly ? [new Option(symbol,symbol)] : [
+function paintRoadUnit(select,unit,perPackage,totalOnly = false,litresAllowed = true) {
+  const units = litresAllowed ? ["kg","L"] : ["kg"];
+  const options = units.flatMap(symbol => totalOnly ? [new Option(symbol,symbol)] : [
     new Option(symbol + " pr. kolli",symbol + ":per"),
     new Option(symbol + " i alt",symbol)
-  ]));
-  select.value = unit + (perPackage && !totalOnly ? ":per" : "");
+  ]);
+  if (!units.includes(unit)) {
+    const placeholder = new Option("Vælg enhed i kg","");
+    placeholder.disabled = true;
+    options.unshift(placeholder);
+  }
+  select.replaceChildren(...options);
+  select.value = units.includes(unit) ? unit + (perPackage && !totalOnly ? ":per" : "") : "";
 }
 
 function setAmountBasis(packing,perPackage) {
@@ -492,6 +512,7 @@ function paintPackageControls(card,model) {
   const index = draft.rows.indexOf(model);
   const packedTogether = model.together || draft.rows[index + 1]?.together;
   const canAdd = air || (!model.bulk && !packedTogether);
+  const litresAllowed = mode !== "adr" || allowsAdrLitres(model);
   const liquid = liquidClassification(model);
   const liquidChoice = card.querySelector(".sea-liquid-choice");
   liquidChoice.hidden = mode !== "multimodal" || liquid !== null;
@@ -521,7 +542,7 @@ function paintPackageControls(card,model) {
   paintNem(card,model);
   card.querySelector(".amount-label").textContent = tank ? "Mængde i tank/bulk" : "Mængde";
   card.querySelector(".package-quantity-heading").textContent = air ? "Mængde pr. kolli" : "Mængde";
-  paintRoadUnit(card.querySelector('[data-field="unit"]'),model.unit,model.perPackage,tank || model.together);
+  paintRoadUnit(card.querySelector('[data-field="unit"]'),model.unit,model.perPackage,tank || model.together,litresAllowed);
   for (const field of ["bulk","together"]) {
     const input = card.querySelector(`[data-field="${field}"]`);
     const locked = !air && (model.packages.length > 0 ||
@@ -566,7 +587,7 @@ function paintPackageControls(card,model) {
       const key = input.dataset.package;
       input.value = key === "amount" && air ? iataPackageAmount(model,line,line.airAmount,line.unit) : line[key];
     }
-    if (!air) paintRoadUnit(unit,line.roadUnit,line.perPackage);
+    if (!air) paintRoadUnit(unit,line.roadUnit,line.perPackage,false,litresAllowed);
     paintLineNem();
     const grid = group.querySelector(".package-grid");
     if (mode === "multimodal") {
@@ -587,7 +608,7 @@ function paintPackageControls(card,model) {
         line.airAmount = storeIataPackageAmount(model,line,event.target.value,line.unit);
       } else if (storageKey === "roadUnit") {
         const [unit,basis] = event.target.value.split(":");
-        switchRoadUnit(line,"roadUnit",unit);
+        switchRoadUnit(line,"roadUnit",unit,litresAllowed);
         setAmountBasis(line,basis === "per");
         field("amount").value = line.amount;
         paintNem(card,model);
@@ -871,7 +892,7 @@ rowArea.addEventListener("input", event => {
   } else if (input.dataset.field) {
     if (input.dataset.field === "unit") {
       const [unit,basis] = input.value.split(":");
-      switchRoadUnit(model,"unit",unit);
+      switchRoadUnit(model,"unit",unit,mode !== "adr" || allowsAdrLitres(model));
       setAmountBasis(model,basis === "per");
       paintNem(card,model);
       card.querySelector('[data-field="amount"]').value = model.amount;
@@ -1298,6 +1319,9 @@ function validate() {
     }
     if (mode === "multimodal" && Object.values(model.sea).some(value => Number(value) < 0)) {
       throw new Error(prefix + "Mængde og vægt må ikke være negative.");
+    }
+    if (mode === "adr" && model.unit === "L" && positive(model.amount) && !allowsAdrLitres(draft.rows[model.goodsIndex])) {
+      throw new Error(prefix + "Angiv mængden i kg for den valgte stofpost.");
     }
     const quantities = mode === "multimodal" ? [model.sea.litres,model.sea.net] : [model.amount];
     if (!model.empty && row.un !== "3509" && !quantities.some(positive)) throw new Error(prefix + "Indtast en positiv mængde.");
