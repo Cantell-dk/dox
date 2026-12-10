@@ -169,6 +169,9 @@ dialog::backdrop {background:#293547b5}
   min-width:0;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .package-has-nem .package-table {--package-columns:minmax(5rem,1fr) minmax(0,3fr) minmax(7rem,1.4fr) minmax(7.5rem,1fr) minmax(5rem,1fr) 2rem}
 .is-iata .package-table {--package-columns:minmax(5rem,1fr) minmax(0,2fr) minmax(7rem,1.3fr) minmax(4.5rem,.75fr) minmax(7rem,1.4fr) 2rem}
+.is-multimodal .package-table {--package-columns:minmax(3.75rem,.8fr) minmax(0,2.4fr) minmax(4.5rem,1fr) minmax(7.5rem,1.3fr) minmax(6rem,1.2fr) 2rem}
+.is-multimodal .package-has-nem .package-table {--package-columns:minmax(3.75rem,.8fr) minmax(0,2.4fr) minmax(4.5rem,1fr) minmax(7.5rem,1.3fr) minmax(6rem,1.2fr) minmax(5rem,1fr) 2rem}
+.multimodal-line .package-field-label {position:static;width:auto;height:auto;clip-path:none;white-space:normal}
 .package-grid {display:grid;grid-template-columns:var(--package-columns);gap:8px;align-items:start}
 .package-header {background:#e8edf3;padding:8px 10px;font-size:.83rem;font-weight:650}
 .package-line {padding:6px 10px;min-width:0}

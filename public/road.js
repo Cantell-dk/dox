@@ -366,10 +366,13 @@ function paintPackageControls(card,model) {
   const tankAmounts = card.querySelector(".tank-amounts");
   tankAmounts.hidden = !tank;
   card.querySelector(".package-table").hidden = tank;
+  const grossLabel = card.querySelector('[data-field="gross"]').closest("label");
   const quantityLabels = ["amount","unit","nem"].map(field =>
     card.querySelector(`[data-field="${field}"]`).closest("label"));
   if (tank) tankAmounts.append(...quantityLabels);
   else card.querySelector(".road-quantity-slot").after(...quantityLabels);
+  if (tank) card.querySelector(".tank-gross-slot").after(grossLabel);
+  else quantityLabels[1].after(grossLabel);
   const hasNem = !air && row?.cl === "1";
   card.classList.toggle("package-has-nem",hasNem);
   card.querySelector(".package-nem-heading").hidden = !hasNem;
@@ -395,6 +398,7 @@ function paintPackageControls(card,model) {
     group.querySelector(".package-air").hidden = !air;
     group.querySelector(".package-pi").hidden = !air;
     group.querySelector(".package-sea").hidden = mode !== "multimodal";
+    group.querySelector(".package-gross").hidden = mode !== "multimodal";
     group.querySelector(".package-sea").open = openDetails.has(packageIndex);
     group.querySelector(".package-nem").hidden = air || row?.cl !== "1";
     const netLabel = group.querySelector(".package-net");
@@ -534,6 +538,7 @@ function paintMode() {
   for (const field of document.querySelectorAll("[data-iata]")) field.hidden = !air;
   if (air) ensureIataOverpacks();
   const multimodal = mode === "multimodal";
+  document.body.classList.toggle("is-multimodal",multimodal);
   for (const field of document.querySelectorAll("[data-multimodal]")) field.hidden = !multimodal;
   let seeded = false;
   for (const card of rowArea.children) {
