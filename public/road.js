@@ -61,7 +61,7 @@ const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",seaValues:{
   option:"",overpack:"",airNet:"",authorization:"",notes:""});
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"",nemPerPackage:false, techDa:"", techEn:"", firework:"",
   hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
-  standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaValues:{},packages:[],air:iataLine()});
+  standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
 const initialDoc = () => ({transportId:transportId(),iataTransportId:transportId(),iataOverpacks:[],sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
@@ -318,6 +318,41 @@ function scaleSeaQuantity(value,factor) {
   return value && Number.isFinite(result) ? String(Number(result.toPrecision(14))) : "";
 }
 
+const liquidCodes = {
+  "4.2": /^(?:S[13]|ST[13]|SC[13])$/,
+  "4.3": /^(?:W1|WF1|WT1|WC1|WFC)$/,
+  "5.1": /^(?:O1|OT1|OC1)$/,
+  "6.1": /^(?:T[146]|TF[12]|TC[13]|TO1|TW1|TFW)$/,
+  "8": /^(?:C[13579]|CT1|CF1|CO1|CW1|CS1|COT|CFT)$/,
+  "9": /^M[269]$/
+};
+const nonLiquidCodes = {
+  "4.1": /^(?:F[134]|D|DT|FT[12]|FC[12]|FO)$/,
+  "4.2": /^(?:S[246]|ST[24]|SC[24]|SO|SW2)$/,
+  "4.3": /^(?:W[23]|WF2|WT2|WC2|WS|WO)$/,
+  "5.1": /^(?:O[23]|OT2|OC2|OS|OW|OF)$/,
+  "6.1": /^(?:T[2579]|T10|TF[34]|TC[245]|TO2|TW2|TS)$/,
+  "8": /^(?:C[2468]|C1[01]|CT[23]|CF2|CO2|CW2|CS2)$/,
+  "9": /^(?:M[134578]|M10)$/
+};
+
+function liquidClassification(model) {
+  const row = byId.get(model.id);
+  if (!row) return false;
+  const code = row.c["3b"] || "";
+  if (row.cl === "1" || row.cl === "2" || (row.cl === "3" && code === "F3")) return false;
+  if (row.cl === "3" || (row.cl === "4.1" && code === "F2") || liquidCodes[row.cl]?.test(code)) return true;
+  if (nonLiquidCodes[row.cl]?.test(code)) return false;
+  const name = row.names[model.name]?.[1] || "";
+  const liquid = /\b(?:LIQUID|MOLTEN|SOLUTION)\b/i.test(name);
+  const solid = /\bSOLID\b/i.test(name);
+  return liquid === solid ? null : liquid;
+}
+
+function allowsSeaLitres(model) {
+  return liquidClassification(model) ?? model.seaLiquid;
+}
+
 function seaQuantities(model,packing,total = false) {
   const unit = packing === model ? model.unit : packing.roadUnit;
   const per = packing.perPackage && !model.bulk && !model.together;
@@ -330,13 +365,26 @@ function seaQuantities(model,packing,total = false) {
     net:legacyNet ? fromTotal(legacyNet) : unit === "kg" ? fromBasis(packing.amount) : "",
     gross:fromTotal(packing.gross)
   };
-  return Object.fromEntries(seaFields.map(key => [key,
+  const values = Object.fromEntries(seaFields.map(key => [key,
     !model.bulk && Object.hasOwn(packing.seaValues,key) ? fromBasis(packing.seaValues[key]) : defaults[key]]));
+  if (!allowsSeaLitres(model)) values.litres = "";
+  return values;
 }
 
 function readSeaValues(source) {
   return Object.fromEntries(seaFields.filter(key => typeof source?.[key] === "string")
     .map(key => [key,source[key].slice(0,40)]));
+}
+
+function clearIataQuantityOverride(model,packing,unit) {
+  if (packing === model && model.air.unit === unit) model.air.quantity = "";
+  else if (packing !== model && packing.unit === unit) packing.airAmount = "";
+}
+
+function switchRoadUnit(packing,unitKey,unit) {
+  const key = unit === "L" ? "litres" : "net";
+  if (packing[unitKey] !== unit && Object.hasOwn(packing.seaValues,key)) packing.amount = packing.seaValues[key];
+  packing[unitKey] = unit;
 }
 
 function syncSeaAmount(packing,unit) {
@@ -350,6 +398,7 @@ function paintSeaQuantities(grid,model,packing,editing) {
   for (const control of controls) {
     if (control === editing) continue;
     const key = control.dataset.sea;
+    if (key === "litres") control.disabled = !allowsSeaLitres(model);
     control.value = key === "basis" ? (packing.perPackage ? "per" : "total") : values[key];
   }
   const basis = grid.querySelector('[data-sea="basis"]');
@@ -370,6 +419,7 @@ function bindSeaQuantities(grid,card,model,packing) {
       packing.seaValues[key] = event.target.value;
       const unitKey = packing === model ? "unit" : "roadUnit";
       const enteredUnit = key === "litres" ? "L" : "kg";
+      if (key !== "gross") clearIataQuantityOverride(model,packing,enteredUnit);
       if (key !== "gross" && (packing[unitKey] === enteredUnit || (!packing.amount && event.target.value))) {
         packing[unitKey] = enteredUnit;
         packing.amount = event.target.value;
@@ -442,6 +492,10 @@ function paintPackageControls(card,model) {
   const index = draft.rows.indexOf(model);
   const packedTogether = model.together || draft.rows[index + 1]?.together;
   const canAdd = air || (!model.bulk && !packedTogether);
+  const liquid = liquidClassification(model);
+  const liquidChoice = card.querySelector(".sea-liquid-choice");
+  liquidChoice.hidden = mode !== "multimodal" || liquid !== null;
+  card.classList.toggle("sea-without-litres",!(liquid ?? model.seaLiquid));
   paintNetLocation(card,model);
   const add = card.querySelector("[data-add-package]");
   add.parentElement.hidden = !canAdd;
@@ -533,7 +587,7 @@ function paintPackageControls(card,model) {
         line.airAmount = storeIataPackageAmount(model,line,event.target.value,line.unit);
       } else if (storageKey === "roadUnit") {
         const [unit,basis] = event.target.value.split(":");
-        line.roadUnit = unit;
+        switchRoadUnit(line,"roadUnit",unit);
         setAmountBasis(line,basis === "per");
         field("amount").value = line.amount;
         paintNem(card,model);
@@ -541,9 +595,16 @@ function paintPackageControls(card,model) {
       } else {
         line[storageKey] = event.target.value;
       }
-      if (key === "amount") syncSeaAmount(line,line.roadUnit);
+      if (key === "amount" && !air) {
+        syncSeaAmount(line,line.roadUnit);
+        clearIataQuantityOverride(model,line,line.roadUnit);
+      }
       if (key === "nem") line.nemPerPackage = line.perPackage;
       if (key === "count") {
+        if (air && line.airAmount && !line.perPackage && positive(line.count)) {
+          line.airAmount = storeIataPackageAmount(model,line,line.airAmount,line.unit);
+          field("amount").value = iataPackageAmount(model,line,line.airAmount,line.unit);
+        }
         paintPack();
         paintLineNem();
         if (mode === "multimodal") paintSeaQuantities(grid,model,line);
@@ -689,7 +750,11 @@ function select(card, row, nameIndex, product) {
 }
 
 function applyRoadSelection(card,model,row,nameIndex,product) {
-  if (model.id !== row.id) model.emptyTransport = "";
+  if (card.dataset.selectedId !== row.id || model.name !== nameIndex) {
+    model.emptyTransport = "";
+    model.seaLiquid = false;
+    card.querySelector('[data-field="seaLiquid"]').checked = false;
+  }
   card.querySelector('[data-field="emptyTransport"]').value = model.emptyTransport;
   const productChanged = card.dataset.productId !== (product?.id || "");
   if (card.dataset.selectedId !== row.id || productChanged) {
@@ -806,7 +871,7 @@ rowArea.addEventListener("input", event => {
   } else if (input.dataset.field) {
     if (input.dataset.field === "unit") {
       const [unit,basis] = input.value.split(":");
-      model.unit = unit;
+      switchRoadUnit(model,"unit",unit);
       setAmountBasis(model,basis === "per");
       paintNem(card,model);
       card.querySelector('[data-field="amount"]').value = model.amount;
@@ -816,7 +881,7 @@ rowArea.addEventListener("input", event => {
     if (input.dataset.field === "count") {
       paintPackaging(card,model);
       if (mode === "iata") {
-        if (model.air.quantity && !model.amount && positive(model.count)) {
+        if (model.air.quantity && positive(model.count)) {
           model.air.quantity = storeIataPackageAmount(model,model,model.air.quantity,model.air.unit);
           card.querySelector('[data-field="amount"]').value = model.amount;
           paintRoadUnit(card.querySelector('[data-field="unit"]'),model.unit,model.perPackage);
@@ -824,7 +889,10 @@ rowArea.addEventListener("input", event => {
         paintIataLine(card,model);
       }
     }
-    if (input.dataset.field === "amount" && !model.bulk) syncSeaAmount(model,model.unit);
+    if (input.dataset.field === "amount" && !model.bulk) {
+      syncSeaAmount(model,model.unit);
+      clearIataQuantityOverride(model,model,model.unit);
+    }
     if (input.dataset.field === "net") model.standardNet = "";
     if (input.dataset.field === "gross") model.standardGross = "";
     if (input.dataset.field === "nem") {
@@ -849,7 +917,7 @@ rowArea.addEventListener("input", event => {
     setAmountBasis(model,false);
     card.querySelector('[data-field="amount"]').value = model.amount;
   }
-  if (input.matches(".search") || ["bulk","together"].includes(input.dataset.field)) paintPackageCards();
+  if (input.matches(".search") || ["bulk","together","seaLiquid"].includes(input.dataset.field)) paintPackageCards();
   if (input.matches(".search,[data-field]")) save();
 });
 rowArea.addEventListener("change", event => {
@@ -1404,7 +1472,8 @@ function makeMultimodalPdf() {
         model.battery376 && draft.carriageClause && ("Carriage in accordance with special provision 376" +
           (model.batteryCategory === "0" ? " · Transport category 0" : ""))].filter(Boolean).join(" · ");
       const {litres,net,gross} = model.sea;
-      const quantity = [litres && litres + " L",net && net + " kg"].filter(Boolean).join("\n");
+      const quantity = net ? net + " kg" + (litres ? "\n(" + litres + " L)" : "") :
+        litres ? litres + " L" : "";
       return `<tr><td class="lines">${escapeHtml(model.marks)}</td>
         <td>${escapeHtml(packaging)}<br><strong>${escapeHtml(description)}</strong>
         ${hazard ? "<br>" + escapeHtml(hazard) : ""}</td>
