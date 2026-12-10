@@ -117,3 +117,21 @@ Tilslut Cantells licenserede Section 4.2-data ved at montere en JSON-fil uden fo
   ]
 }
 ```
+
+Cantells arbejdsdatasæt `iata.json` (schema 1.0) kan også monteres via samme variabel. Udgaven
+læses fra filens versionsfelt. Kun regulative hovedfelter indlæses. UPS-data bruges hverken til
+pakkeinstruktioner eller mængdegrænser. Instruktioner med manglende eller ukendte mængdegrænser
+kan ikke vælges. Feltet til teknisk betegnelse følger en eksplicit markering eller en stjerne
+for den samme stofpost, herunder den tilsvarende historiske kilde i arbejdsdatasættet.
+Arbejdsdatasættet og demonstrationsposterne vises med en markering om manglende verifikation.
+For et kontrolleret, normaliseret katalog kan `verifiedAgainstDgr: true` angives pr. variant
+eller for hele udgaven efter kontrol mod IATA DGR Section 4.2 og relevante addenda.
+
+Antal kolli, emballage og emballagegruppe deles gennem den valgte stofvariant. IATA kan bruge
+mængden pr. kolli fra ADR og Multimodal, når enhederne stemmer overens. En samlet mængde
+omregnes ud fra antal kolli. Mængder med anden enhed, fx kg G, samt IATA-mængder fra ældre
+kladder kan ligge separat. Tjek den viste mængde ved skift af pakkeinstruktion.
+
+Kør regressionstests med `python -m unittest discover -s tests -v`. Med Playwright og Chromium
+installeret tilføjer `CANTELL_BROWSER_TESTS=1` en browsertest, der skifter mellem alle tre
+dokumenttyper og gennemser PDF'erne. Brug eventuelt `CANTELL_CHROMIUM_PATH` til en lokal Chromium.
