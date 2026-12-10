@@ -310,12 +310,11 @@ function paintPackageControls(card,model) {
   const row = byId.get(model.id);
   const index = draft.rows.indexOf(model);
   const packedTogether = model.together || draft.rows[index + 1]?.together;
-  const eligible = air ? Boolean(iataRecord(model.air,row) && !model.air.search) :
-    Boolean(row && !model.bulk && !packedTogether);
+  const canAdd = air || (!model.bulk && !packedTogether);
   const add = card.querySelector("[data-add-package]");
-  add.parentElement.hidden = !eligible;
+  add.parentElement.hidden = !canAdd;
   add.disabled = lineCount() >= maxLines;
-  card.querySelector(".amount-basis").hidden = air || !eligible;
+  card.querySelector(".amount-basis").hidden = air || !canAdd || !row;
   card.querySelector(".amount-label").textContent = model.perPackage && !model.bulk && !model.together ?
     "Mængde pr. kolli" : "Mængde";
   for (const field of ["bulk","together"]) {
