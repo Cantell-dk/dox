@@ -19,6 +19,38 @@ import server
 
 
 class PortalTest(unittest.TestCase):
+    def test_addressless_document_numbers(self):
+        admin = self.browser()
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        document = {
+            "id": secrets.token_hex(16), "name": None, "mode": "adr",
+            "snapshot": json.dumps({"sender": " \n ", "recipient": ""}),
+            "pdf": base64.b64encode(b"%PDF-1.4\n%%EOF\n").decode(),
+        }
+
+        def save(data, expected_name):
+            status, body, _ = self.fetch(admin, "/api/documents", data)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["name"], expected_name)
+
+        save(document, "Dokument #1.pdf")
+        named = {**document, "snapshot": json.dumps({"sender": "Afsender", "recipient": ""})}
+        self.assertEqual(self.fetch(admin, "/api/documents", named)[0], 400)
+        save({**named, "name": "Afsender.pdf"}, "Afsender.pdf")
+        save(document, "Dokument #1.pdf")
+        second = {**document, "id": secrets.token_hex(16), "mode": "iata"}
+        save(second, "Dokument #2.pdf")
+
+        self.assertEqual(self.fetch(admin, "/api/documents/delete", {"id": second["id"]})[0], 200)
+        third = {**document, "id": secrets.token_hex(16), "mode": "multimodal"}
+        save(third, "Dokument #3.pdf")
+        history = json.loads(self.fetch(admin, "/api/documents")[1])["documents"]
+        names = {entry["id"]: entry["name"] for entry in history}
+        self.assertEqual(names[document["id"]], "Dokument #1.pdf")
+        self.assertEqual(names[third["id"]], "Dokument #3.pdf")
+        for entry in (document, third):
+            self.assertEqual(self.fetch(admin, "/api/documents/delete", {"id": entry["id"]})[0], 200)
+
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory()

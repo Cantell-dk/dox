@@ -193,7 +193,6 @@ dialog::backdrop {background:#293547b5}
   .package-field-label {position:static;width:auto;height:auto;clip-path:none;white-space:normal}
   .tank-amounts {grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
 }
-#reset-modal {position:fixed;inset:auto 0;margin:0 auto;transform:translateY(-50%)}
 
 .package-icon {display:inline-grid;place-items:center;min-height:32px;width:32px;padding:0;line-height:1;border:1px solid currentColor;border-radius:6px;background:#fff;cursor:pointer}
 .package-icon[data-add-package] {color:#237148;font-size:1.35rem}

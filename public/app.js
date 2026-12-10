@@ -158,9 +158,11 @@ function shell(content, editor = false) {
 }
 
 function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
+  const numbered = onDownload && name === null;
   openModal("Gennemse transportdokument", `
     <div class="modal-actions preview-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
-    <a class="button" download="${clean(name)}">${onDownload ? "Download og gem" : "Download kopi"}</a></div>
+    ${numbered ? '<button type="button" class="button" id="save-numbered-pdf">Download og gem</button>' :
+      `<a class="button" download="${clean(name)}">${onDownload ? "Download og gem" : "Download kopi"}</a>`}</div>
     ${pages.length ? '<div class="pdf-preview-pages" aria-label="Forhåndsvisning af PDF"></div>' :
       '<iframe title="Forhåndsvisning af PDF"></iframe>'}`, true);
   displayUrl = URL.createObjectURL(blob);
@@ -175,6 +177,26 @@ function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
     });
   } else modal.querySelector("iframe").src = previewUrl || displayUrl;
   modal.querySelector("#open-pdf").href = previewUrl || displayUrl;
+  if (numbered) {
+    const button = modal.querySelector("#save-numbered-pdf");
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const savedName = await onDownload();
+        if (!savedName) return;
+        const link = document.createElement("a");
+        link.download = savedName;
+        link.href = URL.createObjectURL(blob);
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    return;
+  }
   const download = modal.querySelector("[download]");
   download.href = displayUrl;
   if (onDownload) download.addEventListener("click", onDownload);
@@ -400,20 +422,39 @@ function editor() {
       <button type="button" class="button secondary small" data-editor-action="reset" disabled>Ryd indhold</button>
       <button type="button" class="button secondary small" data-editor-action="add" disabled>+ Tilføj godslinje</button>
       <button type="button" class="button small" data-editor-action="pdf" disabled>Gennemse PDF</button>
-    </div>`, true);
+    </div>
+    <dialog id="reset-modal" aria-labelledby="reset-title" aria-describedby="reset-description">
+      <form method="dialog">
+        <h2 id="reset-title">Ryd indholdet</h2>
+        <p id="reset-description">En ny kladde åbnes med dine gemte standardoplysninger. Adressebogen bevares.</p>
+        <div class="modal-actions">
+          <button type="submit" class="button secondary" value="cancel" autofocus>Annuller</button>
+          <button type="submit" class="button" value="reset">Ryd indhold</button>
+        </div>
+      </form>
+    </dialog>`, true);
 
   const frame = document.querySelector("#editor");
+  const resetDialog = document.querySelector("#reset-modal");
   const status = document.querySelector("#save-status");
   const modeControl = document.querySelector("#document-mode");
   const actions = document.querySelector(".floating-document-actions");
   const actionButtons = Object.fromEntries([...actions.querySelectorAll("button")].map(button => [button.dataset.editorAction,button]));
   const editorStatus = actions.querySelector(".floating-editor-status");
+  function confirmReset() {
+    if (resetDialog.open) return;
+    resetDialog.returnValue = "";
+    resetDialog.showModal();
+  }
+  resetDialog.addEventListener("close", () => {
+    if (resetDialog.returnValue === "reset") {
+      frame.contentWindow.postMessage({type:"cantell:editor-action",action:"reset"},"*");
+    }
+  });
   actions.addEventListener("click", event => {
     const action = event.target.closest("button")?.dataset.editorAction;
-    if (action) {
-      const resetTop = innerHeight / 2 - frame.getBoundingClientRect().top;
-      frame.contentWindow.postMessage({type:"cantell:editor-action",action,resetTop},"*");
-    }
+    if (action === "reset") confirmReset();
+    else if (action) frame.contentWindow.postMessage({type:"cantell:editor-action",action},"*");
   });
   function paintMode() {
     document.querySelector("#adr-lookup").hidden = mode !== "adr";
@@ -503,8 +544,8 @@ function editor() {
       actionButtons.reset.disabled = false;
       actionButtons.add.disabled = !message.canAdd;
       actionButtons.pdf.disabled = !message.canPreview;
-    } else if (message.type === "cantell:reset-closed") {
-      if (getComputedStyle(actions).display !== "none") actionButtons.reset.focus({preventScroll:true});
+    } else if (message.type === "cantell:confirm-reset") {
+      confirmReset();
     } else if (message.type === "cantell:editor-status" && typeof message.text === "string") {
       editorStatus.textContent = message.text;
       editorStatus.classList.toggle("error",Boolean(message.error));
@@ -534,7 +575,7 @@ function editor() {
         renderer.remove();
         renderRequest = undefined;
       };
-      renderRequest = {name:String(message.name || "Transportdokument.pdf").slice(0,200),
+      renderRequest = {name:message.name === null ? null : String(message.name || "Transportdokument.pdf").slice(0,200),
         renderer,id,finish,transportId:message.transportId,snapshot:message.snapshot,mode:message.design === "road" ? "adr" : message.design,timer:setTimeout(() => finish("PDF’en blev ikke oprettet inden for tidsgrænsen."),25000)};
       renderer.addEventListener("load", () => {
         renderer.contentWindow.postMessage({type:"cantell:render",id,html:message.html,design:message.design},location.origin);
@@ -560,12 +601,14 @@ function editor() {
     previewPdf(message.blob, job.name, undefined, () => {
       const queued = (historySave || Promise.resolve()).then(async () => {
         if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
-        await api("/api/documents", {id:job.transportId,generationId:job.id,name:job.name,mode:job.mode,
+        const result = await api("/api/documents", {id:job.transportId,generationId:job.id,name:job.name,mode:job.mode,
           snapshot:job.snapshot,pdf:await readPdf(message.blob)});
         notify("Transportdokumentet er gemt i historikken.");
+        return result.name;
       }).catch(error => notify("Historikken kunne ikke gemmes. " + error.message))
         .finally(() => {if (historySave === queued) historySave = undefined;});
       historySave = queued;
+      return queued;
     }, pages);
     job.finish();
   });
