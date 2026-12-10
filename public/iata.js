@@ -129,10 +129,10 @@ function refreshIataSelection(card,model) {
 
 function paintIataLookup(card,model,restoreInput = false) {
   const line = model.air;
-  const record = iataRecord(line);
+  const row = byId.get(model.id);
+  const record = iataRecord(line,row);
   const number = airNumber(line.number);
   const name = record ? iataLabel(record) : "";
-  const row = byId.get(model.id);
   const label = row?.names[model.name] ? model.productName ?
     productLabel(model.productName,row.un) : optionText(row,model.name) :
     line.label || [number,name].filter(Boolean).join(" ");
@@ -143,8 +143,9 @@ function paintIataLookup(card,model,restoreInput = false) {
   search.placeholder = source === "products" ? "Søg på produktnavn" : "Fx 1088 eller aerosoler";
   if (restoreInput) search.value = line.search || label;
   const selection = card.querySelector(".selection-heading");
-  selection.hidden = !label || Boolean(line.search);
-  selection.querySelector(".selection").textContent = label;
+  selection.hidden = !record || Boolean(line.search);
+  selection.querySelector(".selection").textContent = record ?
+    [record.number + " " + iataName(record).toUpperCase(),record.hazard,record.group].filter(Boolean).join(" · ") : "";
   card.querySelector(".goods-info-toggle").hidden = true;
   card.querySelector(".goods-info").hidden = true;
 }
@@ -176,22 +177,12 @@ function paintIataLine(card,model) {
     ...entries.map(entry => new Option(iataLabel(entry),entry.id)));
   picker.value = record?.id || "";
   picker.closest("label").hidden = Boolean(record) || !entries.length;
-  const shippingName = card.querySelector(".iata-shipping-name");
-  shippingName.hidden = !record;
-  shippingName.textContent = record ? "IATA · " + iataName(record) +
-    (record.group ? " · Emballagegruppe " + record.group : "") : "";
+  if (mode === "iata") paintIataLookup(card,model);
   const note = card.querySelector(".iata-catalog-note");
-  const verified = record?.verifiedAgainstDgr ?? boot.iata.verifiedAgainstDgr;
-  if (record && verified !== true) {
-    note.hidden = false;
-    note.textContent = "Stofdata for DGR " + draft.iataEdition +
-      " er ikke verificeret mod den gældende IATA DGR.";
-  } else {
-    note.hidden = !line.number || Boolean(record) || Boolean(entries.length);
-    note.textContent = "Der er ingen IATA-katalogpost for " + airNumber(line.number) +
-      (row?.un && row.c["4"] ? " med emballagegruppe " + row.c["4"] : "") +
-      " i det tilsluttede opslag for den valgte DGR-udgave.";
-  }
+  note.hidden = !line.number || Boolean(record) || Boolean(entries.length);
+  note.textContent = "Der er ingen IATA-katalogpost for " + airNumber(line.number) +
+    (row?.un && row.c["4"] ? " med emballagegruppe " + row.c["4"] : "") +
+    " i det tilsluttede opslag for den valgte DGR-udgave.";
   const pi = card.querySelector(".iata-pi");
   pi.replaceChildren(new Option(record && !record.options.length ? (record.allForbidden ? "Forbudt for passager- og fragtfly" : "Ingen pakkeinstruktion angivet") : "Vælg pakkeinstruktion",""),
     ...(record?.options || []).map(([type,instruction,limit,unit,limitText]) =>
