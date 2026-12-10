@@ -291,10 +291,10 @@ function documentLines() {
   return draft.rows.flatMap((model,index) => {
     const label = "Godslinje " + (index + 1);
     const total = (amount,count) => weightText(Number(amount) * Number(count));
-    const first = {...model,lineLabel:label,
+    const first = {...model,lineLabel:label,goodsIndex:index,
       amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
     return [first,...model.packages.map((line,packageIndex) => ({
-      ...model, count:line.count, pack:line.pack, amount:total(line.amount,line.count),
+      ...model, goodsIndex:index, count:line.count, pack:line.pack, amount:total(line.amount,line.count),
       unit:line.roadUnit, nem:line.nem, gross:line.gross, volume:line.volume, marks:line.marks, net:line.net,
       bulk:false, together:false, lineLabel:label + " · Emballagelinje " + (packageIndex + 2),
       air:{...model.air,quantity:line.airAmount,unit:line.unit,option:line.option,overpack:line.overpack,
@@ -555,7 +555,7 @@ function searchGoods(input, card, model, selectedId) {
     const index = product.nameIndex ?? 0;
     return row?.names[index] ? [{product,row,index,label:productLabel(product.name,row.un),
       text:searchFold(product.name + " UN " + row.un)}] : [];
-  }) : mode === "iata" ? iataSearchOptions() : options;
+  }) : options;
   const matches = available.filter(option => (!selectedId || option.row.id === selectedId)
     && words.every(word => option.text.includes(word))).slice(0, productSearch && boot.police ? 60 : 30);
   for (const option of matches) {
@@ -563,8 +563,7 @@ function searchGoods(input, card, model, selectedId) {
     button.type = "button";
     button.textContent = option.label;
     button.addEventListener("click", () => {
-      if (option.record) chooseIataRecord(card,model,option.record);
-      else select(card,option.row,option.index,option.product);
+      select(card,option.row,option.index,option.product);
       input.focus();
     });
     list.append(button);
@@ -573,7 +572,6 @@ function searchGoods(input, card, model, selectedId) {
     const no = document.createElement("p");
     no.className = "no-result";
     no.textContent = productSearch ? "Ingen produkter fundet. Tilføj produkter under Produktliste." :
-      mode === "iata" ? "Ingen match i det tilsluttede IATA-opslag for DGR " + draft.iataEdition + "." :
       "Ingen valgbare poster. Kontrollér UN-nummeret i stoflisten.";
     list.append(no);
   }

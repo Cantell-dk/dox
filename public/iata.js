@@ -29,13 +29,6 @@ const iataName = record => record.name.replace(/[*∗★]\s*$/, "").trim();
 const needsIataTechnical = record => Boolean(record && (record.technicalRequired || /[*∗★]\s*$/.test(record.name)));
 const iataLabel = record => [record.nameDa || iataName(record),record.hazard,record.group,record.qualifier].filter(Boolean).join(" · ");
 
-function iataSearchOptions() {
-  return currentIataEntries().map(record => ({
-    record, label:record.number + " " + iataLabel(record),
-    text:searchFold([record.number,record.nameDa,record.name,record.group,record.qualifier].filter(Boolean).join(" "))
-  }));
-}
-
 function applyIataRecord(line,record) {
   const entry = record?.id || "";
   if (line.entry !== entry || (record && airNumber(line.number) !== record.number)) {
@@ -68,7 +61,7 @@ function selectIataGoods(model,row,index,product) {
   const candidates = entries.filter(entry => matchesIataRow(entry,row,index,model));
   const match = candidates.length === 1 ? candidates[0] : undefined;
   if (line.classification !== classification || !iataRecord(line)) applyIataRecord(line,match);
-  Object.assign(line,{number,classification,label:product ? productLabel(product.name,row.un) : number + " " + (match?.nameDa || danish),
+  Object.assign(line,{number,classification,label:product ? productLabel(product.name,row.un) : number + " " + (danish),
     source:product ? "products" : "catalog",search:""});
   if (product && !model.pack) model.pack = product.packaging;
 }
@@ -80,6 +73,11 @@ function chooseIataRecord(card,model,record) {
   const matches = options.filter(({row,index}) => matchesIataRow(record,row,index,model));
   const match = matches.find(({row,index}) => row.id === model.id && index === model.name) ||
     (matches.length === 1 ? matches[0] : null);
+  if (byId.get(model.id)?.un === record.number.slice(3)) {
+    line.search = "";
+    refreshIataSelection(card,model);
+    return;
+  }
   if (match) {
     applyRoadSelection(card,model,match.row,match.index);
   } else {
@@ -110,7 +108,10 @@ function paintIataLookup(card,model,restoreInput = false) {
   const record = iataRecord(line);
   const number = airNumber(line.number);
   const name = record ? iataLabel(record) : "";
-  const label = record && line.source !== "products" ? [number,name].join(" ") : line.label || number;
+  const row = byId.get(model.id);
+  const label = row?.names[model.name] ? model.productName ?
+    productLabel(model.productName,row.un) : optionText(row,model.name) :
+    line.label || [number,name].filter(Boolean).join(" ");
   const source = line.source || model.source;
   card.querySelector(".goods-source").value = source;
   card.querySelector(".search-label").textContent = source === "products" ? "Produktnavn" : "UN-nummer eller godsbetegnelse";
@@ -364,13 +365,18 @@ function makeIataPdf() {
   const logo = imageData(draft.logo) ? '<img alt="" src="' + h(draft.logo) + '">' : "";
   const signature = imageData(draft.signature) ? '<img alt="" src="' + h(draft.signature) + '">' : "";
   const {groups,loose} = iataGroups();
-  const cells = ({air:line,pack,count,techEn},keep) => {
+  const cells = ({air:line,pack,count,techEn,goodsIndex},keep) => {
     const data = iataDetails(line);
-    const quantity = Number(count) + " " + packageText({pack,count},true) + (line.quantity ? " × " + airAmount(line.quantity) + " " + line.unit : "");
+    const packaging = packageText({pack,count},true);
+    const quantity = line.quantity ? " × " + airAmount(line.quantity) + " " + line.unit : "";
     const fields = [data.number,data.name + (needsIataTechnical(data.record) && techEn.trim() ? " (" + techEn.trim() + ")" : ""),
-      data.hazard,data.group,[quantity,line.notes.trim()].filter(Boolean).join("\n"),data.instruction,line.authorization];
-    return '<tr' + (keep ? ' data-keep-next=""' : '') + '>' +
-      fields.map(value => '<td class="lines">' + h(value) + '</td>').join("") + '</tr>';
+      data.hazard,data.group];
+    const identification = fields.map(value => '<td class="lines"><span class="iata-identification">' + h(value) + '</span></td>').join("");
+    const packing = '<td class="lines">' + h(Number(count)) + '<span class="iata-packaging"> ' + h(packaging) +
+      '</span>' + h(quantity) + (line.notes.trim() ? "\n" + h(line.notes.trim()) : "") + '</td>';
+    return '<tr data-iata-goods="' + goodsIndex + '" data-iata-pack="' + h(packageText({pack,count:1},true)) + '"' +
+      (keep ? ' data-keep-next=""' : '') + '>' + identification + packing +
+      [data.instruction,line.authorization].map(value => '<td class="lines">' + h(value) + '</td>').join("") + '</tr>';
   };
   const overpacks = groups.map(group => {
     const totals = groups.length > 1 ? iataTotals(group.lines) : [];

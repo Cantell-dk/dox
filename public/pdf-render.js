@@ -33,17 +33,28 @@ async function renderPages(source, template, continuation) {
     return form.scrollHeight <= form.clientHeight + 1;
   };
 
+  function appendRows(body, block) {
+    for (const row of block) {
+      const previous = body.lastElementChild;
+      const sameGoods = row.dataset.iataGoods !== undefined && row.dataset.iataGoods === previous?.dataset.iataGoods;
+      row.classList.toggle("iata-repeat-identification",sameGoods);
+      row.classList.toggle("iata-repeat-packaging",sameGoods && row.dataset.iataPack === previous.dataset.iataPack);
+      body.append(row);
+    }
+  }
+
   let current = appendPage();
   let body = current.querySelector("tbody");
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index];
     const block = row.hasAttribute("data-keep-next") && index + 1 < rows.length ? [row,rows[++index]] : [row];
-    body.append(...block);
+    appendRows(body,block);
     if (!pageFits(current)) {
       if (body.rows.length === block.length) throw new Error("Godslinjen er for lang til en side.");
       current = appendPage();
       body = current.querySelector("tbody");
-      body.append(...block);
+      for (const row of block) row.remove();
+      appendRows(body,block);
     }
     if (!pageFits(current)) throw new Error("Godslinjen er for lang til en side.");
   }

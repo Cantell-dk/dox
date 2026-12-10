@@ -1,5 +1,6 @@
 .is-iata .goods-card > :is(.goods-info,.technical,.battery-condition,.fireworks,
   .variable,.residues,.amounts,.adr-net,.checks),
+.is-iata .primary-package > :is(.road-amounts,.adr-net),
 .is-iata :is(label[for="additional"],#additional) {display:none}
 .iata-line > * + * {margin-top:10px}
 .iata-row-details > .columns + .columns {margin-top:10px}
@@ -45,3 +46,5 @@
 .iata-declaration > div + div {border-left:1px solid #000}
 .iata-declaration b {display:block;min-height:13px;margin:2px 0}
 .iata-declaration .pdf-signature img {display:block;max-height:28px}
+
+.iata-repeat-identification .iata-identification,.iata-repeat-packaging .iata-packaging {display:none}

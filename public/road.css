@@ -169,3 +169,10 @@ dialog::backdrop {background:#293547b5}
 .package-line legend {padding:0 5px;font-weight:650}
 .package-line .columns,.package-line button {margin-top:8px}
 #reset-modal {position:fixed;inset:auto 0;margin:0 auto;transform:translateY(-50%)}
+
+.package-icon {display:inline-grid;place-items:center;min-height:32px;width:32px;padding:0;line-height:1;border:1px solid currentColor;border-radius:6px;background:#fff;cursor:pointer}
+.package-icon[data-add-package] {color:#237148;font-size:1.35rem}
+.package-icon[data-remove-package] {color:#a82d32}
+.package-icon svg {width:17px;height:17px}
+.primary-package > .amount-basis {margin-top:8px}
+.primary-package > .multimodal-details {margin-top:8px}
