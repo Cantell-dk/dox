@@ -56,11 +56,12 @@ const multimodalFields = ["documentNumber","forwarder","emergencyPhone","vessel"
 const common = ["sender","recipient","issuer","issuerName","date","reference","additional",...multimodalFields,...iataFields];
 let mode = "adr";
 const maxLines = 30;
-const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",perPackage:true,airAmount:"",unit:"",nem:"",nemPerPackage:false,net:"",gross:"",volume:"",marks:"",
+const seaFields = ["litres","net","gross"];
+const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",seaValues:{},perPackage:true,airAmount:"",unit:"",nem:"",nemPerPackage:false,net:"",gross:"",volume:"",marks:"",
   option:"",overpack:"",airNet:"",authorization:"",notes:""});
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"",nemPerPackage:false, techDa:"", techEn:"", firework:"",
   hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
-  standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,packages:[],air:iataLine()});
+  standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaValues:{},packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
 const initialDoc = () => ({transportId:transportId(),iataTransportId:transportId(),iataOverpacks:[],sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
@@ -144,7 +145,7 @@ function paintNetLocation(card, model) {
   adrNet.hidden = !shared;
   const destination = shared ? adrNet : card.querySelector(".multimodal-line");
   const label = card.querySelector(".net-weight");
-  label.hidden = !shared && (mode !== "multimodal" || (model.unit === "kg" && !model.packages.length));
+  label.hidden = !shared && !(mode === "multimodal" && model.bulk && model.unit === "L");
   label.querySelector("span").textContent = mode === "multimodal" && model.packages.length ?
     "Nettovægt i alt (kg)" : "Nettovægt (kg)";
   label.querySelector("input").disabled = label.hidden;
@@ -176,7 +177,11 @@ function applyProductWeights(card, model) {
   if (model.standardNet) totals.net = hasCount ? weightText(Number(model.standardNet) * count) : "";
   if (model.standardGross) totals.gross = hasCount ? weightText(Number(model.standardGross) * count) : "";
   if (model.standardNem) totals.nem = hasCount ? weightText(Number(model.standardNem) * count) : "";
-  if (model.nemFactor && !model.nemManual) totals.nem = weightText(Number(totals.net ?? model.net) * Number(model.nemFactor));
+  if (model.nemFactor && !model.nemManual) {
+    const net = mode === "multimodal" && Object.hasOwn(model.seaValues,"net") ?
+      seaQuantities(model,model,true).net : totals.net ?? model.net;
+    totals.nem = weightText(Number(net) * Number(model.nemFactor));
+  }
   if ("nem" in totals) model.nemPerPackage = false;
   if (model.amountFromNet) {
     const net = totals.net ?? model.net;
@@ -307,20 +312,95 @@ function paintSelection(card, model, restoreInput) {
 }
 const lineCount = () => draft.rows.reduce((count,model) => count + 1 + model.packages.length,0);
 
-function multimodalNetWeight(model) {
-  if (model.unit === "kg") return (model.packages.length && model.net) || model.amount;
-  return model.net;
+
+function scaleSeaQuantity(value,factor) {
+  const result = Number(value) * factor;
+  return value && Number.isFinite(result) ? String(Number(result.toPrecision(14))) : "";
+}
+
+function seaQuantities(model,packing,total = false) {
+  const unit = packing === model ? model.unit : packing.roadUnit;
+  const per = packing.perPackage && !model.bulk && !model.together;
+  const count = Number(packing.count);
+  const legacyNet = packing !== model || model.packages.length || unit === "L" ? packing.net : "";
+  const fromTotal = value => per && !total ? scaleSeaQuantity(value,1 / count) : value;
+  const fromBasis = value => per && total ? scaleSeaQuantity(value,count) : value;
+  const defaults = {
+    litres:unit === "L" ? fromBasis(packing.amount) : "",
+    net:legacyNet ? fromTotal(legacyNet) : unit === "kg" ? fromBasis(packing.amount) : "",
+    gross:fromTotal(packing.gross)
+  };
+  return Object.fromEntries(seaFields.map(key => [key,
+    !model.bulk && Object.hasOwn(packing.seaValues,key) ? fromBasis(packing.seaValues[key]) : defaults[key]]));
+}
+
+function readSeaValues(source) {
+  return Object.fromEntries(seaFields.filter(key => typeof source?.[key] === "string")
+    .map(key => [key,source[key].slice(0,40)]));
+}
+
+function syncSeaAmount(packing,unit) {
+  const key = unit === "L" ? "litres" : "net";
+  if (Object.hasOwn(packing.seaValues,key)) packing.seaValues[key] = packing.amount;
+}
+
+function paintSeaQuantities(grid,model,packing,editing) {
+  const controls = grid.querySelectorAll("[data-sea]");
+  const values = seaQuantities(model,packing);
+  for (const control of controls) {
+    if (control === editing) continue;
+    const key = control.dataset.sea;
+    control.value = key === "basis" ? (packing.perPackage ? "per" : "total") : values[key];
+  }
+  const basis = grid.querySelector('[data-sea="basis"]');
+  basis.disabled = model.together || (!positive(packing.count) &&
+    Object.values(seaQuantities(model,packing,true)).some(Boolean));
+}
+
+function bindSeaQuantities(grid,card,model,packing) {
+  const template = document.querySelector("#sea-quantity-template");
+  const unit = grid.querySelector(".road-quantity select").closest("label");
+  unit.after(template.content.cloneNode(true));
+  grid.addEventListener("input",event => {
+    const key = event.target.dataset.sea;
+    if (!key) return;
+    if (key === "basis") {
+      setAmountBasis(packing,event.target.value === "per");
+    } else {
+      packing.seaValues[key] = event.target.value;
+      const unitKey = packing === model ? "unit" : "roadUnit";
+      const enteredUnit = key === "litres" ? "L" : "kg";
+      if (key !== "gross" && (packing[unitKey] === enteredUnit || (!packing.amount && event.target.value))) {
+        packing[unitKey] = enteredUnit;
+        packing.amount = event.target.value;
+        if (packing === model) model.amountFromNet = false;
+      }
+    }
+    const selector = packing === model ? "field" : "package";
+    grid.querySelector(`[data-${selector}="amount"]`).value = packing.amount;
+    paintRoadUnit(grid.querySelector(`[data-${selector}="unit"]`),
+      packing === model ? model.unit : packing.roadUnit,packing.perPackage,model.together);
+    paintNem(card,model);
+    if (packing !== model) {
+      grid.querySelector('[data-package="nem"]').value = nemForBasis(packing,packing.perPackage);
+      grid.querySelector(".package-nem .package-field-label").textContent = nemLabel(packing.perPackage);
+    } else if (model.nemFactor && !model.nemManual) {
+      applyProductWeights(card,model);
+    }
+    paintSeaQuantities(grid,model,packing,event.target);
+    save();
+  });
 }
 
 function documentLines() {
   return draft.rows.flatMap((model,index) => {
     const label = "Godslinje " + (index + 1);
     const total = (amount,count) => weightText(Number(amount) * Number(count));
-    const first = {...model,lineLabel:label,goodsIndex:index,
+    const first = {...model,lineLabel:label,goodsIndex:index,sea:seaQuantities(model,model,true),
       air:{...model.air,quantity:iataPackageAmount(model,model,model.air.quantity,model.air.unit)},
       nem:nemForBasis(model,false),amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
     return [first,...model.packages.map((line,packageIndex) => ({
-      ...model, goodsIndex:index, count:line.count, pack:line.pack, amount:line.perPackage ? total(line.amount,line.count) : line.amount,
+      ...model, goodsIndex:index, sea:seaQuantities(model,line,true), count:line.count, pack:line.pack, amount:line.perPackage ? total(line.amount,line.count) : line.amount,
       unit:line.roadUnit, nem:nemForBasis(line,false), gross:line.gross, volume:line.volume, marks:line.marks, net:line.net,
       bulk:false, together:false, lineLabel:label + " · Emballagelinje " + (packageIndex + 2),
       air:{...model.air,quantity:iataPackageAmount(model,line,line.airAmount,line.unit),
@@ -341,8 +421,12 @@ function paintRoadUnit(select,unit,perPackage,totalOnly = false) {
 function setAmountBasis(packing,perPackage) {
   if (packing.perPackage === perPackage) return;
   const count = Number(packing.count);
-  if (count > 0 && packing.amount) {
-    packing.amount = weightText(Number(packing.amount) * (perPackage ? 1 / count : count));
+  if (count > 0) {
+    const factor = perPackage ? 1 / count : count;
+    if (packing.amount) packing.amount = weightText(Number(packing.amount) * factor);
+    for (const key of seaFields) {
+      if (Object.hasOwn(packing.seaValues,key)) packing.seaValues[key] = scaleSeaQuantity(packing.seaValues[key],factor);
+    }
   }
   const nem = nemForBasis(packing,perPackage);
   if (nem) {
@@ -366,13 +450,17 @@ function paintPackageControls(card,model) {
   const tankAmounts = card.querySelector(".tank-amounts");
   tankAmounts.hidden = !tank;
   card.querySelector(".package-table").hidden = tank;
-  const grossLabel = card.querySelector('[data-field="gross"]').closest("label");
+  card.querySelector(".tank-gross").hidden = !tank;
   const quantityLabels = ["amount","unit","nem"].map(field =>
     card.querySelector(`[data-field="${field}"]`).closest("label"));
   if (tank) tankAmounts.append(...quantityLabels);
   else card.querySelector(".road-quantity-slot").after(...quantityLabels);
-  if (tank) card.querySelector(".tank-gross-slot").after(grossLabel);
-  else quantityLabels[1].after(grossLabel);
+  if (!tank) {
+    const grid = card.querySelector(".road-amounts");
+    if (!grid.querySelector("[data-sea]")) bindSeaQuantities(grid,card,model,model);
+    grid.append(quantityLabels[2]);
+    if (mode === "multimodal") paintSeaQuantities(grid,model,model);
+  }
   const hasNem = !air && row?.cl === "1";
   card.classList.toggle("package-has-nem",hasNem);
   card.querySelector(".package-nem-heading").hidden = !hasNem;
@@ -398,11 +486,8 @@ function paintPackageControls(card,model) {
     group.querySelector(".package-air").hidden = !air;
     group.querySelector(".package-pi").hidden = !air;
     group.querySelector(".package-sea").hidden = mode !== "multimodal";
-    group.querySelector(".package-gross").hidden = mode !== "multimodal";
     group.querySelector(".package-sea").open = openDetails.has(packageIndex);
     group.querySelector(".package-nem").hidden = air || row?.cl !== "1";
-    const netLabel = group.querySelector(".package-net");
-    netLabel.querySelector("input").disabled = mode !== "multimodal";
     const field = name => group.querySelector(`[data-package="${name}"]`);
     const unit = field("unit");
     const paintLineNem = () => {
@@ -429,6 +514,11 @@ function paintPackageControls(card,model) {
     }
     if (!air) paintRoadUnit(unit,line.roadUnit,line.perPackage);
     paintLineNem();
+    const grid = group.querySelector(".package-grid");
+    if (mode === "multimodal") {
+      bindSeaQuantities(grid,card,model,line);
+      paintSeaQuantities(grid,model,line);
+    }
     const paintPack = () => {
       const pack = field("pack");
       pack.setAttribute("list",Number(line.count) > 1 ? "packaging-many" : "packaging-single");
@@ -451,8 +541,13 @@ function paintPackageControls(card,model) {
       } else {
         line[storageKey] = event.target.value;
       }
+      if (key === "amount") syncSeaAmount(line,line.roadUnit);
       if (key === "nem") line.nemPerPackage = line.perPackage;
-      if (key === "count") { paintPack(); paintLineNem(); }
+      if (key === "count") {
+        paintPack();
+        paintLineNem();
+        if (mode === "multimodal") paintSeaQuantities(grid,model,line);
+      }
       save();
     };
     group.addEventListener("input",onInput);
@@ -729,6 +824,7 @@ rowArea.addEventListener("input", event => {
         paintIataLine(card,model);
       }
     }
+    if (input.dataset.field === "amount" && !model.bulk) syncSeaAmount(model,model.unit);
     if (input.dataset.field === "net") model.standardNet = "";
     if (input.dataset.field === "gross") model.standardGross = "";
     if (input.dataset.field === "nem") {
@@ -743,7 +839,10 @@ rowArea.addEventListener("input", event => {
       if (model.bulk) model.lq = false;
       paintTransport(card,model,byId.get(model.id));
     }
-    if (["count","net"].includes(input.dataset.field)) applyProductWeights(card,model);
+    if (["count","net"].includes(input.dataset.field)) {
+      applyProductWeights(card,model);
+      if (mode === "multimodal" && !model.bulk) paintSeaQuantities(card.querySelector(".road-amounts"),model,model);
+    }
     if (input.dataset.field === "hazards") paintFlashpoint(card,byId.get(model.id),model);
   }
   if (["bulk","together"].includes(input.dataset.field) && input.checked) {
@@ -973,6 +1072,7 @@ function sanitizeDraft(source) {
         model[key] = typeof input[key] === "string" ? input[key].slice(0,300) : input[key];
       }
     }
+    model.seaValues = readSeaValues(input?.seaValues);
     if (!byId.get(model.id)?.names[model.name]) {
       if (model.id && !model.search) model.search = "UN " + model.id.split("-")[0];
       model.id = "";
@@ -1003,6 +1103,7 @@ function sanitizeDraft(source) {
         for (const key of Object.keys(line)) {
           if (typeof sourceLine?.[key] === "string") line[key] = sourceLine[key].slice(0,240);
         }
+        line.seaValues = readSeaValues(sourceLine?.seaValues);
         if (typeof sourceLine?.nemPerPackage === "boolean") line.nemPerPackage = sourceLine.nemPerPackage;
         if (typeof sourceLine?.perPackage === "boolean") line.perPackage = sourceLine.perPackage;
         if (!["kg","L"].includes(line.roadUnit)) line.roadUnit = "kg";
@@ -1127,10 +1228,14 @@ function validate() {
     if (!model.together && !model.bulk && (!Number.isInteger(Number(model.count)) || Number(model.count) < 1 || !model.pack.trim())) {
       throw new Error(prefix + "Indtast antal kolli og emballage.");
     }
-    if (!model.empty && row.un !== "3509" && !positive(model.amount)) throw new Error(prefix + "Indtast en positiv mængde.");
+    if (mode === "multimodal" && Object.values(model.sea).some(value => Number(value) < 0)) {
+      throw new Error(prefix + "Mængde og vægt må ikke være negative.");
+    }
+    const quantities = mode === "multimodal" ? [model.sea.litres,model.sea.net] : [model.amount];
+    if (!model.empty && row.un !== "3509" && !quantities.some(positive)) throw new Error(prefix + "Indtast en positiv mængde.");
     if (row.cl === "1" && !model.empty && Number(model.nem)<=0) throw new Error(prefix + "Indtast NEM i kg.");
-    const net = mode === "multimodal" ? multimodalNetWeight(model) : model.net;
-    if (net && model.gross && Number(model.gross) < Number(net)) {
+    const {net,gross} = mode === "multimodal" ? model.sea : model;
+    if (net && gross && Number(gross) < Number(net)) {
       throw new Error(prefix + "Bruttovægten må ikke være mindre end nettovægten.");
     }
     if (row.cl === "1" && net && Number(model.nem) > Number(net)) {
@@ -1298,15 +1403,12 @@ function makeMultimodalPdf() {
         row.cl === "1" && model.nem && model.nem + " kg NEQ",
         model.battery376 && draft.carriageClause && ("Carriage in accordance with special provision 376" +
           (model.batteryCategory === "0" ? " · Transport category 0" : ""))].filter(Boolean).join(" · ");
-      const net = multimodalNetWeight(model);
-      const quantity = [
-        model.unit === "L" && model.amount && model.amount + " L",
-        net && net + " kg"
-      ].filter(Boolean).join("\n");
+      const {litres,net,gross} = model.sea;
+      const quantity = [litres && litres + " L",net && net + " kg"].filter(Boolean).join("\n");
       return `<tr><td class="lines">${escapeHtml(model.marks)}</td>
         <td>${escapeHtml(packaging)}<br><strong>${escapeHtml(description)}</strong>
         ${hazard ? "<br>" + escapeHtml(hazard) : ""}</td>
-        <td>${escapeHtml(model.gross)}</td><td class="lines">${escapeHtml(quantity)}</td><td>${escapeHtml(model.volume)}</td></tr>`;
+        <td>${escapeHtml(gross)}</td><td class="lines">${escapeHtml(quantity)}</td><td>${escapeHtml(model.volume)}</td></tr>`;
     }).join("")}</tbody></table></div>`;
   const footer = `<div class="imdg-container">
     ${field("15. Container identification / vehicle registration",draft.container)}

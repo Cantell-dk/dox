@@ -57,6 +57,7 @@ function storeIataPackageAmount(model,packing,value,unit) {
   if (unit !== packing[unitKey]) return value;
   packing.amount = packing.perPackage || !value ? value :
     weightText(Number(value) * Number(packing.count));
+  syncSeaAmount(packing,unit);
   return value && !packing.amount ? value : "";
 }
 
