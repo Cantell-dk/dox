@@ -80,12 +80,12 @@
       </details>
       <section class="section" aria-labelledby="goods">
         <h2 id="goods">Farligt gods</h2>
-        <div data-iata hidden>
-          <div class="buttons line-buttons"><button type="button" id="iata-group" disabled>Saml markerede linjer i en overpack</button></div>
-          <div id="iata-overpacks"></div>
-        </div>
         <div id="rows"></div>
         <div class="buttons line-buttons"><button type="button" id="add">+ Tilføj godslinje</button></div>
+        <details id="iata-overpack-names" class="multimodal-details" data-iata hidden>
+          <summary>Navngiv overpacks</summary>
+          <div id="iata-overpacks" class="columns"></div>
+        </details>
       </section>
       <section class="section" aria-labelledby="info-heading">
         <h2 id="info-heading">Øvrige oplysninger</h2>
@@ -119,7 +119,7 @@
   </dialog>
   <template id="row-template">
     <article class="goods-card">
-      <div class="section-head"><h3></h3><label class="check" data-iata hidden><input type="checkbox" class="iata-mark"> Markér til overpack</label><button type="button" data-remove class="quiet">Fjern</button></div>
+      <div class="section-head"><h3></h3><button type="button" data-remove class="quiet">Fjern</button></div>
       <div class="lookup">
         <label>Vælg fra<select class="goods-source" aria-label="Vælg fra"><option value="catalog">Stoflisten</option><option value="products">Produktlisten</option></select></label>
         <label><span class="search-label">UN-nummer eller godsbetegnelse</span><input type="search" class="search" placeholder="Fx 1203 eller benzin" autocomplete="off"></label>
@@ -184,15 +184,6 @@
               <label><span class="package-field-label">Enhed</span><select data-air="unit"><option value="">Vælg enhed</option><option>kg</option><option>L</option><option>kg G</option></select></label>
               <label><span class="package-field-label">Pakkeinstruktion</span><select class="iata-pi"></select></label>
             </div>
-            <details class="multimodal-details iata-row-details">
-              <summary>IATA-oplysninger for emballagelinjen</summary>
-              <div class="columns">
-                <label>Tilknyttet overpack<select class="iata-assignment"></select></label>
-                <label class="iata-net-total" hidden>Nettomængde pr. kolli (kg)<input data-air="net" type="number" min="0" step="any"></label>
-                <label>Godkendelse (Authorization)<input data-air="authorization" maxlength="200" lang="en"></label>
-                <label>Supplerende kollioplysninger (engelsk)<input data-air="notes" maxlength="240" lang="en"></label>
-              </div>
-            </details>
           </div>
           <div class="package-grid road-amounts">
             <label><span class="package-field-label">Antal kolli</span><input data-field="count" type="number" min="1" step="1" inputmode="numeric"></label>
@@ -218,6 +209,19 @@
           <label class="flashpoint" hidden>Flammepunkt (°C, lukket kop)<input data-field="flashpoint" type="number" step="any"></label>
         </div>
       </details>
+      <details class="multimodal-details iata-row-details" data-iata hidden>
+        <summary>IATA-oplysninger for godslinjen</summary>
+        <div class="columns">
+          <label class="iata-net-total" hidden>Nettomængde pr. kolli (kg)<input data-air="net" type="number" min="0" step="any"></label>
+          <label>Godkendelse (Authorization)<input data-air="authorization" maxlength="200" lang="en"></label>
+          <label>Supplerende kollioplysninger (engelsk)<input data-air="notes" maxlength="240" lang="en"></label>
+        </div>
+        <div class="iata-packing-details"></div>
+      </details>
+      <div class="iata-goods-options" data-iata hidden>
+        <label>Overpack<select class="iata-assignment" aria-label="Overpack"></select></label>
+        <p class="iata-overpack-split" hidden>Emballagelinjerne i denne kladde har forskellige overpacks. Et nyt valg gælder hele godslinjen.</p>
+      </div>
     </article>
   </template>
   <template id="package-template">
@@ -231,15 +235,11 @@
         <label class="package-pi" hidden><span class="package-field-label">Pakkeinstruktion</span><select data-package="option"></select></label>
         <button type="button" class="package-icon" data-remove-package aria-label="Fjern emballagelinje" title="Fjern emballagelinje"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>
       </div>
-      <details class="multimodal-details package-air" hidden>
-        <summary>IATA-oplysninger for emballagelinjen</summary>
-        <div class="columns">
-          <label>Tilknyttet overpack<select data-package="overpack"></select></label>
+      <div class="columns package-air" hidden>
           <label class="package-air-net" hidden>Nettomængde pr. kolli (kg)<input data-package="airNet" type="number" min="0" step="any"></label>
           <label>Godkendelse (Authorization)<input data-package="authorization" maxlength="200"></label>
           <label>Supplerende kollioplysninger (engelsk)<input data-package="notes" maxlength="240"></label>
-        </div>
-      </details>
+      </div>
       <details class="multimodal-details package-sea" hidden>
         <summary>Multimodale oplysninger for emballagelinjen</summary>
         <div class="columns">

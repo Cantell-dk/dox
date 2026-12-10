@@ -56,9 +56,9 @@ const multimodalFields = ["documentNumber","forwarder","emergencyPhone","vessel"
 const common = ["sender","recipient","issuer","issuerName","date","reference","additional",...multimodalFields,...iataFields];
 let mode = "adr";
 const maxLines = 30;
-const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",perPackage:true,airAmount:"",unit:"",nem:"",net:"",gross:"",volume:"",marks:"",
+const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",perPackage:true,airAmount:"",unit:"",nem:"",nemPerPackage:false,net:"",gross:"",volume:"",marks:"",
   option:"",overpack:"",airNet:"",authorization:"",notes:""});
-const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"", techDa:"", techEn:"", firework:"",
+const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"",nemPerPackage:false, techDa:"", techEn:"", firework:"",
   hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
@@ -151,6 +151,22 @@ function paintNetLocation(card, model) {
     else destination.querySelector(".flashpoint").before(label);
   }
 }
+function nemForBasis(packing,perPackage) {
+  if (!packing.nem || packing.nemPerPackage === perPackage) return packing.nem;
+  const count = Number(packing.count);
+  return count > 0 ? weightText(Number(packing.nem) * (perPackage ? 1 / count : count)) : "";
+}
+
+const nemLabel = perPackage => perPackage ? "NEM (kg pr. kolli)" : "NEM (kg i alt)";
+function paintNem(card,model) {
+  const basis = model.perPackage && !model.bulk && !model.together;
+  const mixed = model.packages.some(line => line.perPackage !== basis);
+  card.classList.toggle("mixed-nem",mixed);
+  card.querySelector(".package-nem-heading").textContent = mixed ? "NEM (kg)" : nemLabel(basis);
+  card.querySelector(".nem .package-field-label").textContent = nemLabel(basis);
+  card.querySelector('[data-field="nem"]').value = nemForBasis(model,basis);
+}
+
 function applyProductWeights(card, model) {
   const count = Number(model.count);
   const hasCount = Number.isSafeInteger(count) && count > 0;
@@ -159,6 +175,7 @@ function applyProductWeights(card, model) {
   if (model.standardGross) totals.gross = hasCount ? weightText(Number(model.standardGross) * count) : "";
   if (model.standardNem) totals.nem = hasCount ? weightText(Number(model.standardNem) * count) : "";
   if (model.nemFactor && !model.nemManual) totals.nem = weightText(Number(totals.net ?? model.net) * Number(model.nemFactor));
+  if ("nem" in totals) model.nemPerPackage = false;
   if (model.amountFromNet) {
     const net = totals.net ?? model.net;
     totals.amount = model.perPackage ? weightText(Number(net) / count) : net;
@@ -167,6 +184,7 @@ function applyProductWeights(card, model) {
     model[field] = value;
     card.querySelector(`[data-field="${field}"]`).value = value;
   }
+  paintNem(card,model);
 }
 function transportOptions(row) {
   if (mode === "multimodal") return imdgById.get(row.id) || {};
@@ -293,10 +311,10 @@ function documentLines() {
     const total = (amount,count) => weightText(Number(amount) * Number(count));
     const first = {...model,lineLabel:label,goodsIndex:index,
       air:{...model.air,quantity:iataPackageAmount(model,model,model.air.quantity,model.air.unit)},
-      amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
+      nem:nemForBasis(model,false),amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
     return [first,...model.packages.map((line,packageIndex) => ({
       ...model, goodsIndex:index, count:line.count, pack:line.pack, amount:line.perPackage ? total(line.amount,line.count) : line.amount,
-      unit:line.roadUnit, nem:line.nem, gross:line.gross, volume:line.volume, marks:line.marks, net:line.net,
+      unit:line.roadUnit, nem:nemForBasis(line,false), gross:line.gross, volume:line.volume, marks:line.marks, net:line.net,
       bulk:false, together:false, lineLabel:label + " · Emballagelinje " + (packageIndex + 2),
       air:{...model.air,quantity:iataPackageAmount(model,line,line.airAmount,line.unit),
         unit:line.unit,option:line.option,overpack:line.overpack,
@@ -318,6 +336,11 @@ function setAmountBasis(packing,perPackage) {
   const count = Number(packing.count);
   if (count > 0 && packing.amount) {
     packing.amount = weightText(Number(packing.amount) * (perPackage ? 1 / count : count));
+  }
+  const nem = nemForBasis(packing,perPackage);
+  if (nem) {
+    packing.nem = nem;
+    packing.nemPerPackage = perPackage;
   }
   packing.perPackage = perPackage;
 }
@@ -342,6 +365,7 @@ function paintPackageControls(card,model) {
   const hasNem = !air && row?.cl === "1";
   card.classList.toggle("package-has-nem",hasNem);
   card.querySelector(".package-nem-heading").hidden = !hasNem;
+  paintNem(card,model);
   card.querySelector(".amount-label").textContent = tank ? "Mængde i tank/bulk" : "Mængde";
   card.querySelector(".package-quantity-heading").textContent = air ? "Mængde pr. kolli" : "Mængde";
   paintRoadUnit(card.querySelector('[data-field="unit"]'),model.unit,model.perPackage,tank || model.together);
@@ -352,6 +376,8 @@ function paintPackageControls(card,model) {
     input.disabled = (locked && !input.checked) || (field === "bulk" && input.closest("label").hidden);
   }
   const area = card.querySelector(".extra-packages");
+  const iataPackingDetails = card.querySelector(".iata-packing-details");
+  iataPackingDetails.replaceChildren();
   const openDetails = new Set([...area.children].flatMap((group,index) =>
     group.querySelector("details[open]") ? [index] : []));
   area.replaceChildren();
@@ -361,16 +387,19 @@ function paintPackageControls(card,model) {
     group.querySelector(".package-air").hidden = !air;
     group.querySelector(".package-pi").hidden = !air;
     group.querySelector(".package-sea").hidden = mode !== "multimodal";
-    group.querySelector(air ? ".package-air" : ".package-sea").open = openDetails.has(packageIndex);
+    group.querySelector(".package-sea").open = openDetails.has(packageIndex);
     group.querySelector(".package-nem").hidden = air || row?.cl !== "1";
     const netLabel = group.querySelector(".package-net");
     netLabel.hidden = line.roadUnit !== "kg";
     const field = name => group.querySelector(`[data-package="${name}"]`);
     const unit = field("unit");
+    const paintLineNem = () => {
+      field("nem").value = nemForBasis(line,line.perPackage);
+      group.querySelector(".package-nem .package-field-label").textContent = nemLabel(line.perPackage);
+    };
     if (air) {
       const option = field("option");
       option.replaceChildren(...Array.from(card.querySelector(".iata-pi").options, item => item.cloneNode(true)));
-      field("overpack").replaceChildren(...Array.from(card.querySelector(".iata-assignment").options, item => item.cloneNode(true)));
       unit.add(new Option("kg G","kg G"));
       const selected = iataDetails({...model.air,option:line.option}).option;
       const requiredUnit = selected?.[3];
@@ -387,13 +416,14 @@ function paintPackageControls(card,model) {
       input.value = key === "amount" && air ? iataPackageAmount(model,line,line.airAmount,line.unit) : line[key];
     }
     if (!air) paintRoadUnit(unit,line.roadUnit,line.perPackage);
+    paintLineNem();
     const paintPack = () => {
       const pack = field("pack");
       pack.setAttribute("list",Number(line.count) > 1 ? "packaging-many" : "packaging-single");
       pack.value = packageText(line);
     };
     paintPack();
-    group.addEventListener("input", event => {
+    const onInput = event => {
       const key = event.target.dataset.package;
       if (!key) return;
       const storageKey = key === "amount" && air ? "airAmount" : key === "unit" && !air ? "roadUnit" : key;
@@ -404,17 +434,21 @@ function paintPackageControls(card,model) {
         line.roadUnit = unit;
         setAmountBasis(line,basis === "per");
         field("amount").value = line.amount;
+        paintNem(card,model);
+        paintLineNem();
       } else {
         line[storageKey] = event.target.value;
       }
-      if (key === "count") paintPack();
+      if (key === "nem") line.nemPerPackage = line.perPackage;
+      if (key === "count") { paintPack(); paintLineNem(); }
       if (key === "unit" && !air) netLabel.hidden = line.roadUnit !== "kg";
       save();
-    });
+    };
+    group.addEventListener("input",onInput);
     group.addEventListener("change", event => {
       const key = event.target.dataset.package;
       if (key === "pack") paintPack();
-      if (!air || !["option","unit","overpack"].includes(key)) return;
+      if (!air || !["option","unit"].includes(key)) return;
       if (key === "unit") line.airAmount = "";
       if (key === "option" && line.option === "cao") selectCargoAircraft();
       paintPackageControls(card,model);
@@ -427,6 +461,15 @@ function paintPackageControls(card,model) {
       (area.children[packageIndex]?.querySelector("[data-package=count]") || add).focus();
       save();
     });
+    if (air) {
+      const details = group.querySelector(".package-air");
+      const heading = document.createElement("strong");
+      heading.textContent = "Emballagelinje " + (packageIndex + 2);
+      heading.className = "package-details-heading";
+      details.prepend(heading);
+      details.addEventListener("input",onInput);
+      iataPackingDetails.append(details);
+    }
     area.append(group);
   });
 }
@@ -482,6 +525,7 @@ function paintMode() {
   document.querySelector(air ? "#air-phone-slot" : "#sea-phone-slot").after(document.querySelector("#emergencyPhone").closest("label"));
   document.body.classList.toggle("is-iata",air);
   for (const field of document.querySelectorAll("[data-iata]")) field.hidden = !air;
+  if (air) ensureIataOverpacks();
   const multimodal = mode === "multimodal";
   for (const field of document.querySelectorAll("[data-multimodal]")) field.hidden = !multimodal;
   let seeded = false;
@@ -511,7 +555,6 @@ function paintMode() {
   if (seeded) save();
 }
 function paintForm() {
-  iataMarks.clear();
   for (const key of common) {
     const node = document.getElementById(key);
     if (node.type === "checkbox") node.checked = draft[key];
@@ -562,6 +605,7 @@ function applyRoadSelection(card,model,row,nameIndex,product) {
     if (model.standardNet || product?.net) model.net = "";
     if (model.standardGross || product?.gross) model.gross = "";
     model.nem = "";
+    model.nemPerPackage = false;
     model.standardNet = product?.net || "";
     model.standardGross = product?.gross || "";
     model.standardNem = product?.nem || "";
@@ -657,6 +701,7 @@ rowArea.addEventListener("input", event => {
       const [unit,basis] = input.value.split(":");
       model.unit = unit;
       setAmountBasis(model,basis === "per");
+      paintNem(card,model);
       card.querySelector('[data-field="amount"]').value = model.amount;
     } else {
       model[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
@@ -676,6 +721,7 @@ rowArea.addEventListener("input", event => {
     if (input.dataset.field === "gross") model.standardGross = "";
     if (input.dataset.field === "nem") {
       model.standardNem = "";
+      model.nemPerPackage = model.perPackage;
       model.nemManual = Boolean(input.value);
       if (!input.value) applyProductWeights(card,model);
     }
@@ -772,7 +818,7 @@ rowArea.addEventListener("click", event => {
   if (event.target.matches("[data-add-package]") && lineCount() < maxLines) {
     const card = event.target.closest(".goods-card");
     const model = cards.get(card);
-    model.packages.push({...packageLine(),roadUnit:model.unit,option:model.air.option,unit:model.air.unit});
+    model.packages.push({...packageLine(),roadUnit:model.unit,option:model.air.option,unit:model.air.unit,overpack:model.air.overpack});
     paintPackageCards();
     fieldFocus(card.querySelector(".extra-packages"),model.packages.length - 1,"count");
     save();
@@ -780,7 +826,6 @@ rowArea.addEventListener("click", event => {
   }
   if (!event.target.matches("[data-remove]") || draft.rows.length === 1) return;
   const model = cards.get(event.target.closest(".goods-card"));
-  iataMarks.delete(model);
   draft.rows = draft.rows.filter(row => row !== model);
   draft.rows[0].together = false;
   paintRows();
@@ -946,6 +991,7 @@ function sanitizeDraft(source) {
         for (const key of Object.keys(line)) {
           if (typeof sourceLine?.[key] === "string") line[key] = sourceLine[key].slice(0,240);
         }
+        if (typeof sourceLine?.nemPerPackage === "boolean") line.nemPerPackage = sourceLine.nemPerPackage;
         if (typeof sourceLine?.perPackage === "boolean") line.perPackage = sourceLine.perPackage;
         if (!["kg","L"].includes(line.roadUnit)) line.roadUnit = "kg";
         if (!result.iataOverpacks.some(overpack => overpack.id === line.overpack)) line.overpack = "";

@@ -194,3 +194,12 @@ dialog::backdrop {background:#293547b5}
 .package-icon[data-add-package] {color:#237148;font-size:1.35rem}
 .package-icon[data-remove-package] {color:#a82d32}
 .package-icon svg {width:17px;height:17px}
+@media (min-width:641px) {
+  .mixed-nem .package-grid :is(.nem,.package-nem) {display:flex;flex-direction:column}
+  .mixed-nem .package-grid :is(.nem,.package-nem) .package-field-label {
+    order:1;position:static;width:auto;height:auto;clip-path:none;white-space:normal;
+    font-size:.78rem;color:var(--muted);
+  }
+}
+.iata-goods-options {max-width:28rem}
+.iata-packing-details > .columns + .columns {margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}

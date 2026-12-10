@@ -5,8 +5,6 @@
 .iata-line > * + * {margin-top:10px}
 .iata-row-details > .columns + .columns {margin-top:10px}
 .iata-catalog-note {margin:8px 0;color:#7a2d21}
-.iata-overpack {display:flex;flex-wrap:wrap;align-items:end;gap:8px;padding:8px 0}
-.iata-overpack label {flex:1;min-width:180px}
 .pdf-paper.pdf-iata {font-size:11px;padding-bottom:29px}
 .pdf-iata .pdf-top {letter-spacing:0;padding:0;align-items:center}
 .pdf-iata .pdf-top h1 {font-size:15px}
@@ -48,3 +46,6 @@
 .iata-declaration .pdf-signature img {display:block;max-height:28px}
 
 .iata-repeat-identification .iata-identification,.iata-repeat-packaging .iata-packaging {display:none}
+
+.package-details-heading {grid-column:1/-1}
+#iata-overpack-names {margin-top:8px}

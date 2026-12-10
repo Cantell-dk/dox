@@ -219,3 +219,9 @@ dialog.preview {width:min(94vw,920px)}
   }
   .floating-editor-status.error {background:#fff0ef}
 }
+@media (min-width:900px) and (hover:hover) {
+  .floating-document-actions {flex-direction:column;align-items:stretch}
+}
+@media (min-width:1500px) and (hover:hover) {
+  .floating-document-actions {left:calc(50% + 566px);right:auto}
+}
