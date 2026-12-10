@@ -43,23 +43,34 @@ function applyIataRecord(model,record) {
 }
 
 function iataPackageAmount(model,packing,airAmount,airUnit) {
-  if (airAmount || model.bulk || model.empty || model.together) return airAmount;
-  const roadUnit = packing.roadUnit || model.unit;
-  if (airUnit !== roadUnit) return "";
-  return packing.perPackage ? packing.amount :
-    weightText(Number(packing.amount) / Number(packing.count));
+  if (airAmount || model.bulk || model.empty || model.together || !["L","kg"].includes(airUnit)) return airAmount;
+  const unit = packing === model ? model.unit : packing.roadUnit;
+  const key = airUnit === "L" ? "litres" : "net";
+  const values = seaQuantities(model,packing);
+  const quantity = values[key] || (airUnit === unit && !Object.hasOwn(packing.seaValues,key) ? packing.amount : "");
+  return packing.perPackage ? quantity : scaleSeaQuantity(quantity,1 / Number(packing.count));
 }
 
 function storeIataPackageAmount(model,packing,value,unit) {
   if (model.bulk || model.empty || model.together || !["L","kg"].includes(unit)) return value;
+  const key = unit === "L" ? "litres" : "net";
   const unitKey = packing === model ? "unit" : "roadUnit";
-  if (value && !packing.amount) packing[unitKey] = unit;
-  if (unit !== packing[unitKey]) return value;
-  packing.amount = packing.perPackage || !value ? value :
-    weightText(Number(value) * Number(packing.count));
-  syncSeaAmount(packing,unit);
-  return value && !packing.amount ? value : "";
+  const amount = packing.perPackage ? value : scaleSeaQuantity(value,Number(packing.count));
+  if (value && !packing.perPackage && !positive(packing.count)) return value;
+  if (!value && packing[unitKey] !== unit) {
+    packing.seaValues[key] = "";
+    return "";
+  }
+  if (packing[unitKey] !== unit && packing.amount) {
+    const previousKey = packing[unitKey] === "L" ? "litres" : "net";
+    if (!Object.hasOwn(packing.seaValues,previousKey)) packing.seaValues[previousKey] = packing.amount;
+  }
+  packing[unitKey] = unit;
+  packing.amount = amount;
+  packing.seaValues[key] = amount;
+  return "";
 }
+
 
 function iataDetails(line) {
   const record = iataRecord(line);
@@ -226,7 +237,12 @@ function readIataOverpacks(source) {
 function paintIataControls() {
   const area = document.querySelector("#iata-overpacks");
   area.replaceChildren();
-  for (const {overpack,index} of availableOverpacks()) {
+  const used = new Set(draft.rows.flatMap(model =>
+    [model.air.overpack,...model.packages.map(line => line.overpack)].filter(Boolean)));
+  const naming = document.querySelector("#iata-overpack-names");
+  naming.hidden = used.size < 2;
+  if (naming.hidden) return;
+  for (const {overpack,index} of availableOverpacks().filter(({overpack}) => used.has(overpack.id))) {
     const label = document.createElement("label");
     label.textContent = "Navn for Overpack #" + (index + 1);
     const input = document.createElement("input");

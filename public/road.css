@@ -169,8 +169,10 @@ dialog::backdrop {background:#293547b5}
   min-width:0;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .package-has-nem .package-table {--package-columns:minmax(5rem,1fr) minmax(0,3fr) minmax(7rem,1.4fr) minmax(7.5rem,1fr) minmax(5rem,1fr) 2rem}
 .is-iata .package-table {--package-columns:minmax(5rem,1fr) minmax(0,2fr) minmax(7rem,1.3fr) minmax(4.5rem,.75fr) minmax(7rem,1.4fr) 2rem}
-.is-multimodal .package-table {--package-columns:minmax(3.75rem,.65fr) minmax(0,2fr) minmax(7rem,1.15fr) repeat(3,minmax(5.2rem,1fr)) 2rem}
-.is-multimodal .package-has-nem .package-table {--package-columns:minmax(3.75rem,.65fr) minmax(0,2fr) minmax(7rem,1.15fr) repeat(3,minmax(5.2rem,1fr)) minmax(5rem,1fr) 2rem}
+.is-multimodal .package-table {--sea-litres-column:minmax(5.2rem,1fr);--nem-column: ;--package-columns:minmax(3.75rem,.65fr) minmax(0,2fr) minmax(7rem,1.15fr) var(--sea-litres-column) repeat(2,minmax(5.2rem,1fr)) var(--nem-column) 2rem}
+.is-multimodal .package-has-nem .package-table {--nem-column:minmax(5rem,1fr)}
+.is-multimodal .sea-without-litres .package-table {--sea-litres-column: }
+.is-multimodal .sea-without-litres .sea-litres,
 .is-multimodal .package-table .road-quantity,body:not(.is-multimodal) .sea-quantity {display:none}
 .package-grid {display:grid;grid-template-columns:var(--package-columns);gap:8px;align-items:start}
 .package-header {background:#e8edf3;padding:8px 10px;font-size:.83rem;font-weight:650}

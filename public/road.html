@@ -170,13 +170,14 @@
       <div class="columns residues" hidden>
         <label>Resternes klasser og sekundærfarer, fx 3, 6.1, 8<input data-field="residue" maxlength="60"></label>
       </div>
+      <label class="check sea-liquid-choice" hidden><input type="checkbox" data-field="seaLiquid"> Godset er flydende</label>
       <div class="tank-amounts amounts" hidden></div>
       <div class="package-table">
         <div class="package-header package-grid" aria-hidden="true">
           <span>Antal kolli</span><span>Emballage</span>
           <span class="package-quantity-heading road-quantity">Mængde</span><span class="road-quantity">Enhed</span>
           <span data-multimodal hidden>Mængdegrundlag</span>
-          <span data-multimodal hidden>Nettovolumen (L)</span>
+          <span class="sea-litres" data-multimodal hidden>Nettovolumen (L)</span>
           <span data-multimodal hidden>Nettovægt (kg)</span>
           <span data-multimodal hidden>Bruttovægt (kg)</span>
           <span class="package-nem-heading" hidden>NEM (kg)</span><span data-iata hidden>Pakkeinstruktion</span>
@@ -256,7 +257,7 @@
   </template>
   <template id="sea-quantity-template">
     <label class="sea-quantity"><span class="package-field-label">Mængdegrundlag</span><select data-sea="basis"><option value="total">I alt</option><option value="per">Pr. kolli</option></select></label>
-    <label class="sea-quantity"><span class="package-field-label">Nettovolumen (L)</span><input data-sea="litres" type="number" min="0" step="any"></label>
+    <label class="sea-quantity sea-litres"><span class="package-field-label">Nettovolumen (L)</span><input data-sea="litres" type="number" min="0" step="any"></label>
     <label class="sea-quantity"><span class="package-field-label">Nettovægt (kg)</span><input data-sea="net" type="number" min="0" step="any"></label>
     <label class="sea-quantity"><span class="package-field-label">Bruttovægt (kg)</span><input data-sea="gross" type="number" min="0" step="any"></label>
   </template>
