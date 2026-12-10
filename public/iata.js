@@ -100,6 +100,7 @@ function refreshIataSelection(card,model) {
   card.querySelector(".suggestions").hidden = true;
   paintSelection(card,model,true);
   paintIataLine(card,model);
+  paintPackageControls(card,model);
   paintPackaging(card,model);
   save();
 }
@@ -192,7 +193,9 @@ function paintIataControls() {
       overpack.mark = input.value;
       for (const card of rowArea.children) {
         const picker = card.querySelector(".iata-assignment");
-        picker.options[index + 1].textContent = makeOverpackOption(overpack,index).textContent;
+        const label = makeOverpackOption(overpack,index).textContent;
+        picker.options[index + 1].textContent = label;
+        for (const extra of card.querySelectorAll('[data-package="overpack"]')) extra.options[index + 1].textContent = label;
       }
       save();
     });
@@ -201,7 +204,10 @@ function paintIataControls() {
     remove.type = "button";
     remove.textContent = "Opløs overpack";
     remove.addEventListener("click", () => {
-      for (const model of draft.rows) if (model.air.overpack === overpack.id) model.air.overpack = "";
+      for (const model of draft.rows) {
+        if (model.air.overpack === overpack.id) model.air.overpack = "";
+        for (const line of model.packages) if (line.overpack === overpack.id) line.overpack = "";
+      }
       draft.iataOverpacks = draft.iataOverpacks.filter(item => item !== overpack);
       paintMode();
       save();
@@ -212,6 +218,13 @@ function paintIataControls() {
   document.querySelector("#iata-group").disabled = !iataMarks.size || draft.iataOverpacks.length >= 30;
 }
 
+function selectCargoAircraft() {
+  if (airCargo()) return;
+  draft.iataAircraft = "cao";
+  document.querySelector("#iataAircraft").value = "cao";
+  status("Flytypen er sat til Cargo Aircraft Only.");
+}
+
 function bindIata() {
   const editions = new Set([Number(today.slice(0,4)) - 1960,Number(today.slice(0,4)) - 1959,
     Number(today.slice(0,4)) - 1958,Number(boot.iata.edition),Number(draft.iataEdition)]);
@@ -220,6 +233,7 @@ function bindIata() {
   }
   const repaint = () => {
     for (const card of rowArea.children) paintIataLine(card,cards.get(card));
+    paintPackageCards();
   };
   document.querySelector("#iata-group").addEventListener("click", () => {
     if (!iataMarks.size || draft.iataOverpacks.length >= 30) return;
@@ -266,11 +280,7 @@ function bindIata() {
     }
     if (target.matches(".iata-pi")) {
       line.option = target.value;
-      if (line.option === "cao" && !airCargo()) {
-        draft.iataAircraft = "cao";
-        document.querySelector("#iataAircraft").value = "cao";
-        status("Flytypen er sat til Cargo Aircraft Only.");
-      }
+      if (line.option === "cao") selectCargoAircraft();
     }
     paintIataLine(card,model);
     save();
@@ -278,10 +288,11 @@ function bindIata() {
 }
 
 function iataGroups() {
+  const lines = documentLines();
   const groups = draft.iataOverpacks.map(overpack => ({
-    ...overpack,lines:draft.rows.filter(model => model.air.overpack === overpack.id)
+    ...overpack,lines:lines.filter(model => model.air.overpack === overpack.id)
   })).filter(group => group.lines.length);
-  const loose = draft.rows.filter(model => !model.air.overpack);
+  const loose = lines.filter(model => !model.air.overpack);
   return {groups,loose};
 }
 
@@ -297,8 +308,8 @@ function validateIata() {
     }
   }
   const radioactive = new Set();
-  for (const [index,{air:line,pack,count,techEn}] of draft.rows.entries()) {
-    const prefix = "Godslinje " + (index + 1) + " · ";
+  for (const {air:line,pack,count,techEn,lineLabel} of documentLines()) {
+    const prefix = lineLabel + " · ";
     const {hazard,record,option} = iataDetails(line);
     if (line.search || !record) {
       throw new Error(prefix + "Vælg en IATA-stofpost fra den aktuelle DGR-udgave.");

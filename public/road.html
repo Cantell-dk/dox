@@ -98,7 +98,7 @@
       <section class="section action-bar" aria-label="Dokumenthandlinger">
         <div class="buttons">
           <button type="button" class="primary" id="pdf">Gennemse PDF</button>
-          <button type="button" id="reset" class="quiet">Ryd kladde</button>
+          <button type="button" id="reset" class="quiet">Ryd indhold</button>
         </div>
         <p id="editor-message" class="message" role="status" hidden></p>
       </section>
@@ -109,11 +109,11 @@
     <ul id="address-list"></ul>
   </dialog>
   <dialog id="reset-modal" aria-labelledby="reset-title">
-    <div class="section-head"><h2 id="reset-title">Ryd kladden</h2></div>
+    <div class="section-head"><h2 id="reset-title">Ryd indholdet</h2></div>
     <p>En ny kladde åbnes med dine gemte standardoplysninger. Adressebogen bevares.</p>
     <div class="buttons line-buttons">
       <button type="button" value="cancel">Annuller</button>
-      <button type="button" value="reset" class="primary">Ryd kladde</button>
+      <button type="button" value="reset" class="primary">Ryd indhold</button>
     </div>
   </dialog>
   <template id="row-template">
@@ -181,10 +181,11 @@
         <label>Antal kolli<input data-field="count" type="number" min="1" step="1" inputmode="numeric"></label>
         <span class="road-pack-slot" hidden></span>
         <label>Emballage<input data-field="pack" list="packaging-single" maxlength="100" placeholder="Vælg eller indtast"></label>
-        <label>Mængde<input data-field="amount" type="number" min="0" step="any" inputmode="decimal"></label>
+        <label><span class="amount-label">Mængde</span><input data-field="amount" type="number" min="0" step="any" inputmode="decimal"></label>
         <label>Enhed<select data-field="unit" aria-label="Enhed"><option>kg</option><option>L</option></select></label>
         <label class="nem" hidden>NEM (kg)<input data-field="nem" type="number" min="0" step="any" inputmode="decimal"></label>
       </div>
+      <label class="check amount-basis" hidden><input type="checkbox" data-field="perPackage"> Angiv mængde pr. kolli</label>
       <div class="columns adr-net" hidden></div>
       <details class="multimodal-details" data-multimodal hidden>
         <summary>Multimodale oplysninger for godslinjen</summary>
@@ -205,7 +206,35 @@
         <label hidden>Transportform for tom, urenset transport<select data-field="emptyTransport"><option value="">Vælg transportform</option><option value="tank">Tankvogn</option><option value="bulk">Bulktransport</option></select></label>
         <label class="check"><input data-field="together" type="checkbox"> Sammenpakket med foregående</label>
       </div>
+      <div class="extra-packages"></div>
+      <div hidden><button type="button" class="quiet" data-add-package>+ Emballagelinje</button></div>
     </article>
+  </template>
+  <template id="package-template">
+    <fieldset class="package-line">
+      <legend></legend>
+      <div class="amounts">
+        <label>Antal kolli<input data-package="count" type="number" min="1" step="1"></label>
+        <label>Emballage<input data-package="pack" list="packaging-single" maxlength="100"></label>
+        <label>Mængde pr. kolli<input data-package="amount" type="number" min="0" step="any"></label>
+        <label>Enhed<select data-package="unit"><option>kg</option><option>L</option></select></label>
+        <label class="package-nem" hidden>NEM i alt (kg)<input data-package="nem" type="number" min="0" step="any"></label>
+      </div>
+      <div class="columns package-air" hidden>
+        <label>Pakkeinstruktion<select data-package="option"></select></label>
+        <label>Tilknyttet overpack<select data-package="overpack"></select></label>
+        <label class="package-air-net" hidden>Nettomængde pr. kolli (kg)<input data-package="airNet" type="number" min="0" step="any"></label>
+        <label>Godkendelse (Authorization)<input data-package="authorization" maxlength="200"></label>
+        <label>Supplerende kollioplysninger (engelsk)<input data-package="notes" maxlength="240"></label>
+      </div>
+      <div class="columns package-sea" hidden>
+        <label>Kollimærker<input data-package="marks" maxlength="150"></label>
+        <label>Bruttovægt i alt (kg)<input data-package="gross" type="number" min="0" step="any"></label>
+        <label class="package-net">Nettovægt i alt (kg)<input data-package="net" type="number" min="0" step="any"></label>
+        <label>Rumfang i alt (m³)<input data-package="volume" type="number" min="0" step="any"></label>
+      </div>
+      <button type="button" class="quiet" data-remove-package>Fjern emballagelinje</button>
+    </fieldset>
   </template>
   <datalist id="packaging-single"></datalist>
   <datalist id="packaging-many"></datalist>
