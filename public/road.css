@@ -163,3 +163,9 @@ dialog::backdrop {background:#293547b5}
 .imdg-footer .imdg-field:nth-child(-n+2) {min-height:74px}
 .imdg-receipt {grid-column:span 2}
 .imdg-footer .signature {display:block;max-height:32px;max-width:95px}
+
+.extra-packages:empty {display:none}
+.package-line {min-width:0;margin:6px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.package-line legend {padding:0 5px;font-weight:650}
+.package-line .columns,.package-line button {margin-top:8px}
+#reset-modal {position:fixed;inset:auto 0;margin:0 auto;transform:translateY(-50%)}

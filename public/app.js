@@ -394,11 +394,27 @@ function editor() {
       <label><input type="radio" name="document-mode" value="iata" aria-label="IATA Shipper’s Declaration" title="IATA Shipper’s Declaration"> <span aria-hidden="true">✈️ IATA</span></label>
     </fieldset><a class="button secondary" id="adr-lookup" href="/stoffer">Slå stof op</a></div>
     <p class="status" id="save-status" role="status">Indlæser kladde…</p>
-    <iframe class="editor-frame" id="editor" title="Transportdokumentets felter" sandbox="allow-scripts allow-downloads allow-modals"></iframe>`, true);
+    <iframe class="editor-frame" id="editor" title="Transportdokumentets felter" sandbox="allow-scripts allow-downloads allow-modals"></iframe>
+    <div class="floating-document-actions" aria-label="Dokumenthandlinger">
+      <p class="floating-editor-status" role="status" hidden></p>
+      <button type="button" class="button secondary small" data-editor-action="reset" disabled>Ryd indhold</button>
+      <button type="button" class="button secondary small" data-editor-action="add" disabled>+ Tilføj godslinje</button>
+      <button type="button" class="button small" data-editor-action="pdf" disabled>Gennemse PDF</button>
+    </div>`, true);
 
   const frame = document.querySelector("#editor");
   const status = document.querySelector("#save-status");
   const modeControl = document.querySelector("#document-mode");
+  const actions = document.querySelector(".floating-document-actions");
+  const actionButtons = Object.fromEntries([...actions.querySelectorAll("button")].map(button => [button.dataset.editorAction,button]));
+  const editorStatus = actions.querySelector(".floating-editor-status");
+  actions.addEventListener("click", event => {
+    const action = event.target.closest("button")?.dataset.editorAction;
+    if (action) {
+      const resetTop = innerHeight / 2 - frame.getBoundingClientRect().top;
+      frame.contentWindow.postMessage({type:"cantell:editor-action",action,resetTop},"*");
+    }
+  });
   function paintMode() {
     document.querySelector("#adr-lookup").hidden = mode !== "adr";
     modeControl.querySelector(`input[value="${mode}"]`).checked = true;
@@ -454,6 +470,7 @@ function editor() {
   };
   function startFrame(withSelection) {
     ready = false;
+    for (const button of Object.values(actionButtons)) button.disabled = true;
     status.textContent = "Indlæser kladde…";
     clearTimeout(loadTimeout);
     loadTimeout = setTimeout(() => {
@@ -470,7 +487,7 @@ function editor() {
     if (event.source !== frame.contentWindow || event.origin !== "null" || !event.data) return;
     const message = event.data;
     if (message.type === "cantell:height" && Number.isFinite(message.height)) {
-      frame.style.height = Math.min(8500, Math.max(680, message.height + 8)) + "px";
+      frame.style.height = Math.max(680, message.height + 8) + "px";
       if (!ready) {
         ready = true;
         clearTimeout(loadTimeout);
@@ -482,6 +499,16 @@ function editor() {
         }
         status.textContent = "Kladden gemmes automatisk på din konto";
       }
+    } else if (message.type === "cantell:actions") {
+      actionButtons.reset.disabled = false;
+      actionButtons.add.disabled = !message.canAdd;
+      actionButtons.pdf.disabled = !message.canPreview;
+    } else if (message.type === "cantell:reset-closed") {
+      if (getComputedStyle(actions).display !== "none") actionButtons.reset.focus({preventScroll:true});
+    } else if (message.type === "cantell:editor-status" && typeof message.text === "string") {
+      editorStatus.textContent = message.text;
+      editorStatus.classList.toggle("error",Boolean(message.error));
+      editorStatus.hidden = !message.text;
     } else if (message.type === "cantell:draft" && Array.isArray(message.changes)) {
       if (message.reset) reset = true;
       pending.push(...message.changes);
