@@ -199,7 +199,7 @@
             <span class="road-pack-slot" hidden></span>
             <label><span class="package-field-label">Emballage</span><input data-field="pack" list="packaging-single" maxlength="100" placeholder="Vælg eller indtast"></label>
             <span class="road-quantity-slot" hidden></span>
-            <label><span class="amount-label package-field-label">Mængde</span><input data-field="amount" type="number" min="0" step="any" inputmode="decimal"><small class="row-amount-basis" aria-hidden="true">I alt</small></label>
+            <label><span class="amount-label package-field-label">Mængde</span><input data-field="amount" type="number" min="0" step="any" inputmode="decimal"></label>
             <label><span class="package-field-label">Enhed</span><select data-field="unit" aria-label="Enhed"><option>kg</option><option>L</option></select></label>
             <label class="nem" hidden><span class="package-field-label">NEM (kg)</span><input data-field="nem" type="number" min="0" step="any" inputmode="decimal"></label>
           </div>
@@ -207,7 +207,6 @@
         <div class="extra-packages"></div>
         <div hidden><button type="button" class="package-icon" data-add-package aria-label="Tilføj emballagelinje" title="Tilføj emballagelinje">+</button></div>
       </div>
-      <label class="check amount-basis" hidden><input type="checkbox" data-field="perPackage"> Angiv mængde pr. kolli</label>
       <div class="columns adr-net" hidden></div>
       <details class="multimodal-details" data-multimodal hidden>
         <summary>Multimodale oplysninger for godslinjen</summary>
@@ -226,7 +225,7 @@
       <div class="package-grid">
         <label><span class="package-field-label">Antal kolli</span><input data-package="count" type="number" min="1" step="1"></label>
         <label><span class="package-field-label">Emballage</span><input data-package="pack" list="packaging-single" maxlength="100"></label>
-        <label><span class="package-field-label">Mængde pr. kolli</span><input data-package="amount" type="number" min="0" step="any"><small class="row-amount-basis" aria-hidden="true">Pr. kolli</small></label>
+        <label><span class="package-field-label">Mængde</span><input data-package="amount" type="number" min="0" step="any"></label>
         <label><span class="package-field-label">Enhed</span><select data-package="unit"><option>kg</option><option>L</option></select></label>
         <label class="package-nem" hidden><span class="package-field-label">NEM i alt (kg)</span><input data-package="nem" type="number" min="0" step="any"></label>
         <label class="package-pi" hidden><span class="package-field-label">Pakkeinstruktion</span><select data-package="option"></select></label>
