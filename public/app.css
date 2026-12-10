@@ -121,6 +121,9 @@ select.control {appearance:none; padding-right:34px; background:linear-gradient(
 .dialog-head {display:flex; justify-content:space-between; gap:18px; align-items:flex-start; margin-bottom:15px}
 dialog {width:min(92vw,640px); max-height:90vh; overflow:auto; color:var(--ink); padding:25px; border:none; border-radius:16px; box-shadow:0 30px 90px #27344560}
 dialog::backdrop {background:#293547b5}
+#reset-modal {position:fixed;inset:0;margin:auto;width:min(92vw,460px);max-height:calc(100dvh - 32px)}
+#reset-modal::backdrop {background:rgb(0 0 0 / 48%)}
+#reset-modal p {margin:12px 0 0}
 dialog.preview {width:min(94vw,920px)}
 .preview iframe {border:1px solid var(--line); width:100%; height:65vh; margin-bottom:13px}
 .modal-actions {display:flex; flex-wrap:wrap; gap:8px; margin-top:15px}

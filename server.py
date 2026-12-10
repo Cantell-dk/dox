@@ -151,6 +151,11 @@ def init_db():
             key TEXT PRIMARY KEY, started INTEGER NOT NULL, count INTEGER NOT NULL
         );
         {documents};
+        CREATE TABLE IF NOT EXISTS numbered_documents (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            id TEXT NOT NULL, number BIGINT NOT NULL,
+            PRIMARY KEY(user_id, id), UNIQUE(user_id, number)
+        );
         CREATE TABLE IF NOT EXISTS document_generations (
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             id TEXT NOT NULL, PRIMARY KEY(user_id, id)
@@ -603,6 +608,7 @@ class Handler(BaseHTTPRequestHandler):
             user = self.user(db)
             if not user:
                 return self.json(401, {"error": "Din session er udløbet. Log ind igen."})
+            result = {}
             if path == "/api/logout":
                 db.execute("DELETE FROM sessions WHERE token = ?", (token_hash(self.session_token()),))
                 db.commit()
@@ -621,7 +627,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/settings":
                 self.save_user_defaults(db, user["id"], data)
             elif path == "/api/documents":
-                self.save_document(db, user["id"], data)
+                result["name"] = self.save_document(db, user["id"], data)
                 if "generationId" in data:
                     self.record_generation(db, user["id"], data["generationId"])
             elif path == "/api/documents/generations":
@@ -641,7 +647,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 return self.json(404, {"error": "Siden blev ikke fundet."})
             db.commit()
-        self.json(200, {})
+        self.json(200, result)
 
     def login(self, data):
         email = clean_email(data.get("email", ""))
@@ -730,10 +736,12 @@ class Handler(BaseHTTPRequestHandler):
         )
         if (not isinstance(document_id, str) or not DOCUMENT_ID.fullmatch(document_id)
                 or mode not in DOCUMENT_MODES
-                or not isinstance(name, str) or not name.strip() or len(name) > 200
+                or (name is not None and (not isinstance(name, str) or not name.strip() or len(name) > 200))
                 or not isinstance(snapshot, str) or len(snapshot.encode()) > MAX_BODY - 50_000
-                or not isinstance(json.loads(snapshot), dict)
                 or not isinstance(encoded, str) or len(encoded) > (MAX_PDF + 2) // 3 * 4):
+            raise ValueError("Dokumentdata kunne ikke gemmes.")
+        details = json.loads(snapshot)
+        if not isinstance(details, dict):
             raise ValueError("Dokumentdata kunne ikke gemmes.")
         try:
             pdf = base64.b64decode(encoded, validate=True)
@@ -741,6 +749,19 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("PDF-filen kunne ikke læses.") from None
         if not pdf.startswith(b"%PDF-") or len(pdf) > MAX_PDF:
             raise ValueError("PDF-filen kunne ikke gemmes.")
+        if name is None:
+            if any(not isinstance(details.get(key, ""), str) or details.get(key, "").strip()
+                   for key in ("sender", "recipient")):
+                raise ValueError("Automatisk nummerering kræver tom afsender og modtager.")
+            # Keep the number tied to the document ID, including across saves and deletions.
+            db.execute(
+                "INSERT INTO numbered_documents (user_id,id,number) "
+                "SELECT ?,?,COALESCE(MAX(number),0)+1 FROM numbered_documents WHERE user_id=? "
+                "ON CONFLICT (user_id,id) DO NOTHING", (user_id, document_id, user_id),
+            )
+            number = db.execute("SELECT number FROM numbered_documents WHERE user_id=? AND id=?",
+                                (user_id, document_id)).fetchone()["number"]
+            name = f"Dokument #{number}.pdf"
         db.execute(
             "INSERT INTO documents (user_id,id,name,mode,created,snapshot,pdf) VALUES (?,?,?,?,?,?,?) "
             "ON CONFLICT (user_id,id) DO UPDATE SET name=excluded.name, mode=excluded.mode, "
@@ -749,6 +770,7 @@ class Handler(BaseHTTPRequestHandler):
         )
 
         db.execute("DELETE FROM drafts WHERE user_id=? AND slot=?", (user_id, "history:" + document_id))
+        return name
 
     @staticmethod
     def delete_document(db, user_id, document_id):

@@ -102,8 +102,9 @@ function imageData(value) {
   return typeof value === "string" && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
 }
 function docName(extension) {
-  const sender = draft.sender.split("\n")[0].trim();
-  const recipient = draft.recipient.split("\n")[0].trim();
+  const sender = draft.sender.trim().split("\n")[0].trim();
+  const recipient = draft.recipient.trim().split("\n")[0].trim();
+  if (!sender && !recipient) return null;
   return [...[sender,recipient].filter(Boolean).map(s => s.slice(0,55)),draft.date || today, {adr:"ADR",multimodal:"Multimodal",iata:"IATA"}[mode]]
     .join(" - ").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_") + "." + extension;
 }
@@ -1208,29 +1209,13 @@ function sanitizeDraft(source) {
   }
   return result;
 }
-const resetDialog = document.querySelector("#reset-modal");
-const resetButton = document.querySelector("#reset");
-let floatingReset = false;
-function showReset(top, floating = false) {
-  if (resetDialog.open) return;
-  floatingReset = floating;
-  resetDialog.returnValue = "";
-  resetDialog.showModal();
-  const halfHeight = resetDialog.offsetHeight / 2;
-  resetDialog.style.top = Math.max(halfHeight + 8,Math.min(innerHeight - halfHeight - 8,top)) + "px";
-}
-resetButton.addEventListener("click", () => showReset(resetButton.getBoundingClientRect().top));
-resetDialog.addEventListener("click", event => {
-  if (event.target.matches("button[value]")) resetDialog.close(event.target.value);
-});
-resetDialog.addEventListener("close", () => {
-  if (floatingReset) post("reset-closed");
-  if (resetDialog.returnValue !== "reset") return;
+document.querySelector("#reset").addEventListener("click", () => post("confirm-reset"));
+function resetDocument() {
   draft = newDocument();
   paintForm();
   status("Kladden er ryddet.");
   save();
-});
+}
 
 const formatPoint = value => value.toLocaleString("da-DK",{maximumFractionDigits:8});
 function pointsResult() {
@@ -1292,7 +1277,6 @@ function fireworkNotes() {
 }
 
 function validate() {
-  if (!draft.sender.trim() || !draft.recipient.trim()) throw new Error("Udfyld afsender og modtager.");
   if (!draft.date || !/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) throw new Error("Indtast dato for dokumentet under udsteder.");
   if (mode === "iata") return validateIata();
   for (const [index,model] of draft.rows.entries()) {
@@ -1550,7 +1534,7 @@ addEventListener("message", event => {
   if (event.source !== parent) return;
   if (event.data?.type === "cantell:save-now") save();
   if (event.data?.type === "cantell:editor-action" && ["add","pdf","reset"].includes(event.data.action)) {
-    if (event.data.action === "reset" && Number.isFinite(event.data.resetTop)) showReset(event.data.resetTop,true);
+    if (event.data.action === "reset") resetDocument();
     else document.getElementById(event.data.action).click();
   }
   if (event.data?.type === "cantell:mode" && ["adr","multimodal","iata"].includes(event.data.mode)) {
