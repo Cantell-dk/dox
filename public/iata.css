@@ -43,7 +43,7 @@
 .iata-declaration > div {padding:6px 8px;overflow-wrap:anywhere}
 .iata-declaration > div + div {border-left:1px solid #000}
 .iata-declaration b {display:block;min-height:13px;margin:2px 0}
-.iata-declaration .iata-signatory-value {margin-inline-start:.85em}
+.iata-declaration .iata-signatory-value {margin-inline-start:1.15em}
 .iata-declaration .pdf-signature img {display:block;max-height:28px;margin-inline:auto}
 
 .iata-repeat-identification .iata-identification,.iata-repeat-packaging .iata-packaging {display:none}
