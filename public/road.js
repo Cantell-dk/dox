@@ -765,7 +765,7 @@ function applyRoadSelection(card,model,row,nameIndex,product) {
     model.flashpoint = "";
     model.techDa = product?.techDa || "";
     const resolvedAirVariant = !productChanged && !card.dataset.selectedId && iataRecord(model.air);
-    if (!resolvedAirVariant || !matchesIataRow(resolvedAirVariant,row,nameIndex,model)) {
+    if (!resolvedAirVariant || !iataCandidates(row,nameIndex,model).includes(resolvedAirVariant)) {
       model.techEn = product?.techEn || "";
     }
     if (row.un === "0478") syncPyrotechnicName(model);
@@ -829,22 +829,7 @@ function searchGoods(input, card, model, selectedId) {
     });
     list.append(button);
   }
-  const airMatches = mode === "iata" && !productSearch && !selectedId ?
-    currentIataEntries().filter(entry => words.every(word =>
-      searchFold([entry.number,iataLabel(entry)].join(" ")).includes(word)) &&
-      !matches.some(({row,index}) => matchesIataRow(entry,row,index,model)))
-      .slice(0,30 - matches.length) : [];
-  for (const record of airMatches) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = record.number + " " + iataLabel(record);
-    button.addEventListener("click", () => {
-      chooseIataRecord(card,model,record);
-      input.focus();
-    });
-    list.append(button);
-  }
-  if (!matches.length && !airMatches.length) {
+  if (!matches.length) {
     const no = document.createElement("p");
     no.className = "no-result";
     no.textContent = productSearch ? "Ingen produkter fundet. Tilføj produkter under Produktliste." :
