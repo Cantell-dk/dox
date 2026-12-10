@@ -173,7 +173,12 @@
       <div class="tank-amounts amounts" hidden></div>
       <div class="package-table">
         <div class="package-header package-grid" aria-hidden="true">
-          <span>Antal kolli</span><span>Emballage</span><span class="package-quantity-heading">Mængde</span><span>Enhed</span>
+          <span>Antal kolli</span><span>Emballage</span>
+          <span class="package-quantity-heading road-quantity">Mængde</span><span class="road-quantity">Enhed</span>
+          <span data-multimodal hidden>Mængdegrundlag</span>
+          <span data-multimodal hidden>Nettovolumen (L)</span>
+          <span data-multimodal hidden>Nettovægt (kg)</span>
+          <span data-multimodal hidden>Bruttovægt (kg)</span>
           <span class="package-nem-heading" hidden>NEM (kg)</span><span data-iata hidden>Pakkeinstruktion</span>
         </div>
         <div class="primary-package package-line" role="group" aria-label="Emballagelinje 1">
@@ -190,8 +195,8 @@
             <span class="road-pack-slot" hidden></span>
             <label><span class="package-field-label">Emballage</span><input data-field="pack" list="packaging-single" maxlength="100" placeholder="Vælg eller indtast"></label>
             <span class="road-quantity-slot" hidden></span>
-            <label><span class="amount-label package-field-label">Mængde</span><input data-field="amount" type="number" min="0" step="any" inputmode="decimal"></label>
-            <label><span class="package-field-label">Enhed</span><select data-field="unit" aria-label="Enhed"><option>kg</option><option>L</option></select></label>
+            <label class="road-quantity"><span class="amount-label package-field-label">Mængde</span><input data-field="amount" type="number" min="0" step="any" inputmode="decimal"></label>
+            <label class="road-quantity"><span class="package-field-label">Enhed</span><select data-field="unit" aria-label="Enhed"><option>kg</option><option>L</option></select></label>
             <label class="nem" hidden><span class="package-field-label">NEM (kg)</span><input data-field="nem" type="number" min="0" step="any" inputmode="decimal"></label>
           </div>
         </div>
@@ -203,7 +208,7 @@
         <summary>Multimodale oplysninger for godslinjen</summary>
         <div class="columns multimodal-line">
           <label>Kollimærker<input data-field="marks" maxlength="150"></label>
-          <label>Bruttovægt (kg)<input data-field="gross" type="number" min="0" step="any"></label>
+          <label class="tank-gross" hidden>Bruttovægt i alt (kg)<input data-field="gross" type="number" min="0" step="any"></label>
           <label class="net-weight"><span>Nettovægt (kg)</span><input data-field="net" type="number" min="0" step="any"></label>
           <label>Rumfang (m³)<input data-field="volume" type="number" min="0" step="any"></label>
           <label class="flashpoint" hidden>Flammepunkt (°C, lukket kop)<input data-field="flashpoint" type="number" step="any"></label>
@@ -229,8 +234,8 @@
       <div class="package-grid">
         <label><span class="package-field-label">Antal kolli</span><input data-package="count" type="number" min="1" step="1"></label>
         <label><span class="package-field-label">Emballage</span><input data-package="pack" list="packaging-single" maxlength="100"></label>
-        <label><span class="package-field-label">Mængde</span><input data-package="amount" type="number" min="0" step="any"></label>
-        <label><span class="package-field-label">Enhed</span><select data-package="unit"><option>kg</option><option>L</option></select></label>
+        <label class="road-quantity"><span class="package-field-label">Mængde</span><input data-package="amount" type="number" min="0" step="any"></label>
+        <label class="road-quantity"><span class="package-field-label">Enhed</span><select data-package="unit"><option>kg</option><option>L</option></select></label>
         <label class="package-nem" hidden><span class="package-field-label">NEM i alt (kg)</span><input data-package="nem" type="number" min="0" step="any"></label>
         <label class="package-pi" hidden><span class="package-field-label">Pakkeinstruktion</span><select data-package="option"></select></label>
         <button type="button" class="package-icon" data-remove-package aria-label="Fjern emballagelinje" title="Fjern emballagelinje"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>
@@ -244,12 +249,16 @@
         <summary>Multimodale oplysninger for emballagelinjen</summary>
         <div class="columns">
           <label>Kollimærker<input data-package="marks" maxlength="150"></label>
-          <label>Bruttovægt i alt (kg)<input data-package="gross" type="number" min="0" step="any"></label>
-          <label class="package-net">Nettovægt i alt (kg)<input data-package="net" type="number" min="0" step="any"></label>
           <label>Rumfang i alt (m³)<input data-package="volume" type="number" min="0" step="any"></label>
         </div>
       </details>
     </div>
+  </template>
+  <template id="sea-quantity-template">
+    <label class="sea-quantity"><span class="package-field-label">Mængdegrundlag</span><select data-sea="basis"><option value="total">I alt</option><option value="per">Pr. kolli</option></select></label>
+    <label class="sea-quantity"><span class="package-field-label">Nettovolumen (L)</span><input data-sea="litres" type="number" min="0" step="any"></label>
+    <label class="sea-quantity"><span class="package-field-label">Nettovægt (kg)</span><input data-sea="net" type="number" min="0" step="any"></label>
+    <label class="sea-quantity"><span class="package-field-label">Bruttovægt (kg)</span><input data-sea="gross" type="number" min="0" step="any"></label>
   </template>
   <datalist id="packaging-single"></datalist>
   <datalist id="packaging-many"></datalist>
