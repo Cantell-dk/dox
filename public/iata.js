@@ -47,8 +47,8 @@ function iataPackageAmount(model,packing,airAmount,airUnit) {
   if (airAmount || model.bulk || model.empty || model.together) return airAmount;
   const roadUnit = packing.roadUnit || model.unit;
   if (airUnit !== roadUnit) return "";
-  return packing !== model || model.perPackage ? packing.amount :
-    weightText(Number(model.amount) / Number(model.count));
+  return packing.perPackage ? packing.amount :
+    weightText(Number(packing.amount) / Number(packing.count));
 }
 
 function storeIataPackageAmount(model,packing,value,unit) {
@@ -56,8 +56,8 @@ function storeIataPackageAmount(model,packing,value,unit) {
   const unitKey = packing === model ? "unit" : "roadUnit";
   if (value && !packing.amount) packing[unitKey] = unit;
   if (unit !== packing[unitKey]) return value;
-  packing.amount = packing !== model || model.perPackage || !value ? value :
-    weightText(Number(value) * Number(model.count));
+  packing.amount = packing.perPackage || !value ? value :
+    weightText(Number(value) * Number(packing.count));
   return value && !packing.amount ? value : "";
 }
 
@@ -295,7 +295,7 @@ function bindIata() {
     if (key === "quantity") {
       model.air.quantity = storeIataPackageAmount(model,model,event.target.value,model.air.unit);
       card.querySelector('[data-field="amount"]').value = model.amount;
-      card.querySelector('[data-field="unit"]').value = model.unit;
+      paintRoadUnit(card.querySelector('[data-field="unit"]'),model.unit,model.perPackage);
       if (!model.air.quantity) model.amountFromNet = false;
     } else {
       model.air[key] = event.target.value;

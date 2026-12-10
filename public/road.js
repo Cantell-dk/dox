@@ -56,7 +56,7 @@ const multimodalFields = ["documentNumber","forwarder","emergencyPhone","vessel"
 const common = ["sender","recipient","issuer","issuerName","date","reference","additional",...multimodalFields,...iataFields];
 let mode = "adr";
 const maxLines = 30;
-const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",airAmount:"",unit:"",nem:"",net:"",gross:"",volume:"",marks:"",
+const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",perPackage:true,airAmount:"",unit:"",nem:"",net:"",gross:"",volume:"",marks:"",
   option:"",overpack:"",airNet:"",authorization:"",notes:""});
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"", techDa:"", techEn:"", firework:"",
   hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
@@ -295,7 +295,7 @@ function documentLines() {
       air:{...model.air,quantity:iataPackageAmount(model,model,model.air.quantity,model.air.unit)},
       amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
     return [first,...model.packages.map((line,packageIndex) => ({
-      ...model, goodsIndex:index, count:line.count, pack:line.pack, amount:total(line.amount,line.count),
+      ...model, goodsIndex:index, count:line.count, pack:line.pack, amount:line.perPackage ? total(line.amount,line.count) : line.amount,
       unit:line.roadUnit, nem:line.nem, gross:line.gross, volume:line.volume, marks:line.marks, net:line.net,
       bulk:false, together:false, lineLabel:label + " · Emballagelinje " + (packageIndex + 2),
       air:{...model.air,quantity:iataPackageAmount(model,line,line.airAmount,line.unit),
@@ -303,6 +303,23 @@ function documentLines() {
         net:line.airNet,authorization:line.authorization,notes:line.notes}
     }))];
   });
+}
+
+function paintRoadUnit(select,unit,perPackage,totalOnly = false) {
+  select.replaceChildren(...["kg","L"].flatMap(symbol => totalOnly ? [new Option(symbol,symbol)] : [
+    new Option(symbol + " pr. kolli",symbol + ":per"),
+    new Option(symbol + " i alt",symbol)
+  ]));
+  select.value = unit + (perPackage && !totalOnly ? ":per" : "");
+}
+
+function setAmountBasis(packing,perPackage) {
+  if (packing.perPackage === perPackage) return;
+  const count = Number(packing.count);
+  if (count > 0 && packing.amount) {
+    packing.amount = weightText(Number(packing.amount) * (perPackage ? 1 / count : count));
+  }
+  packing.perPackage = perPackage;
 }
 
 function paintPackageControls(card,model) {
@@ -325,12 +342,9 @@ function paintPackageControls(card,model) {
   const hasNem = !air && row?.cl === "1";
   card.classList.toggle("package-has-nem",hasNem);
   card.querySelector(".package-nem-heading").hidden = !hasNem;
-  card.querySelector(".amount-basis").hidden = air || !canAdd || !row;
-  card.querySelector(".amount-label").textContent = model.perPackage && !model.bulk && !model.together ?
-    "Mængde pr. kolli" : tank ? "Mængde i tank/bulk" : "Mængde i alt";
-  card.classList.toggle("package-mixed-amounts",!air && !model.perPackage && model.packages.length > 0);
-  card.querySelector(".package-quantity-heading").textContent = air || model.perPackage ?
-    "Mængde pr. kolli" : model.packages.length ? "Mængde" : "Mængde i alt";
+  card.querySelector(".amount-label").textContent = tank ? "Mængde i tank/bulk" : "Mængde";
+  card.querySelector(".package-quantity-heading").textContent = air ? "Mængde pr. kolli" : "Mængde";
+  paintRoadUnit(card.querySelector('[data-field="unit"]'),model.unit,model.perPackage,tank || model.together);
   for (const field of ["bulk","together"]) {
     const input = card.querySelector(`[data-field="${field}"]`);
     const locked = !air && (model.packages.length > 0 ||
@@ -370,8 +384,9 @@ function paintPackageControls(card,model) {
     }
     for (const input of group.querySelectorAll("[data-package]")) {
       const key = input.dataset.package;
-      input.value = key === "amount" && air ? iataPackageAmount(model,line,line.airAmount,line.unit) : key === "unit" && !air ? line.roadUnit : line[key];
+      input.value = key === "amount" && air ? iataPackageAmount(model,line,line.airAmount,line.unit) : line[key];
     }
+    if (!air) paintRoadUnit(unit,line.roadUnit,line.perPackage);
     const paintPack = () => {
       const pack = field("pack");
       pack.setAttribute("list",Number(line.count) > 1 ? "packaging-many" : "packaging-single");
@@ -384,6 +399,11 @@ function paintPackageControls(card,model) {
       const storageKey = key === "amount" && air ? "airAmount" : key === "unit" && !air ? "roadUnit" : key;
       if (storageKey === "airAmount") {
         line.airAmount = storeIataPackageAmount(model,line,event.target.value,line.unit);
+      } else if (storageKey === "roadUnit") {
+        const [unit,basis] = event.target.value.split(":");
+        line.roadUnit = unit;
+        setAmountBasis(line,basis === "per");
+        field("amount").value = line.amount;
       } else {
         line[storageKey] = event.target.value;
       }
@@ -633,14 +653,21 @@ rowArea.addEventListener("input", event => {
     paintSelection(card,model,false);
     searchGoods(input,card,model);
   } else if (input.dataset.field) {
-    model[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
+    if (input.dataset.field === "unit") {
+      const [unit,basis] = input.value.split(":");
+      model.unit = unit;
+      setAmountBasis(model,basis === "per");
+      card.querySelector('[data-field="amount"]').value = model.amount;
+    } else {
+      model[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
+    }
     if (input.dataset.field === "count") {
       paintPackaging(card,model);
       if (mode === "iata") {
         if (model.air.quantity && !model.amount && positive(model.count)) {
           model.air.quantity = storeIataPackageAmount(model,model,model.air.quantity,model.air.unit);
           card.querySelector('[data-field="amount"]').value = model.amount;
-          card.querySelector('[data-field="unit"]').value = model.unit;
+          paintRoadUnit(card.querySelector('[data-field="unit"]'),model.unit,model.perPackage);
         }
         paintIataLine(card,model);
       }
@@ -661,18 +688,11 @@ rowArea.addEventListener("input", event => {
     if (["count","net"].includes(input.dataset.field)) applyProductWeights(card,model);
     if (input.dataset.field === "hazards") paintFlashpoint(card,byId.get(model.id),model);
   }
-  if (input.dataset.field === "perPackage" || (model.perPackage && ["bulk","together"].includes(input.dataset.field) && input.checked)) {
-    if (input.dataset.field !== "perPackage") {
-      model.perPackage = false;
-      card.querySelector('[data-field="perPackage"]').checked = false;
-    }
-    const count = Number(model.count);
-    if (count > 0 && model.amount) {
-      model.amount = weightText(Number(model.amount) * (model.perPackage ? 1 / count : count));
-      card.querySelector('[data-field="amount"]').value = model.amount;
-    }
+  if (["bulk","together"].includes(input.dataset.field) && input.checked) {
+    setAmountBasis(model,false);
+    card.querySelector('[data-field="amount"]').value = model.amount;
   }
-  if (input.matches(".search") || ["bulk","together","perPackage"].includes(input.dataset.field)) paintPackageCards();
+  if (input.matches(".search") || ["bulk","together"].includes(input.dataset.field)) paintPackageCards();
   if (input.matches(".search,[data-field]")) save();
 });
 rowArea.addEventListener("change", event => {
@@ -926,6 +946,7 @@ function sanitizeDraft(source) {
         for (const key of Object.keys(line)) {
           if (typeof sourceLine?.[key] === "string") line[key] = sourceLine[key].slice(0,240);
         }
+        if (typeof sourceLine?.perPackage === "boolean") line.perPackage = sourceLine.perPackage;
         if (!["kg","L"].includes(line.roadUnit)) line.roadUnit = "kg";
         if (!result.iataOverpacks.some(overpack => overpack.id === line.overpack)) line.overpack = "";
         return line;
