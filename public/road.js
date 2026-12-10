@@ -144,7 +144,9 @@ function paintNetLocation(card, model) {
   adrNet.hidden = !shared;
   const destination = shared ? adrNet : card.querySelector(".multimodal-line");
   const label = card.querySelector(".net-weight");
-  label.hidden = !shared && model.unit !== "kg";
+  label.hidden = !shared && (mode !== "multimodal" || (model.unit === "kg" && !model.packages.length));
+  label.querySelector("span").textContent = mode === "multimodal" && model.packages.length ?
+    "Nettovægt i alt (kg)" : "Nettovægt (kg)";
   label.querySelector("input").disabled = label.hidden;
   if (label.parentElement !== destination) {
     if (shared) adrNet.append(label);
@@ -305,6 +307,11 @@ function paintSelection(card, model, restoreInput) {
 }
 const lineCount = () => draft.rows.reduce((count,model) => count + 1 + model.packages.length,0);
 
+function multimodalNetWeight(model) {
+  if (model.unit === "kg") return (model.packages.length && model.net) || model.amount;
+  return model.net;
+}
+
 function documentLines() {
   return draft.rows.flatMap((model,index) => {
     const label = "Godslinje " + (index + 1);
@@ -351,6 +358,7 @@ function paintPackageControls(card,model) {
   const index = draft.rows.indexOf(model);
   const packedTogether = model.together || draft.rows[index + 1]?.together;
   const canAdd = air || (!model.bulk && !packedTogether);
+  paintNetLocation(card,model);
   const add = card.querySelector("[data-add-package]");
   add.parentElement.hidden = !canAdd;
   add.disabled = lineCount() >= maxLines;
@@ -390,7 +398,7 @@ function paintPackageControls(card,model) {
     group.querySelector(".package-sea").open = openDetails.has(packageIndex);
     group.querySelector(".package-nem").hidden = air || row?.cl !== "1";
     const netLabel = group.querySelector(".package-net");
-    netLabel.hidden = line.roadUnit !== "kg";
+    netLabel.querySelector("input").disabled = mode !== "multimodal";
     const field = name => group.querySelector(`[data-package="${name}"]`);
     const unit = field("unit");
     const paintLineNem = () => {
@@ -441,7 +449,6 @@ function paintPackageControls(card,model) {
       }
       if (key === "nem") line.nemPerPackage = line.perPackage;
       if (key === "count") { paintPack(); paintLineNem(); }
-      if (key === "unit" && !air) netLabel.hidden = line.roadUnit !== "kg";
       save();
     };
     group.addEventListener("input",onInput);
@@ -1117,7 +1124,7 @@ function validate() {
     }
     if (!model.empty && row.un !== "3509" && !positive(model.amount)) throw new Error(prefix + "Indtast en positiv mængde.");
     if (row.cl === "1" && !model.empty && Number(model.nem)<=0) throw new Error(prefix + "Indtast NEM i kg.");
-    const net = mode === "multimodal" && model.unit !== "kg" ? "" : model.net;
+    const net = mode === "multimodal" ? multimodalNetWeight(model) : model.net;
     if (net && model.gross && Number(model.gross) < Number(net)) {
       throw new Error(prefix + "Bruttovægten må ikke være mindre end nettovægten.");
     }
@@ -1286,11 +1293,15 @@ function makeMultimodalPdf() {
         row.cl === "1" && model.nem && model.nem + " kg NEQ",
         model.battery376 && draft.carriageClause && ("Carriage in accordance with special provision 376" +
           (model.batteryCategory === "0" ? " · Transport category 0" : ""))].filter(Boolean).join(" · ");
-      const quantity = model.unit === "kg" && model.net ? model.net + " kg" : [model.amount,model.unit].filter(Boolean).join(" ");
+      const net = multimodalNetWeight(model);
+      const quantity = [
+        model.unit === "L" && model.amount && model.amount + " L",
+        net && net + " kg"
+      ].filter(Boolean).join("\n");
       return `<tr><td class="lines">${escapeHtml(model.marks)}</td>
         <td>${escapeHtml(packaging)}<br><strong>${escapeHtml(description)}</strong>
         ${hazard ? "<br>" + escapeHtml(hazard) : ""}</td>
-        <td>${escapeHtml(model.gross)}</td><td>${escapeHtml(quantity)}</td><td>${escapeHtml(model.volume)}</td></tr>`;
+        <td>${escapeHtml(model.gross)}</td><td class="lines">${escapeHtml(quantity)}</td><td>${escapeHtml(model.volume)}</td></tr>`;
     }).join("")}</tbody></table></div>`;
   const footer = `<div class="imdg-container">
     ${field("15. Container identification / vehicle registration",draft.container)}
