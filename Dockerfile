@@ -11,7 +11,7 @@ RUN groupadd --system --gid 10001 dox \
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY server.py catalog-2027.json catalog-da-draft.json imdg-defaults.json packaging.json ./
+COPY server.py catalog-2027.json catalog-da-draft.json imdg-defaults.json imdg-supplement.json packaging.json ./
 COPY public ./public
 COPY licenses ./licenses
 

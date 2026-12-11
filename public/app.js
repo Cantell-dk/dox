@@ -511,7 +511,7 @@ function editor() {
     else if (action) frame.contentWindow.postMessage({type:"cantell:editor-action",action},"*");
   });
   function paintMode() {
-    document.querySelector("#adr-lookup").hidden = mode !== "adr";
+
     modeControl.querySelector(`input[value="${mode}"]`).checked = true;
     frame.contentWindow?.postMessage({type:"cantell:mode",mode}, "*");
   }
@@ -571,9 +571,9 @@ function editor() {
     loadTimeout = setTimeout(() => {
       if (!ready) status.textContent = "Kladden kunne ikke indlæses. Genindlæs siden for at prøve igen.";
     }, 12000);
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({mode});
     if (historyId) params.set("history",historyId);
-    for (const key of ["pick","pickProduct"]) {
+    for (const key of ["pick","pickProduct","pickAir"]) {
       if (withSelection && query.has(key)) params.set(key,query.get(key));
     }
     frame.src = "/editor" + (params.size ? "?" + params : "");
@@ -587,9 +587,10 @@ function editor() {
         ready = true;
         clearTimeout(loadTimeout);
         paintMode();
-        if (query.has("pick") || query.has("pickProduct")) {
+        if (["pick","pickProduct","pickAir"].some(key => query.has(key))) {
           query.delete("pick");
           query.delete("pickProduct");
+          query.delete("pickAir");
           history.replaceState(null,"",location.pathname + (query.size ? "?" + query.toString() : ""));
         }
         status.textContent = "Kladden gemmes automatisk på din konto";
@@ -933,8 +934,8 @@ async function productList(police = false) {
 }
 
 async function catalog() {
-  shell(`<header class="intro"><p class="eyebrow">Tabel A · Kapitel 3.2</p><h1>Opslag i stoflisten</h1>
-    <p class="muted">Søg på UN-nummer eller dansk og engelsk godsbetegnelse.</p></header>
+  shell(`<header class="intro"><p class="eyebrow">ADR · IMDG · IATA</p><h1>Opslag i stoflisten</h1>
+    <p class="muted">Søg på UN- eller ID-nummer og på danske eller engelske godsbetegnelser.</p></header>
     <section class="surface" aria-label="Stofopslag">
       <div class="filters">
         <label class="field">Søg i stoflisten<input type="search" class="control" id="search" placeholder="Fx 1203, benzin eller lithiumionbatteri"></label>
@@ -954,29 +955,50 @@ async function catalog() {
     <details class="source-list"><summary>Kilder og datagrundlag</summary><ul>
       <li><a href="${dnaSource}" target="_blank" rel="noopener">Færdselsstyrelsen og Beredskabsstyrelsen · Dansk grundudgave</a></li>
       <li><a href="${adrSource}" target="_blank" rel="noopener">UNECE · Grundudgave og vedtagne ADR-ændringer</a></li>
+      <li><a href="https://wwwcdn.imo.org/localresources/en/KnowledgeCentre/IndexofIMOResolutions/MSCResolutions/MSC.556%28108%29.pdf" target="_blank" rel="noopener">IMO · IMDG-koden, ændring 42-24</a></li>
       <li><a href="https://treaties.un.org/doc/Publication/CN/2026/CN.395.2026-Frn.pdf" target="_blank" rel="noopener">FN’s notifikation om ikrafttræden</a></li>
     </ul></details>`);
   const results = document.querySelector("#results");
   const count = document.querySelector("#count");
-  let rows;
+  let rows, seaByUn, airByNumber, edition;
   try {
-    rows = await api("/api/catalog");
+    const data = await api("/api/catalog?view=lookup");
+    rows = [...data.rows];
+    seaByUn = new Map(imdgSupplementRows(rows,data.imdg).map(row => [row.un,row]));
+    const numbers = new Set(rows.map(row => "UN " + row.un));
+    for (const [un,row] of seaByUn) {
+      if (!numbers.has("UN " + un)) rows.push({...row, lookupMode:"IMDG"});
+      numbers.add("UN " + un);
+    }
+    edition = data.iata.edition;
+    airByNumber = new Map();
+    for (const record of data.iata.entries) {
+      if (!airByNumber.has(record.number)) airByNumber.set(record.number,[]);
+      airByNumber.get(record.number).push(record);
+      if (numbers.has(record.number)) continue;
+      numbers.add(record.number);
+      rows.push({id:"air-" + record.id, un:record.number.split(" ")[1], number:record.number,
+        da:record.nameDa || record.name, en:record.name, cl:record.hazard.split(" ")[0],
+        c:{},names:[],lookupMode:"IATA"});
+    }
+    rows.sort((a,b) => a.un.localeCompare(b.un));
   } catch (error) {
     count.textContent = error.message;
     return;
   }
   const previous = document.querySelector("#prev"), next = document.querySelector("#next");
   const search = document.querySelector("#search"), classFilter = document.querySelector("#class-filter");
-  const searchable = rows.map(row => ({row, text:fold("UN " + row.un + " " + row.da + " " + row.en)}));
+  const searchable = rows.map(row => ({row, text:fold([row.number || "UN " + row.un,row.da,row.en,...(airByNumber.get(row.number || "UN " + row.un) || []).map(r => r.name)].join(" "))}));
   const size = 25;
   let page = 0;
   let filtered = rows;
   function paint() {
     const start = page * size;
     results.innerHTML = filtered.slice(start,start+size).map(row =>
-      `<tr><td class="un-number">UN ${row.un}</td><td><span class="entry">${clean(row.da)}</span></td>
+      `<tr><td class="un-number">${clean(row.number || "UN " + row.un)}</td><td><span class="entry">${clean(row.da)}</span>
+       ${row.lookupMode || !row.names.length ? `<small class="muted">${clean(row.lookupMode || adrNoteText(row.note))}</small>` : ""}</td>
        <td>${clean(row.cl)}</td><td>${clean(row.c["4"] || "–")}</td><td>${clean(hazardLabels(row.c["5"] || "–"))}</td>
-       <td><button class="button secondary small" type="button" data-entry="${row.id}" aria-label="Vis UN ${row.un}">Vis</button></td></tr>`).join("");
+       <td><button class="button secondary small" type="button" data-entry="${row.id}" aria-label="Vis ${clean(row.number || "UN " + row.un)}">Vis</button></td></tr>`).join("");
     if (!filtered.length) results.innerHTML = '<tr><td colspan="6">Ingen poster matcher søgningen.</td></tr>';
     count.textContent = filtered.length ? `${start+1}–${Math.min(start+size,filtered.length)} af ${filtered.length.toLocaleString("da-DK")} poster` : "0 poster";
     previous.disabled = !page;
@@ -984,8 +1006,8 @@ async function catalog() {
   }
   function filter() {
     const words = fold(search.value.trim()).replace(/^un(?=\d)/, "un ").split(/\s+/);
-    filtered = searchable.filter(item => (!classFilter.value || item.row.cl === classFilter.value)
-      && words.every(word => item.text.includes(word))).map(item => item.row);
+    const available = classFilter.value ? searchable.filter(item => item.row.cl === classFilter.value) : searchable;
+    filtered = catalogMatches(available, words.filter(Boolean)).map(item => item.row);
     page = 0;
     paint();
   }
@@ -1000,9 +1022,21 @@ async function catalog() {
     const detail = Object.entries(fields).filter(([key]) => row.c[key]).sort(([a],[b]) => Number.parseFloat(a)-Number.parseFloat(b))
       .map(([key,title]) => `<div><dt>${key} · ${title}</dt><dd>${clean(key === "5" ? hazardLabels(row.c[key]) : adrFieldText(key, row.c[key]))}</dd></div>`).join("");
     const note = adrNoteText(row.note);
-    openModal(`UN ${row.un} · Klasse ${row.cl}`, `<p><strong>${clean(row.da)}</strong></p><p class="muted">${clean(row.en)}</p>
+    const number = row.number || "UN " + row.un;
+    const sea = number.startsWith("UN ") && seaByUn.get(row.un);
+    const air = airByNumber.get(number) || [];
+    const seaInfo = sea ? `<h3>IMDG</h3><p>${clean(sea.names.length ?
+      [sea.names.map(name => name[1]).join(" / "),sea.c["5"],sea.c["4"] && "PG " + sea.c["4"]].filter(Boolean).join(" · ") : sea.note)}</p>
+      ${sea.names.length && sea.note ? `<p>${clean(sea.note)}</p>` : ""}
+      ${sea.names.length ? `<a class="button secondary" href="/dokument?version=multimodal&amp;pick=${encodeURIComponent(sea.id)}">Brug i multimodalt dokument</a>` : ""}` : "";
+    const airInfo = air.length ? `<h3>IATA · DGR ${clean(edition)} · ${clean(number)}</h3>
+      ${air.map(r => `<p><strong>${clean(r.name)}</strong> · ${clean([r.hazard,r.group].filter(Boolean).join(" · "))}
+      <br>${clean(r.note || (r.allForbidden ? "Forbudt for passager- og fragtfly." :
+        r.options.map(([type,pi]) => ({lq:"LQ",pax:"PAX",cao:"CAO"}[type] + " " + pi)).join(" · ") || "Ingen pakkeinstruktion angivet."))}<br>
+      <a href="/dokument?version=iata&amp;pickAir=${encodeURIComponent(r.id)}">Vis i IATA-dokumentet</a></p>`).join("")}` : "";
+    openModal(`${number} · Klasse ${row.cl}`, `<p><strong>${clean(row.da)}</strong></p><p class="muted">${clean(row.en)}</p>
       ${note ? `<p class="note">${clean(note)}</p>` : ""}<dl class="detail-grid">${detail}</dl>
-      ${row.names.length ? `<div class="modal-actions"><a class="button" href="/dokument?pick=${row.id}">Brug i dokument</a></div>` : ""}`);
+      ${row.names.length && !row.lookupMode ? `<div class="modal-actions"><a class="button" href="/dokument?pick=${row.id}">Brug i dokument</a></div>` : ""}${seaInfo}${airInfo}`);
   });
   paint();
 }

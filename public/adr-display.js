@@ -11,3 +11,26 @@ function adrFieldText(column, value = "") {
 function adrNoteText(note = "") {
   return (note || "").replace("Kontrollér de særlige dokumentkrav til klasse 1 i ADR 5.4.1.2.1.", "").trim();
 }
+
+// Keep exact words such as “hø” ahead of partial matches such as “højst”.
+function catalogMatches(items, words) {
+  if (!words.length) return items;
+  const exact = [], partial = [];
+  for (const item of items) {
+    if (!words.every(word => item.text.includes(word))) continue;
+    const tokens = item.text.split(/[^\p{L}\p{N}]+/u);
+    (words.every(word => tokens.includes(word)) ? exact : partial).push(item);
+  }
+  return exact.concat(partial);
+}
+
+function imdgSupplementRows(catalog, supplement) {
+  const adr = new Map(catalog.map(row => [row.un, row]));
+  return Object.entries(supplement).map(([un, sea]) => {
+    const road = adr.get(un);
+    const names = sea.names || [];
+    return {un, id:road?.id || un + "-imdg", cl:sea.c?.["5"]?.split(" ")[0] || road?.cl,
+      da:road?.da || names[0][0], en:road?.en || names[0][1], names, c:sea.c || {},
+      note:sea.note || "", seaOnly:true};
+  });
+}

@@ -7,6 +7,15 @@ const imdgById = new Map(
     ids.split(" ").map(id => [id, {ems,marine:Boolean(flags & 1),tank:Boolean(flags & 2),bulk:Boolean(flags & 4)}]))
 );
 const byId = new Map(catalog.map(row => [row.id, row]));
+const seaRows = imdgSupplementRows(catalog, boot.imdg);
+const seaById = new Map(seaRows.map(row => [row.id, row]));
+for (const row of seaRows) {
+  const data = boot.imdg[row.un];
+  if (data.ems) imdgById.set(row.id, {ems:data.ems, tank:Boolean(data.tank)});
+}
+function documentRow(id) {
+  return (mode === "multimodal" && seaById.get(id)) || byId.get(id);
+}
 const pyrotechnicNames = new Map([
   ["Signalblus", "Signal flares"],
   ["Signalpatroner", "Signal cartridges"],
@@ -54,13 +63,14 @@ const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Copenhagen"}).f
 const multimodalFields = ["documentNumber","forwarder","emergencyPhone","vessel","loadingPort","dischargePort",
   "destination","container","seal","containerType","tare","totalGross","issuerPlace","issuerRole","carriageClause"];
 const common = ["sender","recipient","issuer","issuerName","date","reference","additional",...multimodalFields,...iataFields];
-let mode = "adr";
+const requestedMode = new URLSearchParams(location.search).get("mode");
+let mode = ["multimodal","iata"].includes(requestedMode) ? requestedMode : "adr";
 const maxLines = 30;
 const seaFields = ["litres","net","gross"];
 const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",seaValues:{},perPackage:true,airAmount:"",unit:"",nem:"",nemPerPackage:false,net:"",gross:"",volume:"",marks:"",
   option:"",overpack:"",airNet:"",authorization:"",notes:""});
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"",nemPerPackage:false, techDa:"", techEn:"", firework:"",
-  hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
+  hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
@@ -194,7 +204,7 @@ function applyProductWeights(card, model) {
   paintNem(card,model);
 }
 function transportOptions(row) {
-  if (mode === "multimodal") return imdgById.get(row.id) || {};
+  if (mode === "multimodal" || row.seaOnly) return imdgById.get(row.id) || {};
   const instruction = row.c["10"] || "";
   return {tank:Boolean(row.c["12"]) || /\bT(?:\d+|[A-Z])\b/.test(instruction),
     bulk:Boolean(row.c["17"]) || /\bBK[123]\b/.test(instruction)};
@@ -211,7 +221,7 @@ function optionText(row, nameIndex) {
   return ["UN " + row.un + " " + name, qualification(row,name), classInfo,
     row.c["4"],classification].filter(Boolean).join(" · ");
 }
-const options = catalog.flatMap(row => {
+function rowOptions(row) {
   const unique = new Map();
   row.names.forEach(([da,en],index) => {
     const label = optionText(row,index);
@@ -221,7 +231,16 @@ const options = catalog.flatMap(row => {
     else unique.set(label,{row,index,label,text});
   });
   return [...unique.values()];
-});
+}
+const options = catalog.flatMap(rowOptions);
+const seaOptions = seaRows.flatMap(rowOptions);
+function referenceOption(row) {
+  return {row, reference:true, label:"UN " + row.un + " " + row.da,
+    text:searchFold(["UN " + row.un,row.da,row.en].join(" "))};
+}
+const roadReferences = catalog.filter(row => !row.names.length).map(referenceOption);
+const referenceByNumber = new Map(roadReferences.map(({row}) => ["UN " + row.un,row]));
+const seaReferences = seaRows.filter(row => !row.names.length).map(referenceOption);
 const repetitions = new Map();
 for (const option of options) repetitions.set(option.label,(repetitions.get(option.label) || 0)+1);
 for (const option of options) {
@@ -248,9 +267,19 @@ function paintTransport(card, model, row) {
 }
 
 function paintSelection(card, model, restoreInput) {
+  const hay = card.querySelector(".hay-condition");
+  hay.hidden = mode !== "multimodal" || documentRow(model.id)?.un !== "1327";
+  hay.querySelector('option[value="exempt"]').disabled = model.name !== 0;
+  const rule = card.querySelector(".transport-rule");
+  const active = documentRow(model.id);
+  const road = byId.get(model.id);
+  rule.textContent = mode === "multimodal" && active?.seaOnly ? active.note :
+    mode === "adr" && road && !road.names.length ? road.note :
+    mode === "adr" && seaById.has(model.id) && !road ? "Posten findes ikke i ADR 2027." : "";
+  rule.hidden = !rule.textContent;
   if (mode === "iata") return paintIataLookup(card,model,restoreInput);
   card.querySelector(".goods-info-toggle").hidden = false;
-  const row = byId.get(model.id);
+  const row = documentRow(model.id);
   const valid = row?.names[model.name];
   const selection = card.querySelector(".selection");
   const info = card.querySelector(".goods-info");
@@ -260,7 +289,8 @@ function paintSelection(card, model, restoreInput) {
   card.querySelector(".goods-source").value = model.source;
   card.querySelector(".search-label").textContent = ownProduct ? "Produktnavn" : "UN-nummer eller godsbetegnelse";
   search.placeholder = ownProduct ? "Søg på produktnavn" : "Fx 1203 eller benzin";
-  if (restoreInput) search.value = valid ? model.productName || "UN " + row.un + " " + valid[0] : model.search;
+  if (restoreInput) search.value = valid ? model.productName || "UN " + row.un + " " + valid[0] :
+    model.search || (model.id && (row || seaById.get(model.id)) ? "UN " + (row || seaById.get(model.id)).un : "");
   selection.parentElement.hidden = !valid;
   info.hidden = true;
   toggle.setAttribute("aria-expanded","false");
@@ -307,7 +337,7 @@ function paintSelection(card, model, restoreInput) {
   ];
   info.innerHTML = details.filter(([,value]) => value).map(([label,value]) =>
     `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join("") +
-    [model.productNote,adrNoteText(row.note)].filter(Boolean).map(note =>
+    [model.productNote,row.seaOnly ? "" : adrNoteText(row.note)].filter(Boolean).map(note =>
       `<div class="goods-info-note"><dt>Bemærkning</dt><dd>${escapeHtml(note)}</dd></div>`).join("");
 }
 const lineCount = () => draft.rows.reduce((count,model) => count + 1 + model.packages.length,0);
@@ -337,9 +367,9 @@ const nonLiquidCodes = {
 };
 
 function liquidClassification(model) {
-  const row = byId.get(model.id);
+  const row = documentRow(model.id);
   if (!row) return false;
-  const code = row.c["3b"] || "";
+  const code = (byId.get(model.id) || row).c["3b"] || "";
   if (row.cl === "1" || row.cl === "2" || (row.cl === "3" && code === "F3")) return false;
   if (row.cl === "3" || (row.cl === "4.1" && code === "F2") || liquidCodes[row.cl]?.test(code)) return true;
   if (nonLiquidCodes[row.cl]?.test(code)) return false;
@@ -350,7 +380,7 @@ function liquidClassification(model) {
 }
 
 function allowsAdrLitres(model) {
-  const row = byId.get(model.id);
+  const row = documentRow(model.id);
   if (!row) return true;
   // Preserve the existing unit choices for gases and articles without a known solid state.
   const code = row.c["3b"] || "";
@@ -508,7 +538,7 @@ function setAmountBasis(packing,perPackage) {
 
 function paintPackageControls(card,model) {
   const air = mode === "iata";
-  const row = byId.get(model.id);
+  const row = documentRow(model.id);
   const index = draft.rows.indexOf(model);
   const packedTogether = model.together || draft.rows[index + 1]?.together;
   const canAdd = air || (!model.bulk && !packedTogether);
@@ -720,6 +750,7 @@ function paintMode() {
   let seeded = false;
   for (const card of rowArea.children) {
     const model = cards.get(card);
+    card.querySelector(".suggestions").hidden = true;
     const english = card.querySelector('[data-field="techEn"]');
     card.querySelector(air ? ".iata-technical" : ".technical-english label").append(english);
     if (air) english.readOnly = false;
@@ -728,7 +759,7 @@ function paintMode() {
     card.querySelector(air ? ".iata-pack-slot" : ".road-pack-slot").after(count.closest("label"),pack.closest("label"));
     if (air) {
       setPackagingDisabled(card,model,false);
-      const row = byId.get(model.id);
+      const row = documentRow(model.id);
       if (!model.air.number && !model.air.source && row?.names[model.name]) {
         selectIataGoods(model,row,model.name,model.productName ?
           {name:model.productName,packaging:model.pack} : undefined);
@@ -773,6 +804,8 @@ function select(card, row, nameIndex, product) {
 function applyRoadSelection(card,model,row,nameIndex,product) {
   if (card.dataset.selectedId !== row.id || model.name !== nameIndex) {
     model.emptyTransport = "";
+    model.hayCondition = "";
+    card.querySelector('[data-field="hayCondition"]').value = "";
     model.seaLiquid = false;
     card.querySelector('[data-field="seaLiquid"]').checked = false;
   }
@@ -837,35 +870,51 @@ function searchGoods(input, card, model, selectedId) {
     const index = product.nameIndex ?? 0;
     return row?.names[index] ? [{product,row,index,label:productLabel(product.name,row.un),
       text:searchFold(product.name + " UN " + row.un)}] : [];
-  }) : options;
-  const matches = available.filter(option => (!selectedId || option.row.id === selectedId)
-    && words.every(word => option.text.includes(word))).slice(0, productSearch && boot.police ? 60 : 30);
+  }) : mode === "multimodal" ? [...seaOptions, ...options, ...seaReferences] :
+    mode === "adr" ? [...roadReferences, ...options] : options;
+  const candidates = selectedId ? available.filter(option => option.row.id === selectedId) : available;
+  let found = catalogMatches(candidates, words);
+  if (mode === "iata" && !productSearch && !selectedId) {
+    const air = currentIataEntries().map(record => {
+      const road = referenceByNumber.get(record.number);
+      const text = searchFold([record.number, iataLabel(record), record.name,
+        !record.nameDa && road?.da, !record.nameDa && road?.en].filter(Boolean).join(" "));
+      return {record, text, label:record.number + " " + iataLabel(record)};
+    });
+    const direct = catalogMatches(air, words);
+    const airNumbers = new Set(direct.map(item => item.record.number));
+    const remaining = roadReferences.filter(item => !airNumbers.has("UN " + item.row.un))
+      .map(item => ({...item, note:"Ingen IATA-post i det tilsluttede opslag for den valgte DGR-udgave."}));
+    const matchesByNumber = new Map();
+    for (const item of found) {
+      const number = "UN " + item.row.un;
+      if (!matchesByNumber.has(number)) matchesByNumber.set(number, []);
+      matchesByNumber.get(number).push(item);
+    }
+    const additional = direct.filter(({record}) => !matchesByNumber.get(record.number)?.some(
+      ({row,index}) => matchesIataRow(record,row,index,model)));
+    found = catalogMatches([...additional, ...found, ...remaining], words);
+  }
+  const matches = found.slice(0, productSearch && boot.police ? 60 : 30);
   for (const option of matches) {
+    if (option.reference) {
+      const result = document.createElement("p");
+      result.className = "reference-result";
+      result.textContent = option.label + " · " + (option.note || option.row.note);
+      list.append(result);
+      continue;
+    }
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = option.label;
     button.addEventListener("click", () => {
-      select(card,option.row,option.index,option.product);
+      if (option.record) chooseIataRecord(card,model,option.record);
+      else select(card,option.row,option.index,option.product);
       input.focus();
     });
     list.append(button);
   }
-  const airMatches = mode === "iata" && !productSearch && !selectedId ?
-    currentIataEntries().filter(entry => words.every(word =>
-      searchFold([entry.number,iataLabel(entry)].join(" ")).includes(word)) &&
-      !matches.some(({row,index}) => matchesIataRow(entry,row,index,model)))
-      .slice(0,30 - matches.length) : [];
-  for (const record of airMatches) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = record.number + " " + iataLabel(record);
-    button.addEventListener("click", () => {
-      chooseIataRecord(card,model,record);
-      input.focus();
-    });
-    list.append(button);
-  }
-  if (!matches.length && !airMatches.length) {
+  if (!matches.length) {
     const no = document.createElement("p");
     no.className = "no-result";
     no.textContent = productSearch ? "Ingen produkter fundet. Tilføj produkter under Produktliste." :
@@ -926,13 +975,13 @@ rowArea.addEventListener("input", event => {
     if (input.dataset.field === "unit") paintNetLocation(card,model);
     if (["bulk","empty"].includes(input.dataset.field)) {
       if (model.bulk) model.lq = false;
-      paintTransport(card,model,byId.get(model.id));
+      paintTransport(card,model,documentRow(model.id));
     }
     if (["count","net"].includes(input.dataset.field)) {
       applyProductWeights(card,model);
       if (mode === "multimodal" && !model.bulk) paintSeaQuantities(card.querySelector(".road-amounts"),model,model);
     }
-    if (input.dataset.field === "hazards") paintFlashpoint(card,byId.get(model.id),model);
+    if (input.dataset.field === "hazards") paintFlashpoint(card,documentRow(model.id),model);
   }
   if (["bulk","together"].includes(input.dataset.field) && input.checked) {
     setAmountBasis(model,false);
@@ -1162,16 +1211,16 @@ function sanitizeDraft(source) {
       }
     }
     model.seaValues = readSeaValues(input?.seaValues);
-    if (!byId.get(model.id)?.names[model.name]) {
+    if (!byId.get(model.id)?.names[model.name] && !seaById.get(model.id)?.names[model.name]) {
       if (model.id && !model.search) model.search = "UN " + model.id.split("-")[0];
       model.id = "";
       model.name = 0;
     }
     if (!["kg","L"].includes(model.unit)) model.unit = "kg";
     if (!["catalog","products"].includes(model.source)) model.source = "catalog";
-    const row = byId.get(model.id);
+    const row = documentRow(model.id);
     model.env = model.env || input?.marine === true || listedEnvironmental(row);
-    if (row && (!allowsLq(row) || model.bulk)) model.lq = false;
+    if (row && (!allowsLq(seaById.get(model.id) || row) || model.bulk)) model.lq = false;
     if (row?.un === "0478") syncPyrotechnicName(model);
     for (const key of Object.keys(model.air)) {
       if (typeof input?.air?.[key] === "string") model.air[key] = input.air[key].slice(0,240);
@@ -1222,7 +1271,7 @@ function pointsResult() {
   let sum = 0;
   let incomplete = false;
   for (const model of documentLines()) {
-    const row = byId.get(model.id);
+    const row = documentRow(model.id);
     if (!row?.names[model.name]) {incomplete = true; continue;}
     if (model.lq && allowsLq(row) && !model.bulk) continue;
     const tc = model.battery376 ? model.batteryCategory : category(row);
@@ -1266,7 +1315,7 @@ function pointsEnglish() {
     `Total: ${format(result.sum)} points`].join("\n");
 }
 function fireworkNotes() {
-  const references = new Set(draft.rows.filter(model => fireworks(byId.get(model.id)))
+  const references = new Set(draft.rows.filter(model => fireworks(documentRow(model.id)))
     .map(model => model.firework.trim()).filter(Boolean));
   return [...references].map(ref => {
     const country = ref.split("/")[0].toUpperCase();
@@ -1285,8 +1334,15 @@ function validate() {
   }
   for (const model of documentLines()) {
     const prefix = model.lineLabel + " · ";
-    const row = byId.get(model.id);
-    if (!row?.names[model.name]) throw new Error(prefix + "Vælg en post fra stoflisten.");
+    const row = documentRow(model.id);
+    if (!row?.names[model.name]) throw new Error(prefix + (row?.note || "Vælg en post fra stoflisten for denne transportform."));
+    if (mode === "multimodal" && row.un === "1327" && model.hayCondition !== "regulated") {
+      const condition = model.hayCondition;
+      const message = condition === "refused" ? "Løst, vådt, fugtigt eller olieforurenet gods afvises." :
+        condition === "exempt" && model.name === 0 ? "Ved SP 954 skal afsenderens attest følge godsoplysningerne efter 5.4.4.2." :
+        "Angiv godsets tilstand for UN 1327.";
+      throw new Error(prefix + message);
+    }
     if (model.battery376 && (mode === "adr" || draft.carriageClause) && !["0","2"].includes(model.batteryCategory)) {
       throw new Error(prefix + "Angiv transportkategori efter vurdering af det beskadigede eller defekte batteri.");
     }
@@ -1378,7 +1434,7 @@ function makePdfNode() {
   const node = document.createElement("div");
   node.className = "pdf-paper";
   const contents = documentLines().map(model => {
-    const row = byId.get(model.id);
+    const row = documentRow(model.id);
     const pack = packageText(model);
     const englishPack = packageText(model,true);
     const count = model.together || model.bulk ? "" : model.count;
@@ -1469,7 +1525,7 @@ function makeMultimodalPdf() {
     <th>14. Shipping marks</th><th>Number and kind of packages; description of goods</th>
     <th>Gross mass (kg)</th><th>Net quantity</th><th>Cube (m³)</th>
     </tr></thead><tbody>${documentLines().map(model => {
-      const row = byId.get(model.id);
+      const row = documentRow(model.id);
       const packaging = model.bulk ? "Tank/bulk" :
         model.together ? "Packed together" : [model.count,packageText(model,true)].filter(Boolean).join(" × ");
       const description = goodsText(row,model,"en",true);
@@ -1537,8 +1593,10 @@ addEventListener("message", event => {
     else document.getElementById(event.data.action).click();
   }
   if (event.data?.type === "cantell:mode" && ["adr","multimodal","iata"].includes(event.data.mode)) {
-    mode = event.data.mode;
-    paintMode();
+    if (mode !== event.data.mode) {
+      mode = event.data.mode;
+      paintMode();
+    }
   }
   if (event.data?.type === "cantell:pdf-result") {
     pdfButton.disabled = false;
@@ -1554,15 +1612,16 @@ function applyLinkedSelection() {
   const search = new URLSearchParams(location.search);
   const productId = search.get("pickProduct");
   const product = productId ? products.find(item => item.id === productId) : undefined;
-  const row = byId.get(productId ? product?.classification : search.get("pick"));
+  const row = documentRow(productId ? product?.classification : search.get("pick"));
+  const air = mode === "iata" && boot.iata.entries.find(entry => entry.id === search.get("pickAir"));
   const nameIndex = product?.nameIndex ?? 0;
   if (productId && !row?.names[nameIndex]) {
     status("Produktet blev ikke fundet i din produktliste.",true);
     return;
   }
-  if (!row?.names.length) return;
+  if (!air && !row?.names.length) return;
   const last = draft.rows.at(-1);
-  if (last.id || last.search) {
+  if (last.id || last.search || last.air.number || last.air.search) {
     if (draft.rows.length >= 30) {
       status("Kladden har allerede 30 godslinjer. Fjern en godslinje, hvis du vil tilføje flere.",true);
       return;
@@ -1571,12 +1630,18 @@ function applyLinkedSelection() {
     paintRows();
   }
   const card = rowArea.lastElementChild;
-  if (product || row.names.length === 1) {
+  if (air) {
+    draft.iataEdition = String(boot.iata.edition);
+    document.querySelector("#iataEdition").value = draft.iataEdition;
+    chooseIataRecord(card,cards.get(card),air);
+  } else if (product || row.names.length === 1) {
     select(card,row,nameIndex,product);
   } else {
     const input = card.querySelector(".search");
-    input.value = "UN " + row.un;
-    searchGoods(input,card,cards.get(card),row.id);
+    const model = cards.get(card);
+    model.search = "UN " + row.un;
+    input.value = model.search;
+    searchGoods(input,card,model,row.id);
   }
 }
 applyLinkedSelection();
