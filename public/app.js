@@ -115,16 +115,51 @@ function showLogin() {
   });
 }
 
+const registrationProfiles = {
+  "/opret": {profile:"standard", title:"Opret bruger"},
+  "/politi": {profile:"politi", title:"Opret politiprofil", domain:"politi.dk"},
+  "/admin": {profile:"admin", title:"Opret administrator", domain:"cantell.dk"}
+};
+
 function showRegistration() {
-  accessPage("Opret bruger", `<form class="stack" id="register">
-    <label class="field">Navn<input class="control" name="name" autocomplete="name" maxlength="100" required></label>
-    <label class="field">E-mail<input class="control" name="email" type="email" autocomplete="email" maxlength="250" required></label>
-    ${newPasswordField("Adgangskode")}
-    <p class="error" hidden role="alert"></p>
-    <button class="button" type="submit">Opret bruger</button>
+  const confirm = location.pathname === "/opret/bekraeft";
+  const token = location.hash.slice(1);
+  if (confirm && !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    accessPage("Bekræft e-mail", '<p>Åbn det fulde link i bekræftelsesmailen.</p><a href="/">Log ind</a>');
+    return;
+  }
+  const {profile, title, domain} = registrationProfiles[location.pathname] || {};
+  accessPage(confirm ? "Færdiggør brugeroprettelsen" : title, `
+    ${domain ? `<p class="muted">Vi sender et bekræftelseslink til din arbejdsmail på @${domain}.</p>` : ""}
+    <form class="stack" id="register">
+      ${confirm ? "" : '<label class="field">E-mail<input class="control" name="email" type="email" autocomplete="email" maxlength="250" required></label>'}
+      <fieldset class="stack" id="registration-details">
+        <label class="field">Navn<input class="control" name="name" autocomplete="name" maxlength="100" required></label>
+        ${newPasswordField("Adgangskode")}
+      </fieldset>
+      <p class="error" hidden role="alert"></p>
+      <button class="button" type="submit">Opret bruger</button>
     </form><p><a href="/">Log ind</a></p>`);
-  bindForm(document.querySelector("#register"), async data => {
-    await api("/api/register", data);
+  const form = document.querySelector("#register");
+  const details = form.querySelector("fieldset");
+  const submit = form.querySelector("button");
+  const email = form.elements.email;
+  function paint() {
+    const emailDomain = email?.value.trim().toLowerCase().split("@")[1];
+    const verify = !confirm && (domain || Object.values(registrationProfiles).some(p => p.domain && p.domain === emailDomain));
+    details.disabled = details.hidden = Boolean(verify);
+    submit.textContent = verify ? "Send bekræftelseslink" : "Opret bruger";
+  }
+  email?.addEventListener("input", paint);
+  paint();
+  bindForm(form, async data => {
+    if (details.disabled) {
+      await api("/api/registration-links", {profile, email:data.email});
+      accessPage("Tjek din indbakke", `<p>Vi har sendt et link til ${clean(data.email)}. Åbn det inden for 30 minutter for at vælge navn og adgangskode.</p>
+        <p><a href="${location.pathname}">Bestil nyt link</a></p>`);
+      return;
+    }
+    await api("/api/register", confirm ? {...data, token} : data);
     location.replace("/?oprettet=1");
   });
 }
@@ -1089,7 +1124,7 @@ async function start() {
   try {
     ({user:currentUser} = await api("/api/session"));
     if (!currentUser) {
-      if (location.pathname === "/opret") return showRegistration();
+      if (registrationProfiles[location.pathname] || location.pathname === "/opret/bekraeft") return showRegistration();
       showLogin();
       if (query.get("oprettet") === "1") notify("Din bruger er oprettet. Du kan nu logge ind.");
       return;

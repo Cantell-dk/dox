@@ -135,3 +135,9 @@ kladder kan ligge separat. Tjek den viste mængde ved skift af pakkeinstruktion.
 Kør regressionstests med `python -m unittest discover -s tests -v`. Med Playwright og Chromium
 installeret tilføjer `CANTELL_BROWSER_TESTS=1` en browsertest, der skifter mellem alle tre
 dokumenttyper og gennemser PDF'erne. Brug eventuelt `CANTELL_CHROMIUM_PATH` til en lokal Chromium.
+
+### Selvbetjent brugeroprettelse
+
+Standardbrugere oprettes på `/opret`. Del `/politi` med politiet og `/admin` med Cantells ansatte. De to indgange sender et engangslink til henholdsvis en adresse på præcis `politi.dk` eller `cantell.dk`. Modtageren vælger navn og adgangskode via linket inden for 30 minutter. På den almindelige indgang bekræftes adresser på de to arbejdsdomæner også, før standardkontoen oprettes. Eksisterende konti redigeres via Administration.
+
+Konfigurér `RESEND_API_KEY` som en hemmelighed på Dox og `CANTELL_DOX_MAIL_FROM` som afsenderadresse på et domæne, der er verificeret hos Resend. Mailen bruger portalens konfigurerede offentlige origin til bekræftelseslinket.

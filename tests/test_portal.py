@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
@@ -188,12 +188,63 @@ class PortalTest(unittest.TestCase):
         for extra in ({"role": "admin"}, {"police": True}):
             self.assertEqual(self.fetch(client, "/api/register", {**account, **extra})[0], 400)
         self.assertEqual(self.fetch(client, "/api/register", account)[0], 201)
-        self.assertEqual(self.fetch(client, "/api/register", account)[0], 400)
+        self.assertEqual(self.fetch(client, "/api/register", account)[0], 409)
         self.assertEqual(self.fetch(client, "/api/login", account)[0], 200)
         user = json.loads(self.fetch(client, "/api/session")[1])["user"]
         self.assertEqual(user["role"], "user")
         self.assertFalse(user["police"])
         self.assertEqual(self.fetch(client, "/api/users")[0], 403)
+
+    def test_verified_registration_profiles(self):
+        handler = object.__new__(server.Handler)
+        handler.server = Mock(origin=self.origin)
+        handler.client_address = ("127.0.0.2", 1234)
+        handler.json = Mock()
+        password = secrets.token_urlsafe(24)
+        with patch.object(server, "send_registration_link") as mail:
+            for profile, email, role, police in (
+                ("politi", "betjent@politi.dk", "user", True),
+                ("admin", "medarbejder@cantell.dk", "admin", False),
+                ("standard", "normal@cantell.dk", "user", False),
+            ):
+                signup = {"name": "Testbruger", "email": email, "password": password}
+                handler.register(signup)
+                self.assertEqual(handler.json.call_args.args[0], 400)
+                handler.request_registration_link({"profile": profile, "email": email.upper()})
+                self.assertEqual(handler.json.call_args.args[0], 200)
+                sent_to, sent_profile, url = mail.call_args.args
+                self.assertEqual((sent_to, sent_profile), (email, profile))
+                self.assertTrue(url.startswith(self.origin + "/opret/bekraeft#"))
+                token = url.split("#")[1]
+                with server.database() as db:
+                    self.assertIsNone(db.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone())
+                    row = db.execute("SELECT token FROM registration_links WHERE email=?", (email,)).fetchone()
+                    self.assertEqual(row["token"], server.token_hash(token))
+                handler.request_registration_link({"profile": profile, "email": email})
+                self.assertEqual(handler.json.call_args.args[0], 429)
+                finish = {"name": "Testbruger", "password": password, "token": token}
+                handler.register(finish)
+                self.assertEqual(handler.json.call_args.args[0], 201)
+                client = self.browser()
+                self.assertEqual(self.fetch(client, "/api/login", signup)[0], 200)
+                user = json.loads(self.fetch(client, "/api/session")[1])["user"]
+                self.assertEqual((user["role"], bool(user["police"])), (role, police))
+                handler.register(finish)
+                self.assertEqual(handler.json.call_args.args[0], 400)
+            for email in ("test@cantell.dk.example.com", "test@sub.cantell.dk", "test@politi.dk"):
+                with self.assertRaises(ValueError):
+                    handler.request_registration_link({"profile": "admin", "email": email})
+            handler.request_registration_link({"profile": "admin", "email": "expired@cantell.dk"})
+            token = mail.call_args.args[2].split("#")[1]
+            with patch.object(server.time, "time", return_value=time.time()+1801):
+                handler.register({"name": "Test", "password": password, "token": token})
+                self.assertEqual(handler.json.call_args.args[0], 400)
+            mail.side_effect = OSError("Mail unavailable")
+            handler.request_registration_link({"profile": "admin", "email": "retry@cantell.dk"})
+            self.assertEqual(handler.json.call_args.args[0], 503)
+            with server.database() as db:
+                self.assertIsNone(db.execute("SELECT token FROM registration_links WHERE email=?",
+                                             ("retry@cantell.dk",)).fetchone())
 
     def test_existing_user_role(self):
         admin, user = self.browser(), self.browser()
