@@ -180,6 +180,21 @@ class PortalTest(unittest.TestCase):
         self.assertTrue(rows["3560-1"]["names"][0][0].startswith("TETRAMETHYLAMMONIUM"))
         self.assertIn(b"VARMEAGGREGATER", self.fetch(admin, "/editor")[1])
 
+    def test_public_registration_creates_only_standard_users(self):
+        client = self.browser()
+        account = {"name": "Ny bruger", "email": "new-signup@example.com",
+                   "password": secrets.token_urlsafe(24)}
+        self.assertEqual(self.fetch(client, "/opret")[0], 200)
+        for extra in ({"role": "admin"}, {"police": True}):
+            self.assertEqual(self.fetch(client, "/api/register", {**account, **extra})[0], 400)
+        self.assertEqual(self.fetch(client, "/api/register", account)[0], 201)
+        self.assertEqual(self.fetch(client, "/api/register", account)[0], 400)
+        self.assertEqual(self.fetch(client, "/api/login", account)[0], 200)
+        user = json.loads(self.fetch(client, "/api/session")[1])["user"]
+        self.assertEqual(user["role"], "user")
+        self.assertFalse(user["police"])
+        self.assertEqual(self.fetch(client, "/api/users")[0], 403)
+
     def test_existing_user_role(self):
         admin, user = self.browser(), self.browser()
         self.assertEqual(self.login_admin(admin)[0], 200)

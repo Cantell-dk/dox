@@ -71,7 +71,7 @@ modal.addEventListener("close", () => {
   modal.replaceChildren();
 });
 
-function showLogin() {
+function accessPage(title, content) {
   app.innerHTML = `<main class="login">
     <section class="login-hero">
       <div>${brand}</div>
@@ -80,8 +80,15 @@ function showLogin() {
     </section>
     <section class="login-right" aria-labelledby="login-title">
       <div class="login-panel">
-        <span class="eyebrow">Brugeradgang</span><h2 id="login-title">Log ind</h2>
-        <p class="muted">Brug din konto til Cantell Dox.</p>
+        <span class="eyebrow">Brugeradgang</span><h2 id="login-title">${clean(title)}</h2>
+        ${content}
+      </div>
+    </section>
+  </main>`;
+}
+
+function showLogin() {
+  accessPage("Log ind", `<p class="muted">Brug din konto til Cantell Dox.</p>
         <form class="stack" id="login">
           <label class="field">E-mail<input class="control" name="email" type="email" autocomplete="username" required></label>
           <div class="stack">
@@ -94,9 +101,7 @@ function showLogin() {
           <p class="error" hidden role="alert"></p>
           <button type="submit" class="button">Log ind</button>
         </form>
-      </div>
-    </section>
-  </main>`;
+        <p><a href="/opret">Opret bruger</a></p>`);
   const password = document.querySelector("#login-password");
   document.querySelector("#show-password").addEventListener("click", event => {
     const visible = password.type === "password";
@@ -107,6 +112,20 @@ function showLogin() {
   bindForm(document.querySelector("#login"), async data => {
     await api("/api/login", data);
     location.reload();
+  });
+}
+
+function showRegistration() {
+  accessPage("Opret bruger", `<form class="stack" id="register">
+    <label class="field">Navn<input class="control" name="name" autocomplete="name" maxlength="100" required></label>
+    <label class="field">E-mail<input class="control" name="email" type="email" autocomplete="email" maxlength="250" required></label>
+    ${newPasswordField("Adgangskode")}
+    <p class="error" hidden role="alert"></p>
+    <button class="button" type="submit">Opret bruger</button>
+    </form><p><a href="/">Log ind</a></p>`);
+  bindForm(document.querySelector("#register"), async data => {
+    await api("/api/register", data);
+    location.replace("/?oprettet=1");
   });
 }
 
@@ -1069,7 +1088,12 @@ async function admin() {
 async function start() {
   try {
     ({user:currentUser} = await api("/api/session"));
-    if (!currentUser) return showLogin();
+    if (!currentUser) {
+      if (location.pathname === "/opret") return showRegistration();
+      showLogin();
+      if (query.get("oprettet") === "1") notify("Din bruger er oprettet. Du kan nu logge ind.");
+      return;
+    }
     if (location.pathname === "/dokument") return editor();
     if (location.pathname === "/stoffer") return await catalog();
     if (location.pathname === "/produkter") return await productList();

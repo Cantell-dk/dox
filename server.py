@@ -499,7 +499,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
-        if path in {"/", "/dokument", "/stoffer", "/produkter", "/indstillinger", "/administration",
+        if path in {"/", "/opret", "/dokument", "/stoffer", "/produkter", "/indstillinger", "/administration",
                     "/administration/politiets-produktliste"}:
             return self.file(ROOT / "public/index.html")
         if path.startswith("/assets/") and path.removeprefix("/assets/") in ASSETS:
@@ -589,6 +589,8 @@ class Handler(BaseHTTPRequestHandler):
             length = 0
         path = urlsplit(self.path).path
         limit = MAX_BODY + (MAX_PDF * 4 // 3 + 1024 if path == "/api/documents" else 0)
+        if path == "/api/register":
+            limit = 4096
         if not 0 < length <= limit:
             return self.json(413, {"error": "Filen eller forespørgslen er for stor."})
         try:
@@ -603,6 +605,8 @@ class Handler(BaseHTTPRequestHandler):
     def post(self, path, data):
         if path == "/api/login":
             return self.login(data)
+        if path == "/api/register":
+            return self.register(data)
         with database() as db:
             db.lock_for_write()
             user = self.user(db)
@@ -648,6 +652,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(404, {"error": "Siden blev ikke fundet."})
             db.commit()
         self.json(200, result)
+
+    def register(self, data):
+        if set(data) != {"name", "email", "password"} or not all(isinstance(v, str) for v in data.values()):
+            raise ValueError("Udfyld navn, e-mail og adgangskode.")
+        with database() as db:
+            db.lock_for_write()
+            now = int(time.time())
+            key = "register:" + self.client_address[0]
+            db.execute("DELETE FROM attempts WHERE key=? AND started<=?", (key, now-900))
+            attempt = db.execute(
+                "INSERT INTO attempts (key,started,count) VALUES (?,?,1) "
+                "ON CONFLICT(key) DO UPDATE SET count=attempts.count+1 RETURNING count", (key, now)
+            ).fetchone()
+            if attempt["count"] > 120:
+                return self.json(429, {"error": "For mange oprettelser. Prøv igen om 15 minutter."})
+            try:
+                self.create_user(db, data, "user", False)
+            except ValueError:
+                db.commit()
+                raise
+            db.commit()
+        self.json(201, {})
 
     def login(self, data):
         email = clean_email(data.get("email", ""))
@@ -943,21 +969,25 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("DELETE FROM police_users WHERE user_id=?", (user_id,))
 
     @staticmethod
+    def create_user(db, data, role, police):
+        created = db.execute(
+            "INSERT INTO users (email,name,password,role) VALUES (?,?,?,?) "
+            "ON CONFLICT(email) DO NOTHING RETURNING id",
+            (clean_email(data["email"]), clean_name(data["name"]),
+             encode_password(validate_password(data.get("password"))), role),
+        ).fetchone()
+        if created is None:
+            raise ValueError("E-mailadressen er allerede i brug.")
+        Handler.set_police_profile(db, created["id"], police)
+
+    @staticmethod
     def manage_user(db, actor, data):
         action = data.get("action")
         if action == "create":
             role = data.get("role")
             if role not in {"admin", "user"}:
                 raise ValueError("Vælg en gyldig rolle.")
-            created = db.execute(
-                "INSERT INTO users (email,name,password,role) VALUES (?,?,?,?) "
-                "ON CONFLICT(email) DO NOTHING RETURNING id",
-                (clean_email(data["email"]), clean_name(data["name"]),
-                 encode_password(validate_password(data.get("password"))), role),
-            ).fetchone()
-            if created is None:
-                raise ValueError("E-mailadressen er allerede i brug.")
-            Handler.set_police_profile(db, created["id"], data.get("police", False))
+            Handler.create_user(db, data, role, data.get("police", False))
             return
         target_id = data.get("id")
         if type(target_id) is not int:
