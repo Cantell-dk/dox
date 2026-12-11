@@ -214,3 +214,6 @@ dialog::backdrop {background:#293547b5}
   .is-multimodal .package-grid [data-remove-package] {grid-column:auto}
   .is-multimodal .package-field-label {position:static;width:auto;height:auto;clip-path:none;white-space:normal}
 }
+
+.reference-result {margin:0;padding:8px 10px;border-bottom:1px solid #e6eaf0;font-size:.9rem}
+.transport-rule {margin:0;color:var(--blue)}

@@ -118,6 +118,15 @@
         <label><span class="search-label">UN-nummer eller godsbetegnelse</span><input type="search" class="search" placeholder="Fx 1203 eller benzin" autocomplete="off"></label>
         <div class="suggestions" hidden></div>
       </div>
+      <p class="transport-rule" role="status" hidden></p>
+      <label class="hay-condition" hidden>Godsets tilstand (IMDG)
+        <select data-field="hayCondition">
+          <option value="">Vælg tilstand</option>
+          <option value="regulated">Tørt, emballeret gods uden olieforurening, omfattet af IMDG</option>
+          <option value="exempt">Hø i baller, alle betingelser i SP 954 opfyldt</option>
+          <option value="refused">Løst, vådt, fugtigt eller olieforurenet gods</option>
+        </select>
+      </label>
       <p class="selection-heading" hidden>
         <span class="selection"></span>
         <button type="button" class="goods-info-toggle" aria-label="Stofoplysninger" aria-expanded="false"><span aria-hidden="true">ℹ️</span></button>

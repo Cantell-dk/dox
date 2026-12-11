@@ -19,7 +19,7 @@ function currentIataEntries() {
 function iataEntries(line,roadRow) {
   const number = airNumber(line.number);
   const roadGroup = roadRow?.c["4"] || "";
-  const sharesClassification = number === "UN " + roadRow?.un;
+  const sharesClassification = roadRow?.names.length && number === "UN " + roadRow.un;
   return currentIataEntries().filter(entry =>
     entry.number === number && (!sharesClassification || entry.group === roadGroup));
 }
@@ -82,7 +82,7 @@ function iataDetails(line) {
 function matchesIataRow(entry,row,index,model) {
   if (entry.number !== "UN " + row.un) return false;
   if (entry.id === "1950-flammable") return row.c["3b"] === "5F";
-  const english = row.names[index][1];
+  const english = row.names[index]?.[1];
   return english && !entry.qualifier && searchFold(english) === searchFold(iataName(entry)) &&
     entry.group === (row.c["4"] || "") && entry.hazard === labels(row,model);
 }
@@ -105,10 +105,10 @@ function chooseIataRecord(card,model,record) {
   const line = model.air;
   const changed = line.entry !== record.id;
   applyIataRecord(model,record);
-  const matches = options.filter(({row,index}) => matchesIataRow(record,row,index,model));
+  const matches = [...options, ...seaOptions].filter(({row,index}) => matchesIataRow(record,row,index,model));
   const match = matches.find(({row,index}) => row.id === model.id && index === model.name) ||
     (matches.length === 1 ? matches[0] : null);
-  if (iataRecord(line,byId.get(model.id)) && byId.get(model.id)?.un === record.number.slice(3)) {
+  if (iataRecord(line,byId.get(model.id)) && byId.get(model.id)?.names[model.name] && byId.get(model.id).un === record.number.slice(3)) {
     line.search = "";
     refreshIataSelection(card,model);
     return;
@@ -204,8 +204,8 @@ function paintIataLine(card,model) {
   picker.closest("label").hidden = Boolean(record) || !entries.length;
   if (mode === "iata") paintIataLookup(card,model);
   const note = card.querySelector(".iata-catalog-note");
-  note.hidden = !line.number || Boolean(record) || Boolean(entries.length);
-  note.textContent = "Der er ingen IATA-katalogpost for " + airNumber(line.number) +
+  note.hidden = !record?.note && !record?.specialProvisions && (!line.number || Boolean(record) || Boolean(entries.length));
+  note.textContent = record?.note || (record?.specialProvisions && "Særlige bestemmelser: " + record.specialProvisions) || "Der er ingen IATA-katalogpost for " + airNumber(line.number) +
     (row?.un && row.c["4"] ? " med emballagegruppe " + row.c["4"] : "") +
     " i det tilsluttede opslag for den valgte DGR-udgave.";
   const pi = card.querySelector(".iata-pi");
@@ -370,8 +370,8 @@ function validateIata() {
     radioactive.add(primary === "7");
     if (needsIataTechnical(record) && !techEn.trim()) throw new Error(prefix + "Angiv den påkrævede tekniske betegnelse.");
     if (!option) {
-      throw new Error(prefix + (record.options.length ? "Vælg den relevante pakkeinstruktion." :
-        "Der er ingen tilladt pakkeinstruktion i den valgte tabelpost."));
+      throw new Error(prefix + (record.note || (record.options.length ? "Vælg den relevante pakkeinstruktion." :
+        "Der er ingen tilladt pakkeinstruktion i den valgte tabelpost.")));
     }
     if (option[0] === "cao" && !airCargo()) throw new Error(prefix + "Den valgte pakkeinstruktion kræver Cargo Aircraft Only.");
     if (!Number.isSafeInteger(Number(count)) || !positive(count) || !pack.trim()) {

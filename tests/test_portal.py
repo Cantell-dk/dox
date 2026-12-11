@@ -467,7 +467,7 @@ class PortalTest(unittest.TestCase):
             editor.locator("[data-add-package]").click()
             editor.locator('[data-package="count"]').fill("3")
             editor.locator('[data-package="pack"]').fill("Tromler")
-            editor.locator('[data-package="unit"]').select_option("L")
+            editor.locator('[data-package="unit"]').select_option("L:per")
             editor.locator('[data-package="amount"]').fill("2")
 
             mode("iata")
@@ -480,8 +480,7 @@ class PortalTest(unittest.TestCase):
                 "353 · Passenger and Cargo Aircraft · 5 L pr. kolli",
                 "364 · Cargo Aircraft Only · 60 L pr. kolli",
             ])
-            expect(editor.locator(".iata-shipping-name")).to_have_text("IATA · Acetal · Emballagegruppe II")
-            expect(editor.locator(".iata-catalog-note")).to_contain_text("ikke verificeret")
+            expect(editor.locator(".selection")).to_have_text("UN 1088 ACETAL · 3 · II")
             expect(editor.locator(".iata-technical")).to_be_hidden()
             expect(editor.locator('[data-field="count"]')).to_have_value("2")
             expect(editor.locator('[data-field="pack"]')).to_have_value("Dunke")
@@ -566,6 +565,80 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.fetch(admin, "/api/users", {**reset, "password": "zzzzzz"})[0], 200)
         self.assertEqual(self.fetch(self.browser(), "/api/login", {"email": email, "password": "zzzzzz"})[0], 200)
 
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_reference_goods_across_transport_modes(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            account = {"email": "reference-goods@example.com", "password": secrets.token_urlsafe(24)}
+            self.assertTrue(page.request.post("/api/register", headers={"Origin": self.origin},
+                                              data={**account, "name": "Stofopslag"}).ok)
+            self.assertTrue(page.request.post("/api/login", headers={"Origin": self.origin}, data=account).ok)
+            page.goto("/stoffer")
+            page.locator("#search").fill("hø")
+            first = page.locator("#results tr").first
+            expect(first).to_contain_text("UN 1327")
+            first.get_by_role("button").click()
+            expect(page.locator("#modal")).to_contain_text("A198")
+            page.get_by_role("link", name="Brug i multimodalt dokument").click()
+            editor = page.frame_locator("#editor")
+            search = editor.locator(".search")
+            search.fill("hø")
+            editor.get_by_role("button", name="UN 1327 HØ", exact=False).first.click()
+            expect(editor.locator(".transport-rule")).to_contain_text("SP 954")
+            condition = editor.locator('[data-field="hayCondition"]')
+            preview = page.locator('[data-editor-action="pdf"]')
+            condition.select_option("refused")
+            preview.click()
+            expect(editor.locator("#editor-message")).to_contain_text("afvises")
+            condition.select_option("exempt")
+            preview.click()
+            expect(editor.locator("#editor-message")).to_contain_text("attest")
+            condition.select_option("regulated")
+            editor.locator('[data-field="count"]').fill("1")
+            editor.locator('[data-field="pack"]').fill("Balle")
+            editor.locator('[data-sea="net"]').fill("25")
+            page.evaluate("""() => {
+                window.renders = [];
+                addEventListener("message", e => {
+                    if (e.data?.type === "cantell:render") renders.push(e.data);
+                });
+            }""")
+            preview.click()
+            page.wait_for_function("renders.some(r => r.design === 'multimodal')")
+            self.assertIn("UN 1327 HAY, 4.1", page.evaluate("renders.at(-1).html"))
+            self.assertIn("F-A, S-I", page.evaluate("renders.at(-1).html"))
+            page.locator("#modal header button").click()
+            page.locator('#document-mode label:has(input[value="adr"])').click()
+            expect(editor.locator(".transport-rule")).to_contain_text("Ikke omfattet af ADR")
+            preview.click()
+            expect(editor.locator("#editor-message")).to_contain_text("Ikke omfattet af ADR")
+            search.fill("UN1327")
+            expect(editor.locator(".reference-result")).to_contain_text("Ikke omfattet af ADR")
+            expect(editor.locator(".suggestions button")).to_have_count(0)
+            page.locator('#document-mode label:has(input[value="iata"])').click()
+            editor.locator("#iata-details summary").click()
+            editor.locator("#iataEdition").select_option("67")
+            search.fill("hø")
+            editor.locator(".suggestions button").filter(has_text="1327").first.click()
+            expect(editor.locator(".iata-catalog-note")).to_contain_text("A198")
+            expect(editor.locator(".iata-pi")).to_be_disabled()
+            page.locator('#document-mode label:has(input[value="multimodal"])').click()
+            expect(search).to_have_value("UN 1327 HØ")
+            page.reload()
+            expect(search).to_have_value("UN 1327 HØ")
+            search.fill("tøris")
+            editor.locator(".suggestions button").filter(has_text="1845").click()
+            expect(editor.locator(".selection")).to_contain_text("1845")
+            search.fill("UN 2186")
+            expect(editor.locator(".reference-result")).to_contain_text("Søtransport er forbudt")
+            self.assertEqual(errors, [])
+            browser.close()
+
     def test_adr_catalog(self):
         browser = self.browser()
         self.assertEqual(self.login_admin(browser)[0], 200)
@@ -576,6 +649,11 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(len({row["id"] for row in rows}), 2944)
         for endpoint in ("/api/catalog", "/editor"):
             self.assertEqual(self.fetch(browser, endpoint + "?version=2025")[0], 400)
+        lookup = json.loads(self.fetch(browser, "/api/catalog?view=lookup")[1])
+        references = {row["un"] for row in rows if not row["names"]}
+        self.assertEqual(len(references), 28)
+        self.assertEqual(set(lookup["imdg"]), references | {"2941"})
+        self.assertTrue(all(entry.get("names") or entry.get("note") for entry in lookup["imdg"].values()))
         numbers = {row["un"] for row in rows}
         self.assertTrue({"3561", "3562", "3563", "3564"}.issubset(numbers))
         self.assertNotIn("2941", numbers)

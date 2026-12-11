@@ -334,6 +334,11 @@ def normalize_working_iata_catalog(source):
         entry = {"id": entry_id, "number": formatted_number, "name": name, "hazard": hazard,
                  "group": group, "qualifier": qualifier, "options": options,
                  "technicalRequired": technical, "verifiedAgainstDgr": False}
+        if all(record.get(column + "PackingInstruction") == "Forbidden"
+               for column in ("passengerCargo", "cargoOnly")):
+            entry["allForbidden"] = True
+        if record.get("specialProvisions"):
+            entry["specialProvisions"] = record["specialProvisions"]
         if entry_id in entries and entries[entry_id] != entry:
             # Conflicting source rows need a checked catalogue entry before a PI can be selected.
             entry["options"] = []
@@ -342,8 +347,7 @@ def normalize_working_iata_catalog(source):
     return {"edition": edition[1], "verifiedAgainstDgr": False, "entries": list(entries.values())}
 
 
-@lru_cache(maxsize=1)
-def iata_catalog():
+def configured_iata_catalog():
     path = os.environ.get("CANTELL_IATA_CATALOG")
     if path:
         source = json.loads(Path(path).read_text(encoding="utf-8-sig"))
@@ -356,6 +360,40 @@ def iata_catalog():
          "group": "", "options": [["lq", "Y203", 30, "kg G"], ["pax", "203", 75, "kg"],
                                  ["cao", "203", 150, "kg"]]},
     ]}
+
+
+@lru_cache(maxsize=1)
+def iata_catalog():
+    source = configured_iata_catalog()
+    if str(source["edition"]) != "67":
+        return source
+    translations = {"Hay": "HØ", "Straw": "HALM", "Bhusa": "BHUSA"}
+    entries = []
+    found = set()
+    for entry in source["entries"]:
+        if entry["number"] == "UN 1327" and entry["name"].title() in translations:
+            name = entry["name"].title()
+            entry = {**entry, "nameDa": translations[name], "qualifier": ""}
+            found.add(name)
+        entries.append(entry)
+    for name in translations:
+        if name in found:
+            continue
+        entries.append({"id": "1327-" + name.lower(), "number": "UN 1327", "name": name,
+                        "nameDa": translations[name], "hazard": "4.1", "group": "", "options": [],
+                        "allForbidden": True, "specialProvisions": "A2 A198"})
+    note = ("Tørt hø, halm og bhusa uden olieforurening er undtaget efter A198. "
+            "For vådt, fugtigt eller olieforurenet gods er almindelig lufttransport forbudt. "
+            "Se A2 om myndighedsgodkendelse til fragtfly.")
+    for index, entry in enumerate(entries):
+        if entry["number"] == "UN 1327" and not entry["options"]:
+            entries[index] = {**entry, "note": note, "allForbidden": True}
+    return {**source, "entries": entries}
+
+
+@lru_cache(maxsize=1)
+def imdg_supplement():
+    return json.loads((ROOT / "imdg-supplement.json").read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)
@@ -603,10 +641,12 @@ class Handler(BaseHTTPRequestHandler):
                     html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
                     bootstrap = {"draft": draft, "historyId": history_id,
                                  "products": product_listing(db, user), "police": user["police"],
-                                 "packaging": packaging_options(), "iata": iata_catalog(),
+                                 "packaging": packaging_options(), "iata": iata_catalog(), "imdg": imdg_supplement(),
                                  "defaults": self.read_draft(db, user["id"], USER_DEFAULT_SLOT)}
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
+                if parse_qs(parsed.query).get("view") == ["lookup"]:
+                    return self.json(200, {"rows": catalog_rows(), "imdg": imdg_supplement(), "iata": iata_catalog()})
                 if version in {"adr", "2027"}:
                     return self.respond(200, catalog_json().encode())
         self.json(404, {"error": "Siden blev ikke fundet."})
