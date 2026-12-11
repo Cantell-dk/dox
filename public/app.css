@@ -228,3 +228,4 @@ dialog.preview {width:min(94vw,920px)}
 @media (min-width:1500px) and (hover:hover) {
   .floating-document-actions {left:calc(50% + 566px);right:auto}
 }
+#registration-details {border:0;padding:0;margin:0;min-width:0}

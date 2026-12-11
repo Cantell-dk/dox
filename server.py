@@ -27,6 +27,9 @@ MAX_PDF = 9_000_000
 MIN_PASSWORD_LENGTH = 6
 DOCUMENT_ID = re.compile(r"[a-f0-9]{32}\Z")
 EMAIL = re.compile(r"[^\s@]{1,100}@[^\s@]{1,150}\.[^\s@]{1,30}\Z")
+REGISTRATION_DOMAINS = {"politi": "politi.dk", "admin": "cantell.dk"}
+REGISTRATION_TOKEN_SECONDS = 30 * 60
+
 ADR_DRAFT_SLOT = "2027"
 DOCUMENT_SLOTS = {"adr": ADR_DRAFT_SLOT, "2027": ADR_DRAFT_SLOT, "multimodal": "multimodal", "iata": "iata"}
 DOCUMENT_MODES = ("adr", "multimodal", "iata")
@@ -147,6 +150,11 @@ def init_db():
             user_id INTEGER NOT NULL REFERENCES users(id), slot TEXT NOT NULL,
             data TEXT NOT NULL, PRIMARY KEY(user_id, slot)
         );
+        CREATE TABLE IF NOT EXISTS registration_links (
+            token TEXT PRIMARY KEY, email TEXT NOT NULL, profile TEXT NOT NULL,
+            issued BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS registration_links_email ON registration_links(email, issued);
         CREATE TABLE IF NOT EXISTS attempts (
             key TEXT PRIMARY KEY, started INTEGER NOT NULL, count INTEGER NOT NULL
         );
@@ -220,6 +228,31 @@ def clean_name(value):
     if not 1 <= len(name) <= 100:
         raise ValueError("Indtast et navn på 1–100 tegn.")
     return name
+
+def registration_email(value):
+    email = clean_email(value)
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+", email):
+        raise ValueError("Indtast en gyldig e-mailadresse.")
+    return email
+
+
+def send_registration_link(email, profile, url):
+    key = os.environ.get("RESEND_API_KEY")
+    sender = os.environ.get("CANTELL_DOX_MAIL_FROM")
+    if not key or not sender:
+        raise RuntimeError("Mailafsendelse er ikke konfigureret.")
+    label = {"politi": "politiprofil", "admin": "administrator", "standard": "standardbruger"}[profile]
+    body = {"from": sender, "to": [email], "subject": "Bekræft din e-mail til Cantell Dox",
+            "text": f"Du kan oprette dig som {label} i Cantell Dox ved at åbne linket og vælge din "
+                    f"adgangskode. Linket gælder i 30 minutter.\n\n{url}\n\n"
+                    "Hvis du ikke har bedt om at blive oprettet, kan du se bort fra mailen."}
+    request = Request("https://api.resend.com/emails", data=export_json(body).encode(),
+                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                               "User-Agent": "Cantell-Dox"})
+    with urlopen(request, timeout=10) as response:
+        if not 200 <= response.status < 300:
+            raise RuntimeError("Mailen kunne ikke sendes.")
+
 
 def export_json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
@@ -499,7 +532,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
-        if path in {"/", "/dokument", "/stoffer", "/produkter", "/indstillinger", "/administration",
+        if path in {"/", "/opret", "/politi", "/admin", "/opret/bekraeft", "/dokument", "/stoffer", "/produkter", "/indstillinger", "/administration",
                     "/administration/politiets-produktliste"}:
             return self.file(ROOT / "public/index.html")
         if path.startswith("/assets/") and path.removeprefix("/assets/") in ASSETS:
@@ -589,6 +622,8 @@ class Handler(BaseHTTPRequestHandler):
             length = 0
         path = urlsplit(self.path).path
         limit = MAX_BODY + (MAX_PDF * 4 // 3 + 1024 if path == "/api/documents" else 0)
+        if path in {"/api/register", "/api/registration-links"}:
+            limit = 4096
         if not 0 < length <= limit:
             return self.json(413, {"error": "Filen eller forespørgslen er for stor."})
         try:
@@ -603,6 +638,10 @@ class Handler(BaseHTTPRequestHandler):
     def post(self, path, data):
         if path == "/api/login":
             return self.login(data)
+        if path == "/api/register":
+            return self.register(data)
+        if path == "/api/registration-links":
+            return self.request_registration_link(data)
         with database() as db:
             db.lock_for_write()
             user = self.user(db)
@@ -648,6 +687,81 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(404, {"error": "Siden blev ikke fundet."})
             db.commit()
         self.json(200, result)
+
+    def allow_registration_attempt(self, db, now):
+        key = "register:" + self.client_address[0]
+        db.execute("DELETE FROM attempts WHERE started<=?", (now-900,))
+        row = db.execute(
+            "INSERT INTO attempts (key,started,count) VALUES (?,?,1) "
+            "ON CONFLICT(key) DO UPDATE SET count=attempts.count+1 RETURNING count", (key, now)
+        ).fetchone()
+        return row["count"] <= 120
+
+    def request_registration_link(self, data):
+        if set(data) != {"email", "profile"}:
+            raise ValueError("Ugyldig anmodning om bekræftelsesmail.")
+        profile = data.get("profile")
+        email = registration_email(data.get("email"))
+        domain = email.rpartition("@")[2]
+        if profile == "standard":
+            if domain not in REGISTRATION_DOMAINS.values():
+                raise ValueError("Brug den almindelige brugeroprettelse.")
+        elif not isinstance(profile, str) or profile not in REGISTRATION_DOMAINS:
+            raise ValueError("Ukendt brugerprofil.")
+        elif domain != REGISTRATION_DOMAINS[profile]:
+            raise ValueError(f"Brug din arbejdsmail på @{REGISTRATION_DOMAINS[profile]}.")
+        now = int(time.time())
+        token = secrets.token_urlsafe(32)
+        digest = token_hash(token)
+        with database() as db:
+            db.lock_for_write()
+            if not self.allow_registration_attempt(db, now):
+                return self.json(429, {"error": "For mange oprettelser. Prøv igen om 15 minutter."})
+            db.execute("DELETE FROM registration_links WHERE issued<=?", (now-REGISTRATION_TOKEN_SECONDS,))
+            recent = db.execute("SELECT COUNT(*) AS n, MAX(issued) AS last FROM registration_links "
+                                "WHERE email=?", (email,)).fetchone()
+            if recent["n"] >= 5 or (recent["last"] and recent["last"] > now-60):
+                return self.json(429, {"error": "Der er allerede sendt et link. Prøv igen senere."})
+            if db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
+                return self.json(409, {"error": "E-mailadressen er allerede i brug. Log ind med din eksisterende konto."})
+            db.execute("INSERT INTO registration_links (token,email,profile,issued) VALUES (?,?,?,?)",
+                       (digest, email, profile, now))
+        try:
+            send_registration_link(email, profile, f"{self.server.origin}/opret/bekraeft#{token}")
+        except (RuntimeError, OSError):
+            with database() as db:
+                db.execute("DELETE FROM registration_links WHERE token=?", (digest,))
+            return self.json(503, {"error": "Bekræftelsesmailen kunne ikke sendes. Prøv igen senere."})
+        self.json(200, {"sent": True})
+
+    def register(self, data):
+        verified = "token" in data
+        expected = {"name", "password", "token" if verified else "email"}
+        if set(data) != expected or not all(isinstance(v, str) for v in data.values()):
+            raise ValueError("Udfyld navn, e-mail og adgangskode.")
+        profile = "standard"
+        now = int(time.time())
+        with database() as db:
+            db.lock_for_write()
+            if not self.allow_registration_attempt(db, now):
+                return self.json(429, {"error": "For mange oprettelser. Prøv igen om 15 minutter."})
+            if verified:
+                link = db.execute("SELECT email,profile FROM registration_links WHERE token=? AND issued>?",
+                                  (token_hash(data["token"]), now-REGISTRATION_TOKEN_SECONDS)).fetchone()
+                if not link:
+                    return self.json(400, {"error": "Linket er udløbet eller allerede brugt. Bestil et nyt link."})
+                email, profile = link["email"], link["profile"]
+            else:
+                email = registration_email(data["email"])
+                if email.rpartition("@")[2] in REGISTRATION_DOMAINS.values():
+                    return self.json(400, {"error": "Bekræft din arbejdsmail for at oprette en bruger."})
+            if db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
+                return self.json(409, {"error": "E-mailadressen er allerede i brug."})
+            self.create_user(db, {**data, "email": email}, "admin" if profile == "admin" else "user",
+                             profile == "politi")
+            db.execute("DELETE FROM registration_links WHERE email=?", (email,))
+            db.commit()
+        self.json(201, {})
 
     def login(self, data):
         email = clean_email(data.get("email", ""))
@@ -943,21 +1057,25 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("DELETE FROM police_users WHERE user_id=?", (user_id,))
 
     @staticmethod
+    def create_user(db, data, role, police):
+        created = db.execute(
+            "INSERT INTO users (email,name,password,role) VALUES (?,?,?,?) "
+            "ON CONFLICT(email) DO NOTHING RETURNING id",
+            (clean_email(data["email"]), clean_name(data["name"]),
+             encode_password(validate_password(data.get("password"))), role),
+        ).fetchone()
+        if created is None:
+            raise ValueError("E-mailadressen er allerede i brug.")
+        Handler.set_police_profile(db, created["id"], police)
+
+    @staticmethod
     def manage_user(db, actor, data):
         action = data.get("action")
         if action == "create":
             role = data.get("role")
             if role not in {"admin", "user"}:
                 raise ValueError("Vælg en gyldig rolle.")
-            created = db.execute(
-                "INSERT INTO users (email,name,password,role) VALUES (?,?,?,?) "
-                "ON CONFLICT(email) DO NOTHING RETURNING id",
-                (clean_email(data["email"]), clean_name(data["name"]),
-                 encode_password(validate_password(data.get("password"))), role),
-            ).fetchone()
-            if created is None:
-                raise ValueError("E-mailadressen er allerede i brug.")
-            Handler.set_police_profile(db, created["id"], data.get("police", False))
+            Handler.create_user(db, data, role, data.get("police", False))
             return
         target_id = data.get("id")
         if type(target_id) is not int:
