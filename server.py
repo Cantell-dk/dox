@@ -34,7 +34,7 @@ ADR_DRAFT_SLOT = "2027"
 DOCUMENT_SLOTS = {"adr": ADR_DRAFT_SLOT, "2027": ADR_DRAFT_SLOT, "multimodal": "multimodal", "iata": "iata"}
 DOCUMENT_MODES = ("adr", "multimodal", "iata")
 DOCUMENT_MODE_CHECK = "CHECK(mode IN ('adr', 'multimodal', 'iata'))"
-ASSETS = {"app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
+ASSETS = {"adr-display.js", "app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
           "html2pdf.js", "pdf-render.js", "purify.js", "logo.png", "logo-dark.webp", "favicon.png",
           "login-truck.webp", "uploads.css", "iata.js", "iata.css"}
 ADDRESS_KEYS = {"afsenderAddresses", "modtagerAddresses"}

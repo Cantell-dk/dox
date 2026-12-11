@@ -998,8 +998,8 @@ async function catalog() {
     const row = byId.get(event.target.closest("button")?.dataset.entry);
     if (!row) return;
     const detail = Object.entries(fields).filter(([key]) => row.c[key]).sort(([a],[b]) => Number.parseFloat(a)-Number.parseFloat(b))
-      .map(([key,title]) => `<div><dt>${key} · ${title}</dt><dd>${clean(key === "5" ? hazardLabels(row.c[key]) : row.c[key])}</dd></div>`).join("");
-    const note = row.note?.replace("Kontrollér de særlige dokumentkrav til klasse 1 i ADR 5.4.1.2.1.","").trim();
+      .map(([key,title]) => `<div><dt>${key} · ${title}</dt><dd>${clean(key === "5" ? hazardLabels(row.c[key]) : adrFieldText(key, row.c[key]))}</dd></div>`).join("");
+    const note = adrNoteText(row.note);
     openModal(`UN ${row.un} · Klasse ${row.cl}`, `<p><strong>${clean(row.da)}</strong></p><p class="muted">${clean(row.en)}</p>
       ${note ? `<p class="note">${clean(note)}</p>` : ""}<dl class="detail-grid">${detail}</dl>
       ${row.names.length ? `<div class="modal-actions"><a class="button" href="/dokument?pick=${row.id}">Brug i dokument</a></div>` : ""}`);

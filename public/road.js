@@ -129,7 +129,6 @@ function paintFlashpoint(card, row, model) {
 }
 const category = row => (row.c["15"] || "").match(/^[0-4](?=\s|$)/)?.[0];
 const tunnel = row => row.c["15"]?.match(/\([^)]*\)/)?.[0] || "";
-const sourceNote = row => row.note || "";
 
 const special = (row, code) => row.c["6"]?.split(/\s+/).includes(String(code));
 const fireworks = row => /^033[3-7]$/.test(row?.un);
@@ -301,14 +300,14 @@ function paintSelection(card, model, restoreInput) {
   selection.textContent = model.productName ? productLabel(model.productName,row.un) :
     optionText(row,model.name) + (tunnel(row) ? " · " + tunnel(row) : "");
   const details = [
-    ["Særlige bestemmelser",row.c["6"]?.trim().split(/\s+/).join(", ") || "Ingen angivet"],
-    ["Emballeringsforskrifter",row.c["8"] || "Ingen angivet"],
-    ["Særlige emballeringsbestemmelser",row.c["9a"]],
-    ["Sammenpakning",row.c["9b"]]
+    ["Særlige bestemmelser",adrFieldText("6", row.c["6"]) || "Ingen angivet"],
+    ["Emballeringsforskrifter",adrFieldText("8", row.c["8"]) || "Ingen angivet"],
+    ["Særlige emballeringsbestemmelser",adrFieldText("9a", row.c["9a"])],
+    ["Sammenpakning",adrFieldText("9b", row.c["9b"])]
   ];
   info.innerHTML = details.filter(([,value]) => value).map(([label,value]) =>
     `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join("") +
-    [model.productNote,sourceNote(row)].filter(Boolean).map(note =>
+    [model.productNote,adrNoteText(row.note)].filter(Boolean).map(note =>
       `<div class="goods-info-note"><dt>Bemærkning</dt><dd>${escapeHtml(note)}</dd></div>`).join("");
 }
 const lineCount = () => draft.rows.reduce((count,model) => count + 1 + model.packages.length,0);
