@@ -1038,7 +1038,7 @@ async function catalog() {
       ${note ? `<p class="note">${clean(note)}</p>` : ""}<dl class="detail-grid">${detail}</dl>
       ${row.names.length && !row.lookupMode ? `<div class="modal-actions"><a class="button" href="/dokument?pick=${row.id}">Brug i dokument</a></div>` : ""}${seaInfo}${airInfo}`);
   });
-  paint();
+  filter();
 }
 
 function newPasswordField(label) {
