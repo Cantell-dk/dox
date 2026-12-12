@@ -268,6 +268,64 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(post(member,"/api/documents",edit).status,403)
             browser.close()
 
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_save_and_copy_from_overview(self):
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            credentials = {"email":"history-copy@example.com","password":secrets.token_urlsafe(24)}
+            for path,data in [("register",{**credentials,"name":"Test"}),("login",credentials)]:
+                self.assertTrue(page.request.post("/api/"+path,headers={"Origin":self.origin},data=data).ok)
+            page.goto("/dokument")
+            frame = page.frame_locator("#editor")
+            frame.locator("#sender").fill("Testafsender")
+            frame.locator("#issuer-details summary").click()
+            frame.locator("#issuerName").fill("Test")
+            frame.locator("#reference").fill("Original")
+            card = frame.locator(".goods-card").first
+            card.locator(".search").fill("1203")
+            card.locator(".suggestions button").first.click()
+            for field,value in [("count","1"),("pack","Dunk"),("amount","2")]:
+                card.locator(f"[data-field={field}]").fill(value)
+            preview = page.locator("[data-editor-action=pdf]")
+            preview.click()
+            save = page.get_by_role("button",name="Download og gem")
+            page.route("**/api/documents",lambda route:route.fulfill(status=503,content_type="application/json",
+                       body='{"error":"Prøv igen."}'))
+            save.click()
+            expect(page.locator("#preview-save-status")).to_contain_text("Prøv igen")
+            page.unroute("**/api/documents")
+            def download():
+                with page.expect_download() as downloaded:
+                    save.click()
+                self.assertTrue(downloaded.value.suggested_filename.endswith(".pdf"))
+                expect(page.locator("#preview-save-status")).to_contain_text("Gemt")
+                page.keyboard.press("Escape")
+                page.get_by_role("link",name="Oversigt",exact=True).click()
+
+            download()
+            original = page.locator("#documents tbody tr").filter(has_text="Original")
+            original.get_by_role("button",name="Opret tilsvarende").click()
+            expect(card.locator("[data-field=amount]")).to_have_value("2")
+            frame.locator("#issuer-details summary").click()
+            frame.locator("#reference").fill("Kopi")
+            preview.click()
+            download()
+            expect(page.locator("#documents tbody tr")).to_have_count(2)
+            expect(original).to_be_visible()
+            copy = page.locator("#documents tbody tr").filter(has_text="Kopi")
+            copy.get_by_role("link",name="Genåbn og ret").click()
+            frame.locator("#issuer-details summary").click()
+            frame.locator("#reference").fill("Rettet")
+            preview.click()
+            download()
+            expect(page.locator("#documents tbody tr")).to_have_count(2)
+            expect(original).to_be_visible()
+            page.locator("#documents tbody tr").filter(has_text="Rettet").get_by_role("button",name="Se PDF").click()
+            expect(page.get_by_role("link",name="Download kopi")).to_be_visible()
+            browser.close()
+
     def test_private_product_list(self):
         admin, anonymous = self.browser(), self.browser()
         self.assertEqual(self.fetch(anonymous, "/api/products")[0], 401)
@@ -653,7 +711,7 @@ class PortalTest(unittest.TestCase):
                     self.assertIn("1A2 Steel drums", result["html"])
                     expect(editor.locator('[data-field="amount"]')).to_have_value("6")
                     expect(editor.locator('[data-package="amount"]')).to_have_value("1")
-                expect(page.locator("dialog[open] [download]")).to_be_visible(timeout=20000)
+                expect(page.locator("dialog[open] #save-preview")).to_be_visible(timeout=20000)
                 page.keyboard.press("Escape")
             self.assertEqual(errors, [])
             browser.close()

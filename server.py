@@ -809,7 +809,14 @@ class Handler(BaseHTTPRequestHandler):
                     if owner is not None and (not history_id or not re.fullmatch(r"[1-9][0-9]{0,9}",owner)
                             or team_access(db,int(owner),user["id"]) != "write"):
                         return self.json(403, {"error":"Du har ikke skriveadgang til dokumentet."})
-                    if history_id:
+                    copy_id = parse_qs(parsed.query).get("copy", [""])[0]
+                    if copy_id:
+                        if owner or history_id or not DOCUMENT_ID.fullmatch(copy_id):
+                            return self.json(400, {"error":"Ugyldig dokumentkladde."})
+                        draft = self.read_draft(db,user["id"],"copy:"+copy_id)
+                        if not draft:
+                            return self.json(404, {"error":"Kladden blev ikke fundet."})
+                    elif history_id:
                         snapshot = self.document_snapshot(db, int(owner) if owner else user["id"], history_id)
                         if snapshot is None:
                             return self.json(404, {"error": "Dokumentet blev ikke fundet."})
@@ -910,7 +917,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.save_draft(db, user["id"], data)
             elif path == "/api/settings":
                 self.save_user_defaults(db, user["id"], data)
+            elif path == "/api/documents/copy":
+                snapshot = self.document_snapshot(db,user["id"],data.get("id"))
+                if snapshot is None:
+                    return self.json(404, {"error":"Dokumentet blev ikke fundet."})
+                mode = db.execute("SELECT mode FROM documents WHERE user_id=? AND id=?",
+                                  (user["id"],data["id"])).fetchone()["mode"]
+                details = json.loads(snapshot)
+                details.update(transportId=secrets.token_hex(16),iataTransportId=secrets.token_hex(16))
+                copy_id = details["transportId"]
+                self.write_draft(db,user["id"],"copy:"+copy_id,{"roadDocument":export_json(details)})
+                result.update(id=copy_id,mode=mode)
             elif path == "/api/documents":
+                if data.get("copyId"):
+                    if data.get("id") != data["copyId"]:
+                        raise ValueError("Ugyldigt dokument.")
+                    # A lost response can cause the same completed save to be retried.
+                    if self.document_snapshot(db,owner,data["id"]) != data.get("snapshot"):
+                        self.copy_slot(db,owner,data)
+                    db.execute("DELETE FROM drafts WHERE user_id=? AND slot=?", (owner,"copy:"+data["id"]))
                 if shared and data["id"] != history_id:
                     raise ValueError("Ugyldigt dokument.")
                 result["name"] = self.save_document(db, owner, data)
@@ -1185,6 +1210,15 @@ class Handler(BaseHTTPRequestHandler):
             defaults[key] = value
         self.write_draft(db, user_id, USER_DEFAULT_SLOT, defaults)
 
+    def copy_slot(self, db, user_id, data):
+        copy_id = data["copyId"]
+        if not isinstance(copy_id,str) or not DOCUMENT_ID.fullmatch(copy_id) or data.get("historyId") or data.get("owner"):
+            raise ValueError("Ugyldig dokumentkladde.")
+        slot = "copy:" + copy_id
+        if not db.execute("SELECT 1 FROM drafts WHERE user_id=? AND slot=?", (user_id,slot)).fetchone():
+            raise ValueError("Kladden blev ikke fundet. Åbn dokumentet fra oversigten.")
+        return slot
+
     def save_draft(self, db, user_id, data):
         slot, changes = DOCUMENT_SLOTS.get(data["slot"]), data["changes"]
         history_id = data.get("historyId")
@@ -1192,6 +1226,8 @@ class Handler(BaseHTTPRequestHandler):
             if slot != ADR_DRAFT_SLOT:
                 raise ValueError("Dokumentet blev ikke fundet.")
             slot = f"team:{data['owner']}:{history_id}" if data.get("owner") else "history:" + history_id
+        if data.get("copyId"):
+            slot = self.copy_slot(db,user_id,data)
         if slot is None or not isinstance(changes, list) or len(changes) > 800:
             raise ValueError("Ugyldig kladde.")
         draft = self.read_draft(db, user_id, slot)
