@@ -511,9 +511,13 @@ class PortalTest(unittest.TestCase):
             expect(editor.locator("#editor-message")).to_contain_text("højst 1 L")
             pi.select_option("cao")
             expect(editor.locator("#iataAircraft")).to_have_value("cao")
+            editor.locator('[data-field="pack"]').fill("4G Papkasser")
+            editor.locator('[data-package="pack"]').fill("1A2 Ståltromler")
 
             for name in ("iata", "multimodal", "adr"):
                 mode(name)
+                expect(editor.locator('[data-field="pack"]')).to_have_value("4G Papkasser")
+                expect(editor.locator('[data-package="pack"]')).to_have_value("1A2 Ståltromler")
                 preview.click()
                 page.wait_for_function(
                     'design => renders.some(render => render.design === design)',
@@ -525,7 +529,13 @@ class PortalTest(unittest.TestCase):
                 if name == "iata":
                     self.assertIn("364", result["html"])
                     self.assertIn("Acetal", result["html"])
+                    self.assertIn('data-iata-pack="Fibreboard box"', result["html"])
+                    self.assertIn('data-iata-pack="Steel drum"', result["html"])
+                    self.assertNotIn("4G Fibreboard", result["html"])
+                    self.assertNotIn("1A2 Steel", result["html"])
                 else:
+                    self.assertIn("4G Fibreboard boxes", result["html"])
+                    self.assertIn("1A2 Steel drums", result["html"])
                     expect(editor.locator('[data-field="amount"]')).to_have_value("6")
                     expect(editor.locator('[data-package="amount"]')).to_have_value("1")
                 expect(page.locator("dialog[open] [download]")).to_be_visible(timeout=20000)
@@ -581,13 +591,15 @@ class PortalTest(unittest.TestCase):
                 expect(pi).to_have_value("cao")
 
             select_un("3090", "LITHIUMMETALBATTERIER")
+            expect(pi.locator('[value="cao-ia"]')).to_have_text("968 IA · Cargo Aircraft Only · 35 kg pr. kolli")
             expect(pi).to_contain_text("968 IB")
             select_un("3480", "LITHIUMIONBATTERIER")
+            expect(pi.locator('[value="cao-ia"]')).to_have_text("965 IA · Cargo Aircraft Only · 35 kg pr. kolli")
             expect(pi).not_to_contain_text("See")
             expect(pi).to_have_value("")
             expect(editor.locator(".selection")).to_contain_text("UN 3480 LITHIUM ION BATTERIES")
-            editor.locator('[data-field="count"]').fill("1")
-            editor.locator('[data-field="pack"]').fill("Papkasse")
+            editor.locator('[data-field="count"]').fill("7")
+            editor.locator('[data-field="pack"]').fill("4G Papkasser")
             editor.locator('[data-air="quantity"]').fill("11")
             editor.locator("#iataAircraft").select_option("pax")
             pi.select_option("cao-ib")
@@ -596,8 +608,9 @@ class PortalTest(unittest.TestCase):
             expect(editor.locator("#editor-message")).to_contain_text("10 kg")
             pi.select_option("cao-ia")
             editor.locator("[data-add-package]").click()
+            expect(editor.locator('[data-package="option"] option')).to_have_text(pi.locator("option").all_text_contents())
             editor.locator('[data-package="count"]').fill("1")
-            editor.locator('[data-package="pack"]').fill("Papkasse")
+            editor.locator('[data-package="pack"]').fill("4H2 Plastkasse")
             editor.locator('[data-package="amount"]').fill("2")
             editor.locator('[data-package="option"]').select_option("cao-ib")
             preview.click()
@@ -606,10 +619,15 @@ class PortalTest(unittest.TestCase):
             self.assertIn("Lithium ion batteries", html)
             self.assertIn(">965</td>", html)
             self.assertIn(">965 IB</td>", html)
+            self.assertIn('7<span class="iata-packaging"> Fibreboard boxes</span>', html)
+            self.assertIn('1<span class="iata-packaging"> Plastic box</span>', html)
+            self.assertNotIn("4G Fibreboard", html)
+            self.assertNotIn("4H2 Plastic", html)
             self.assertNotIn("See 965", html)
             page.locator("#modal header button").first.click()
             page.reload()
             expect(pi).to_have_value("cao-ia")
+            expect(editor.locator('[data-field="pack"]')).to_have_value("4G Papkasser")
             expect(editor.locator('[data-package="option"]')).to_have_value("cao-ib")
             # A pre-migration draft with just the English ID and "See 965" did
             # not record a section. Restore the ADR name without guessing it.

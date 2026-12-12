@@ -12,6 +12,11 @@ function adrNoteText(note = "") {
   return (note || "").replace("Kontrollér de særlige dokumentkrav til klasse 1 i ADR 5.4.1.2.1.", "").trim();
 }
 
+// Show the section in the picker and catalogue, leaving the declaration value intact.
+function iataInstructionLabel(type, instruction) {
+  return type === "cao-ia" ? instruction + " IA" : instruction;
+}
+
 // Keep exact words such as “hø” ahead of partial matches such as “højst”.
 function catalogMatches(items, words) {
   if (!words.length) return items;
