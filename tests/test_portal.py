@@ -684,6 +684,16 @@ class PortalTest(unittest.TestCase):
             add_content(main, "12", "Spraydåser", "300")
             main.locator("[data-add-inner]").click()
             second = main.locator(".inner-line").last
+            expect(main.locator(".inner-line").first.locator(".inner-heading").first).to_have_css("clip-path", "none")
+            for label in ("Antal", "Emballagetype", "Mængde pr. stk.", "Enhed"):
+                role = "combobox" if label in ("Emballagetype", "Enhed") else "spinbutton"
+                expect(second.get_by_role(role, name=label, exact=True)).to_have_count(1)
+                expect(second.get_by_text(label, exact=True)).to_have_css("clip-path", "inset(50%)")
+            for field, hint in (("count", "fx 12"), ("amount", "fx 300")):
+                control = second.locator(f'[data-inner="{field}"]')
+                expect(control).to_have_value("")
+                expect(control).to_have_attribute("placeholder", hint)
+                self.assertEqual(control.evaluate("e => getComputedStyle(e, '::placeholder').fontWeight"), "400")
             second.locator('[data-inner="count"]').fill("1.5")
             preview.click()
             expect(editor.locator("#editor-message")).to_contain_text("indvendig emballage")
@@ -701,6 +711,13 @@ class PortalTest(unittest.TestCase):
             extra.locator('[data-package="pack"]').fill("4G Papkasse")
             extra.locator('[data-sea="net"]').fill("4")
             add_content(extra, "24", "Glasflasker", "200")
+            for width in (390, 1280):
+                page.set_viewport_size({"width": width, "height": 900})
+                first_button = main.locator("[data-inner-toggle]").bounding_box()
+                next_button = extra.locator("[data-inner-toggle]").bounding_box()
+                self.assertAlmostEqual(first_button["x"], next_button["x"], delta=1)
+                self.assertLess(next_button["x"] + next_button["width"],
+                                extra.locator("[data-remove-package]").bounding_box()["x"])
             expect(editor.locator(".package-table details")).to_have_count(0)
             expect(editor.locator(".multimodal-line [data-field=marks]")).to_have_count(1)
             for name in ("adr", "iata"):
@@ -712,8 +729,8 @@ class PortalTest(unittest.TestCase):
             preview.click()
             expect(page.locator("#modal header button").first).to_be_visible(timeout=15000)
             html = page.evaluate("renders.at(-1).html")
-            self.assertIn("2 × Fibreboard boxes<br>Per box · 12 × aerosol cans of 300 mL", html)
-            self.assertIn("1 × 4G Fibreboard box<br>Per box · 24 × glass bottles of 200 mL", html)
+            self.assertIn("2 × Fibreboard boxes<br>(Per box: 12 spray cans of 300 mL)", html)
+            self.assertIn("1 × 4G Fibreboard box<br>(Per box: 24 glass bottles of 200 mL)", html)
             self.assertNotIn("0.5 L", html)
             page.locator("#modal header button").first.click()
             page.reload()

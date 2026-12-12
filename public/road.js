@@ -68,7 +68,7 @@ let mode = ["multimodal","iata"].includes(requestedMode) ? requestedMode : "adr"
 const maxLines = 30;
 const seaFields = ["litres","net","gross"];
 const innerTypes = new Map([
-  ["Spraydåse(r)","aerosol can(s)"],["Glasflaske(r)","glass bottle(s)"],
+  ["Spraydåse(r)","spray can(s)"],["Glasflaske(r)","glass bottle(s)"],
   ["Plastflaske(r)","plastic bottle(s)"],["Metalflaske(r)","metal bottle(s)"],
   ["Metaldåse(r)","metal can(s)"],["Plastdunk(e)","plastic jerrican(s)"],
   ["Glasbeholder(e)","glass container(s)"],["Plastbeholder(e)","plastic container(s)"],
@@ -574,7 +574,7 @@ function innerDescription(item,english = false) {
   const kind = type === "other" ? custom.trim() :
     inflectPackaging(english ? innerTypes.get(type) : type.toLowerCase(),Number(count) > 1);
   const quantity = english ? String(Number(amount)) : String(Number(amount)).replace(".",",");
-  return Number(count) + " × " + kind + (english ? " of " : " à ") + quantity + " " + unit;
+  return Number(count) + (english ? " " : " × ") + kind + (english ? " of " : " à ") + quantity + " " + unit;
 }
 
 function paintInnerPackages(group,packing) {
@@ -1677,7 +1677,7 @@ function makeMultimodalPdf() {
       const quantity = net ? net + " kg" + (litres ? "\n(" + litres + " L)" : "") :
         litres ? litres + " L" : "";
       return `<tr><td class="lines">${escapeHtml(model.marks)}</td>
-        <td>${escapeHtml(packaging)}${contents ? "<br>Per box · " + escapeHtml(contents) : ""}<br><strong>${escapeHtml(description)}</strong>
+        <td>${escapeHtml(packaging)}${contents ? "<br>(Per box: " + escapeHtml(contents) + ")" : ""}<br><strong>${escapeHtml(description)}</strong>
         ${hazard ? "<br>" + escapeHtml(hazard) : ""}</td>
         <td>${escapeHtml(gross)}</td><td class="lines">${escapeHtml(quantity)}</td><td>${escapeHtml(model.volume)}</td></tr>`;
     }).join("")}</tbody></table></div>`;
