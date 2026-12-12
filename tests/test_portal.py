@@ -639,6 +639,111 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(errors, [])
             browser.close()
 
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_multimodal_inner_packages_per_box(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            account = {"email": "inner-boxes@example.com", "password": secrets.token_urlsafe(24)}
+            self.assertTrue(page.request.post("/api/register", headers={"Origin": self.origin},
+                                              data={**account, "name": "Emballagetest"}).ok)
+            self.assertTrue(page.request.post("/api/login", headers={"Origin": self.origin}, data=account).ok)
+            page.add_init_script("""
+                window.renders = [];
+                addEventListener("message", e => {
+                    if (e.data?.type === "cantell:render") renders.push(e.data);
+                });
+            """)
+            page.goto("/dokument?version=multimodal")
+            editor = page.frame_locator("#editor")
+            editor.locator(".search").fill("1088")
+            editor.locator(".suggestions button").first.click()
+            main = editor.locator(".primary-package")
+            extra = editor.locator(".extra-packages .package-line")
+            preview = page.locator('[data-editor-action="pdf"]')
+
+            def mode(name):
+                page.locator(f'#document-mode label:has(input[value="{name}"])').click()
+
+            def add_content(row, count, kind, amount):
+                row.locator("[data-inner-toggle]").click()
+                row.locator('[data-inner="count"]').fill(count)
+                row.locator('[data-inner="type"]').select_option(label=kind)
+                row.locator('[data-inner="amount"]').fill(amount)
+
+            main.locator('[data-field="count"]').fill("2")
+            pack = main.locator('[data-field="pack"]')
+            pack.fill("Plastkasser")
+            expect(editor.locator("[data-inner-toggle]")).to_have_count(0)
+            pack.fill("papkasse")
+            main.locator('[data-sea="net"]').fill("7")
+            add_content(main, "12", "Spraydåser", "300")
+            main.locator("[data-add-inner]").click()
+            second = main.locator(".inner-line").last
+            second.locator('[data-inner="count"]').fill("1.5")
+            preview.click()
+            expect(editor.locator("#editor-message")).to_contain_text("indvendig emballage")
+            second.locator('[data-inner="count"]').fill("1")
+            second.locator('[data-inner="type"]').select_option(label="Glasflasker")
+            second.locator('[data-inner="amount"]').fill("0.5")
+            second.locator('[data-inner="unit"]').select_option("L")
+            main.locator("[data-inner-toggle]").click()
+            expect(main.locator(".inner-summary")).to_contain_text("12 × spraydåser à 300 mL + 1 × glasflaske à 0,5 L")
+            main.locator("[data-inner-toggle]").click()
+            second.locator("[data-remove-inner]").click()
+
+            editor.locator("[data-add-package]").click()
+            extra.locator('[data-package="count"]').fill("1")
+            extra.locator('[data-package="pack"]').fill("4G Papkasse")
+            extra.locator('[data-sea="net"]').fill("4")
+            add_content(extra, "24", "Glasflasker", "200")
+            expect(editor.locator(".package-table details")).to_have_count(0)
+            expect(editor.locator(".multimodal-line [data-field=marks]")).to_have_count(1)
+            for name in ("adr", "iata"):
+                mode(name)
+                expect(editor.locator("[data-inner-toggle]")).to_have_count(0)
+            mode("multimodal")
+            expect(editor.locator("[data-inner-toggle]")).to_have_count(2)
+            expect(main.locator('[data-sea="net"]')).to_have_value("7")
+            preview.click()
+            expect(page.locator("#modal header button").first).to_be_visible(timeout=15000)
+            html = page.evaluate("renders.at(-1).html")
+            self.assertIn("2 × Fibreboard boxes<br>Per box · 12 × aerosol cans of 300 mL", html)
+            self.assertIn("1 × 4G Fibreboard box<br>Per box · 24 × glass bottles of 200 mL", html)
+            self.assertNotIn("0.5 L", html)
+            page.locator("#modal header button").first.click()
+            page.reload()
+            expect(main.locator(".inner-summary")).to_contain_text("12 × spraydåser à 300 mL")
+            expect(extra.locator(".inner-summary")).to_contain_text("24 × glasflasker à 200 mL")
+            pack.fill("Trækasser")
+            expect(main.locator("[data-inner-toggle]")).to_have_count(0)
+            expect(main.locator(".inner-summary")).to_have_count(0)
+            extra.locator("[data-remove-package]").click()
+            expect(editor.locator("[data-inner-toggle]")).to_have_count(0)
+            preview.click()
+            expect(page.locator("#modal header button").first).to_be_visible(timeout=15000)
+            page.locator("#modal header button").first.click()
+            self.assertNotIn("Per box", page.evaluate("renders.at(-1).html"))
+            expect(page.locator("#save-status")).to_contain_text("Kladde gemt")
+            legacy = {"rows": [{"pack": "Papkasse", "packages": [
+                {"pack": "Plastdunk", "marks": "ABC-12", "volume": "0.8"}
+            ]}]}
+            self.assertTrue(page.request.post("/api/draft", headers={"Origin": self.origin}, data={
+                "slot": "adr", "changes": [["roadDocument", json.dumps(legacy)]],
+            }).ok)
+            page.reload()
+            expect(extra.locator(".legacy-package")).to_contain_text("ABC-12")
+            expect(extra.locator(".legacy-package")).to_contain_text("0.8 m³")
+            expect(extra.locator("[data-package=marks],[data-package=volume]")).to_have_count(0)
+            extra.locator(".legacy-package button").click()
+            expect(extra.locator(".legacy-package")).to_have_count(0)
+            self.assertEqual(errors, [])
+            browser.close()
+
     def test_adr_catalog(self):
         browser = self.browser()
         self.assertEqual(self.login_admin(browser)[0], 200)
