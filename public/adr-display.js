@@ -47,3 +47,10 @@ const innerTypes = new Map([
   ["Glasbeholder(e)","glass container(s)"],["Plastbeholder(e)","plastic container(s)"],
   ["Pose(r)","bag(s)"],["Tube(r)","tube(s)"]
 ]);
+
+// IMDG 42-24, Dangerous Goods List. Only unambiguous extracted combinations
+// of class, subsidiary risks and segregation codes are indexed by UN number.
+function imdgSegregationIndex(groups) {
+  return new Map(Object.entries(groups || {}).flatMap(([signature,numbers]) =>
+    numbers.split(" ").map(number => [number,signature.split(" ")])));
+}

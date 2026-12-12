@@ -1008,10 +1008,13 @@ async function catalog() {
     </ul></details>`);
   const results = document.querySelector("#results");
   const count = document.querySelector("#count");
-  let rows, seaByUn, airByNumber, edition;
+  let rows, seaByUn, seaDefaults, seaCodes, airByNumber, edition;
   try {
     const data = await api("/api/catalog?view=lookup");
     rows = [...data.rows];
+    seaCodes = imdgSegregationIndex(data.segregation);
+    seaDefaults = new Map(data.seaDefaults.flatMap(([ems,flags,ids]) =>
+      ids.split(" ").map(id => [id,{ems,marine:Boolean(flags & 1)}])));
     seaByUn = new Map(imdgSupplementRows(rows,data.imdg).map(row => [row.un,row]));
     const numbers = new Set(rows.map(row => "UN " + row.un));
     for (const [un,row] of seaByUn) {
@@ -1073,20 +1076,37 @@ async function catalog() {
     const number = row.number || "UN " + row.un;
     const sea = number.startsWith("UN ") && seaByUn.get(row.un);
     const air = airByNumber.get(number) || [];
-    const seaInfo = sea ? `<h3>IMDG</h3><p>${clean(sea.names.length ?
-      [sea.names.map(name => name[1]).join(" / "),sea.c["5"],sea.c["4"] && "PG " + sea.c["4"]].filter(Boolean).join(" · ") : sea.note)}</p>
-      ${sea.names.length && sea.note ? `<p>${clean(sea.note)}</p>` : ""}
-      ${sea.names.length ? `<a class="button secondary" href="/dokument?version=multimodal&amp;pick=${encodeURIComponent(sea.id)}">Brug i multimodalt dokument</a>` : ""}` : "";
-    const airInfo = air.length ? `<h3>IATA · DGR ${clean(edition)} · ${clean(number)}</h3>
-      ${air.map(r => `<p><strong>${clean(r.name)}</strong> · ${clean([r.hazard,r.group].filter(Boolean).join(" · "))}
-      <br>${clean(r.note || (r.allForbidden ? "Forbudt for passager- og fragtfly." :
-        r.options.map(([type,pi]) => ({lq:"LQ",pax:"PAX",cao:"CAO","cao-ia":"CAO","cao-ib":"CAO"}[type] +
-          " " + iataInstructionLabel(type,pi))).join(" · ") || "Ingen pakkeinstruktion angivet."))}</p>`).join("")}
-      <a class="button secondary" href="/dokument?version=iata&amp;${row.names.length ?
-        "pick=" + encodeURIComponent(row.id) : "pickAir=" + encodeURIComponent(air[0].id)}">Vis i IATA-dokumentet</a>` : "";
-    openModal(`${number} · Klasse ${row.cl}`, `<p><strong>${clean(row.da)}</strong></p><p class="muted">${clean(row.en)}</p>
-      ${note ? `<p class="note">${clean(note)}</p>` : ""}<dl class="detail-grid">${detail}</dl>
-      ${row.names.length && !row.lookupMode ? `<div class="modal-actions"><a class="button" href="/dokument?pick=${row.id}">Brug i dokument</a></div>` : ""}${seaInfo}${airInfo}`);
+    const defaults = seaDefaults.get(row.id);
+    const signature = number.startsWith("UN ") ? seaCodes.get(row.un) : undefined;
+    const panel = (heading,content,action="") => `<section class="lookup-panel"><h3>${heading}</h3>
+      <div class="lookup-body">${content}${action ? '<div class="lookup-action">' + action + '</div>' : ''}</div></section>`;
+    const fact = (label,value) => value ? `<div><dt>${label}</dt><dd>${clean(value)}</dd></div>` : "";
+    const link = (href,label) => `<a class="button secondary small" href="${href}">${label}</a>`;
+    const adrInfo = !row.lookupMode ? panel("ADR · Vejtransport",
+      (note ? '<p class="note">' + clean(note) + '</p>' : '') + (detail ? '<dl class="detail-grid">' + detail + '</dl>' : ''),
+      row.names.length ? link("/dokument?pick=" + encodeURIComponent(row.id),"Brug i ADR-dokument") : "") : "";
+    const seaFacts = [
+      fact("Klasse og sekundærfarer",signature?.filter(code => /^\d/.test(code)).join(" + ") || sea?.c["5"]),
+      fact("Emballagegruppe",sea?.c["4"]),fact("EmS",defaults?.ems),
+      fact("Havforurenende",defaults?.marine && "Ja"),fact("Adskillelse · kolonne 16b",signature?.filter(code => code.startsWith("SG")).join(", ")),
+      fact("Emballeringsforskrifter",sea?.c["8"] && adrFieldText("8",sea.c["8"])),fact("Begrænsede mængder",sea?.c["7a"])
+    ].join("");
+    const seaInfo = (sea || defaults || signature) ? panel("IMDG · Søtransport",
+      (sea?.names.length ? '<p><strong>' + clean(sea.names.map(name => name[1]).join(" / ")) + '</strong></p>' : '') +
+      (sea?.note ? '<p class="note">' + clean(sea.note) + '</p>' : '') +
+      (seaFacts ? '<dl class="detail-grid">' + seaFacts + '</dl>' : ''),
+      (sea ? sea.names.length : row.names.length && defaults) ? link("/dokument?version=multimodal&amp;pick=" + encodeURIComponent(sea?.id || row.id),"Brug i multimodalt dokument") : "") : "";
+    const airInfo = air.length ? panel("IATA · Lufttransport · DGR " + clean(edition),
+      air.map(r => {
+        const labels = {lq:"Begrænset mængde",pax:"Passager- og fragtfly",cao:"Kun fragtfly","cao-ia":"Kun fragtfly","cao-ib":"Kun fragtfly"};
+        const instructions = r.options.map(([type,pi,max,unit,limit]) => fact(labels[type] || type,
+          ["PI " + iataInstructionLabel(type,pi),max && unit ? max + " " + unit + " pr. kolli" : limit].filter(Boolean).join(" · "))).join("");
+        return `<div class="lookup-variant"><strong>${clean(r.name)}</strong><p>Klasse ${clean(r.hazard)}${r.group ? " · PG " + clean(r.group) : ""}</p>
+          ${r.note || r.allForbidden ? '<p class="note">' + clean(r.note || "Forbudt for passager- og fragtfly.") + '</p>' : ''}
+          ${instructions ? '<dl class="detail-grid">' + instructions + '</dl>' : r.note || r.allForbidden ? '' : '<p>Ingen pakkeinstruktion angivet.</p>'}</div>`;
+      }).join(""),link("/dokument?version=iata&amp;" + (row.names.length ? "pick=" + encodeURIComponent(row.id) : "pickAir=" + encodeURIComponent(air[0].id)),"Vis i IATA-dokumentet")) : "";
+    openModal(`${number} · Klasse ${row.cl}`, `<div class="lookup-names"><strong>${clean(row.da)}</strong>
+      ${row.en && row.en !== row.da ? '<p class="muted">' + clean(row.en) + '</p>' : ''}</div>${adrInfo}${seaInfo}${airInfo}`);
   });
   filter();
 }

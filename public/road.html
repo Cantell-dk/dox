@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/assets/iata.css">
   <script src="/assets/adr-display.js" defer></script>
   <script src="/assets/iata.js" defer></script>
+  <script src="/assets/segregation.js" defer></script>
   <script src="/assets/road.js" defer></script>
 </head>
 <body>
@@ -82,6 +83,7 @@
       <section class="section" aria-labelledby="goods">
         <h2 id="goods">Farligt gods</h2>
         <div id="rows"></div>
+        <section id="segregation" aria-live="polite" hidden></section>
         <div class="buttons line-buttons"><button type="button" id="add">+ Tilføj godslinje</button></div>
         <details id="iata-overpack-names" class="multimodal-details" data-iata hidden>
           <summary>Navngiv overpacks</summary>

@@ -34,7 +34,7 @@ ADR_DRAFT_SLOT = "2027"
 DOCUMENT_SLOTS = {"adr": ADR_DRAFT_SLOT, "2027": ADR_DRAFT_SLOT, "multimodal": "multimodal", "iata": "iata"}
 DOCUMENT_MODES = ("adr", "multimodal", "iata")
 DOCUMENT_MODE_CHECK = "CHECK(mode IN ('adr', 'multimodal', 'iata'))"
-ASSETS = {"adr-display.js", "app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
+ASSETS = {"segregation.js", "adr-display.js", "app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
           "html2pdf.js", "pdf-render.js", "purify.js", "logo.png", "logo-dark.webp", "favicon.png",
           "login-truck.webp", "uploads.css", "iata.js", "iata.css"}
 ADDRESS_KEYS = {"afsenderAddresses", "modtagerAddresses"}
@@ -478,6 +478,11 @@ def catalog_classifications():
 
 
 @lru_cache(maxsize=1)
+def segregation_groups():
+    return json.loads((ROOT / "imdg-segregation.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
 def environmental_classifications():
     groups = json.loads((ROOT / "imdg-defaults.json").read_text(encoding="utf-8"))
     return frozenset(row_id for _, flags, ids in groups if flags & 1 for row_id in ids.split())
@@ -730,11 +735,14 @@ class Handler(BaseHTTPRequestHandler):
                     bootstrap = {"draft": draft, "historyId": history_id,
                                  "products": product_listing(db, user), "police": user["police"],
                                  "packaging": packaging_options(), "iata": iata_catalog(), "imdg": imdg_supplement(),
+                                 "segregation": segregation_groups(),
                                  "defaults": self.read_draft(db, user["id"], USER_DEFAULT_SLOT)}
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if parse_qs(parsed.query).get("view") == ["lookup"]:
-                    return self.json(200, {"rows": catalog_rows(), "imdg": imdg_supplement(), "iata": iata_catalog()})
+                    return self.json(200, {"rows": catalog_rows(), "imdg": imdg_supplement(), "iata": iata_catalog(),
+                                           "seaDefaults": json.loads((ROOT / "imdg-defaults.json").read_text()),
+                                           "segregation": segregation_groups()})
                 if version in {"adr", "2027"}:
                     return self.respond(200, catalog_json().encode())
         self.json(404, {"error": "Siden blev ikke fundet."})

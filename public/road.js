@@ -6,6 +6,7 @@ const imdgById = new Map(
   JSON.parse(document.querySelector("#imdg-defaults").textContent).flatMap(([ems,flags,ids]) =>
     ids.split(" ").map(id => [id, {ems,marine:Boolean(flags & 1),tank:Boolean(flags & 2),bulk:Boolean(flags & 4)}]))
 );
+const seaSegregation = imdgSegregationIndex(boot.segregation);
 const byId = new Map(catalog.map(row => [row.id, row]));
 const seaRows = imdgSupplementRows(catalog, boot.imdg);
 const seaById = new Map(seaRows.map(row => [row.id, row]));
@@ -99,6 +100,7 @@ function post(type, data) {
   parent.postMessage({type:"cantell:" + type,...data},"*");
 }
 function save() {
+  paintSegregation();
   const serialized = JSON.stringify(draft);
   if (serialized === storedDocument) return;
   storedDocument = serialized;
@@ -1022,6 +1024,7 @@ function paintMode() {
   }
   if (air) paintIataControls();
   paintPackageCards();
+  paintSegregation();
   if (seeded) save();
 }
 function paintForm() {
@@ -1569,6 +1572,47 @@ function fireworkNotes() {
   });
 }
 
+function segregationResult() {
+  const active = [];
+  for (const [index,model] of draft.rows.entries()) {
+    const row = byId.get(model.id), seaRow = seaById.get(model.id);
+    const air = mode === "iata" && iataRecord(model.air);
+    const number = mode === "iata" ? air?.number || model.air.number : (row || seaRow)?.un;
+    if (!number || (mode === "iata" && model.air.search)) continue;
+    const un = number.replace(/^UN /,"");
+    active.push({index, number:mode === "iata" ? number : "UN " + un,
+      labels:hazardNumbers(mode === "iata" ? air?.hazard : row && labels(row,model)),
+      sea:seaSegregation.get(un), lq:model.lq, bulk:model.bulk, empty:model.empty,
+      overpacks:[model.air.overpack,...model.packages.filter(line => hasPackingInput(line,line)).map(line => line.overpack)]});
+  }
+  const findings = [];
+  for (const [i,a] of active.entries()) {
+    for (const b of active.slice(i+1)) {
+      for (const item of checkGoodsPair(a,b,mode,String(draft.iataEdition))) {
+        findings.push({...item,label:`Godslinje ${a.index+1} (${a.number}) og ${b.index+1} (${b.number})`});
+      }
+    }
+  }
+  return {count:active.length,findings};
+}
+
+function paintSegregation() {
+  const box = document.querySelector("#segregation");
+  const {count,findings} = segregationResult();
+  box.hidden = count < 2;
+  if (box.hidden) return;
+  const html = '<h3>Sammenlæsning</h3>' + (findings.length ? '<ul>' + findings.map(item =>
+    '<li><strong>' + escapeHtml(item.label) + '</strong> · ' + escapeHtml(item.text) + '</li>').join("") + '</ul>' :
+    '<p>Ingen konflikter fundet i de kontrollerede regler.</p>') +
+    '<p class="muted">' + (mode === "multimodal" ? 'Kontrollen omfatter vejstrækning og søtransport. Kontrollér også N.O.S.-stoffers segregationsgruppe, særlige tabelposter og placering i lasttransportenheden.' :
+      mode === "iata" ? 'Kontrollér også stoffernes kemiske forenelighed, flyselskabets vilkår og den faktiske lastning.' :
+      'Kontrollen vedrører sammenlæsning af kolli. Sammenpakning i én yderemballage kræver særskilt vurdering.') + '</p>';
+  if (box.dataset.last !== html) {
+    box.innerHTML = html;
+    box.dataset.last = html;
+  }
+}
+
 function validatePackageIdentity(count,pack,prefix,report) {
   if (!Number.isSafeInteger(Number(count)) || !positive(count)) {
     report(prefix + "Indtast antal kolli.","[data-field=count],[data-package=count]");
@@ -1577,6 +1621,9 @@ function validatePackageIdentity(count,pack,prefix,report) {
 }
 
 function validate(report) {
+  for (const item of segregationResult().findings) {
+    if (item.block) report(item.label + " · " + item.text,"#segregation");
+  }
   if (!documentLines().length) report("Vælg gods til mindst én godslinje.",".search");
   if (!draft.date || !/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) report("Indtast dato for dokumentet under udsteder.","#date");
   if (mode === "iata") return validateIata(report);
@@ -1821,7 +1868,7 @@ function makeMultimodalPdf() {
 function showInvalidFields(error,focus) {
   if (!error.selector) return;
   const line = /^Godslinje (\d+)(?: · Emballagelinje (\d+))?/.exec(error.message);
-  const card = line && rowArea.children[Number(line[1]) - 1];
+  const card = error.selector !== "#segregation" && line ? rowArea.children[Number(line[1]) - 1] : null;
   const index = Number(line?.[2] || 1) - 1;
   const scope = card || document;
   const packageGroup = card?.querySelectorAll(".package-line")[index];
