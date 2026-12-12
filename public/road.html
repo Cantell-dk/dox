@@ -201,6 +201,7 @@
             <label class="road-quantity"><span class="amount-label package-field-label">Mængde</span><input data-field="amount" type="number" min="0" step="any" inputmode="decimal"></label>
             <label class="road-quantity"><span class="package-field-label">Enhed</span><select data-field="unit" aria-label="Enhed"><option>kg</option><option>L</option></select></label>
             <label class="nem" hidden><span class="package-field-label">NEM (kg)</span><input data-field="nem" type="number" min="0" step="any" inputmode="decimal"></label>
+            <div class="package-actions"></div>
           </div>
         </div>
         <div class="extra-packages"></div>
@@ -241,20 +242,37 @@
         <label class="road-quantity"><span class="package-field-label">Enhed</span><select data-package="unit"><option>kg</option><option>L</option></select></label>
         <label class="package-nem" hidden><span class="package-field-label">NEM i alt (kg)</span><input data-package="nem" type="number" min="0" step="any"></label>
         <label class="package-pi" hidden><span class="package-field-label">Pakkeinstruktion</span><select data-package="option"></select></label>
-        <button type="button" class="package-icon" data-remove-package aria-label="Fjern emballagelinje" title="Fjern emballagelinje"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>
+        <div class="package-actions">
+          <button type="button" class="package-icon" data-remove-package aria-label="Fjern emballagelinje" title="Fjern emballagelinje"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>
+        </div>
       </div>
       <div class="columns package-air" hidden>
           <label class="package-air-net" hidden>Nettomængde pr. kolli (kg)<input data-package="airNet" type="number" min="0" step="any"></label>
           <label>Godkendelse (Authorization)<input data-package="authorization" maxlength="200"></label>
           <label>Supplerende kollioplysninger (engelsk)<input data-package="notes" maxlength="240"></label>
       </div>
-      <details class="multimodal-details package-sea" hidden>
-        <summary>Multimodale oplysninger for emballagelinjen</summary>
-        <div class="columns">
-          <label>Kollimærker<input data-package="marks" maxlength="150"></label>
-          <label>Rumfang i alt (m³)<input data-package="volume" type="number" min="0" step="any"></label>
-        </div>
-      </details>
+    </div>
+  </template>
+  <template id="inner-packages-template">
+    <button type="button" data-inner-toggle aria-label="Indhold – indvendige emballager" title="Indvendige emballager" aria-expanded="false">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="m12 2 10 5v10l-10 5-10-5V7zM2 7l10 5 10-5M12 12v10M7 4.5l10 5"/></svg>
+      <span>Indhold</span>
+    </button>
+    <p class="inner-summary" hidden></p>
+    <div class="inner-panel" hidden>
+      <strong>Indvendige emballager pr. papkasse</strong>
+      <div class="inner-list"></div>
+      <button type="button" data-add-inner>+ Tilføj indvendig emballage</button>
+    </div>
+  </template>
+  <template id="inner-line-template">
+    <div class="inner-line">
+      <label>Antal<input data-inner="count" type="number" min="1" step="1" inputmode="numeric" placeholder="12"></label>
+      <label>Emballagetype<select data-inner="type"><option value="">Vælg type</option></select></label>
+      <label>Mængde pr. stk.<input data-inner="amount" type="number" min="0" step="any" inputmode="decimal" placeholder="300"></label>
+      <label>Enhed<select data-inner="unit"><option>mL</option><option>L</option><option>g</option><option>kg</option></select></label>
+      <button type="button" class="package-icon" data-remove-inner aria-label="Fjern indvendig emballage" title="Fjern indvendig emballage">×</button>
+      <label class="inner-custom" hidden>Emballagetype på engelsk<input data-inner="custom" lang="en" maxlength="70"></label>
     </div>
   </template>
   <template id="sea-quantity-template">

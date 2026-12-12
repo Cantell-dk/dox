@@ -169,7 +169,9 @@ dialog::backdrop {background:#293547b5}
   min-width:0;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .package-has-nem .package-table {--package-columns:minmax(5rem,1fr) minmax(0,3fr) minmax(7rem,1.4fr) minmax(7.5rem,1fr) minmax(5rem,1fr) 2rem}
 .is-iata .package-table {--package-columns:minmax(5rem,1fr) minmax(0,2fr) minmax(7rem,1.3fr) minmax(4.5rem,.75fr) minmax(7rem,1.4fr) 2rem}
-.is-multimodal .package-table {--sea-litres-column:minmax(5.2rem,1fr);--nem-column: ;--package-columns:minmax(3.75rem,.65fr) minmax(0,2fr) minmax(7rem,1.15fr) var(--sea-litres-column) repeat(2,minmax(5.2rem,1fr)) var(--nem-column) 2rem}
+.is-multimodal .package-table {--sea-litres-column:minmax(6.2rem,1fr);--nem-column: ;--package-columns:minmax(3.75rem,.65fr) minmax(0,2fr) minmax(7rem,1.15fr) var(--sea-litres-column) repeat(2,minmax(5.2rem,1fr)) var(--nem-column) var(--actions-width,2rem)}
+.is-multimodal .package-table:has([data-inner-toggle]) {--actions-width:6.25rem}
+.is-multimodal .package-table:has(.extra-packages [data-inner-toggle]) {--actions-width:8.75rem}
 .is-multimodal .package-has-nem .package-table {--nem-column:minmax(5rem,1fr)}
 .is-multimodal .sea-without-litres .package-table {--sea-litres-column: }
 .is-multimodal .sea-without-litres .sea-litres,
@@ -179,9 +181,20 @@ dialog::backdrop {background:#293547b5}
 .package-line {padding:6px 10px;min-width:0}
 .extra-packages .package-line {border-top:1px solid var(--line)}
 .package-grid label {min-width:0;position:relative}
+.is-multimodal .package-grid {overflow-wrap:anywhere;hyphens:auto}
 .package-grid input,.package-grid select {margin-top:0}
-.package-grid [data-remove-package] {grid-column:-2;justify-self:end;align-self:start;margin-top:3px}
-.package-line > details {margin-top:6px}
+.package-actions {grid-column:-2;display:flex;justify-content:flex-end;gap:6px;margin-top:4px}
+.package-actions:empty {display:none}
+[data-inner-toggle] {display:inline-flex;align-items:center;gap:5px;padding:4px 8px;min-height:32px;font-size:.86rem;background:#fff}
+[data-inner-toggle] svg {width:17px;height:17px}
+[data-inner-toggle][aria-expanded=true] {background:var(--blue);border-color:var(--blue);color:white}
+.inner-summary,.legacy-package {margin-top:5px;color:var(--blue);font-size:.88rem;overflow-wrap:anywhere}
+.inner-panel {margin-top:8px;padding:10px 12px;border-left:3px solid var(--blue);border-radius:5px;background:#f4f6f9;font-size:.9rem}
+.inner-line {display:grid;grid-template-columns:minmax(4.5rem,.75fr) minmax(0,2fr) minmax(7.5rem,1fr) 5rem 32px;gap:8px;align-items:end;margin:8px 0}
+.inner-line label {font-size:.86rem;min-width:0}
+.inner-custom {grid-column:1/-1}
+.inner-line [data-remove-inner] {color:#a82d32;font-size:1.3rem;margin-bottom:4px}
+[data-add-inner] {background:#fff;font-size:.86rem}
 .package-table [data-add-package] {margin:4px 10px 8px}
 .package-field-label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .tank-amounts {grid-template-columns:minmax(9rem,13rem) minmax(4.5rem,6rem) minmax(5rem,7rem);margin-block:4px}
@@ -189,9 +202,18 @@ dialog::backdrop {background:#293547b5}
 @media (max-width:640px) {
   .package-header {display:none}
   .package-line .package-grid {grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:end}
-  .package-grid [data-remove-package] {grid-column:auto}
+  .inner-line {grid-template-columns:3.75rem minmax(0,1fr) 2.25rem 32px}
+  .inner-line label:has([data-inner=type]) {grid-column:2/4}
+  .inner-line label:has([data-inner=amount]) {grid-column:1/3}
+  .inner-line label:has([data-inner=unit]) {grid-column:3/5}
+  .inner-line + .inner-line {border-top:1px solid var(--line);padding-top:8px}
+  .inner-line [data-remove-inner] {grid-column:4;grid-row:1}
   .package-field-label {position:static;width:auto;height:auto;clip-path:none;white-space:normal}
   .tank-amounts {grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+}
+@media (max-width:380px) {
+  .inner-line label:has([data-inner=count]) {grid-column:1/4}
+  .inner-line label:has([data-inner=type]) {grid-column:1/-1}
 }
 
 .package-icon {display:inline-grid;place-items:center;min-height:32px;width:32px;padding:0;line-height:1;border:1px solid currentColor;border-radius:6px;background:#fff;cursor:pointer}
@@ -208,11 +230,13 @@ dialog::backdrop {background:#293547b5}
 .iata-goods-options {max-width:28rem}
 .iata-packing-details > .columns + .columns {margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
 
-@media (min-width:641px) and (max-width:760px) {
+@media (min-width:641px) and (max-width:840px) {
   .is-multimodal .package-header {display:none}
   .is-multimodal .package-line .package-grid {grid-template-columns:repeat(3,minmax(0,1fr));align-items:end}
-  .is-multimodal .package-grid [data-remove-package] {grid-column:auto}
   .is-multimodal .package-field-label {position:static;width:auto;height:auto;clip-path:none;white-space:normal}
+}
+@media (max-width:840px) {
+  .is-multimodal .package-actions {grid-column:1/-1;margin-top:0}
 }
 
 .reference-result {margin:0;padding:8px 10px;border-bottom:1px solid #e6eaf0;font-size:.9rem}

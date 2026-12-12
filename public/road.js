@@ -67,11 +67,20 @@ const requestedMode = new URLSearchParams(location.search).get("mode");
 let mode = ["multimodal","iata"].includes(requestedMode) ? requestedMode : "adr";
 const maxLines = 30;
 const seaFields = ["litres","net","gross"];
+const innerTypes = new Map([
+  ["Spraydåse(r)","aerosol can(s)"],["Glasflaske(r)","glass bottle(s)"],
+  ["Plastflaske(r)","plastic bottle(s)"],["Metalflaske(r)","metal bottle(s)"],
+  ["Metaldåse(r)","metal can(s)"],["Plastdunk(e)","plastic jerrican(s)"],
+  ["Glasbeholder(e)","glass container(s)"],["Plastbeholder(e)","plastic container(s)"],
+  ["Pose(r)","bag(s)"],["Tube(r)","tube(s)"]
+]);
+const expandedBoxes = new WeakSet();
+const innerLine = () => ({count:"",type:"",custom:"",amount:"",unit:"mL"});
 const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",seaValues:{},perPackage:true,airAmount:"",unit:"",nem:"",nemPerPackage:false,net:"",gross:"",volume:"",marks:"",
-  option:"",overpack:"",airNet:"",authorization:"",notes:""});
+  innerPackages:[],option:"",overpack:"",airNet:"",authorization:"",notes:""});
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"",nemPerPackage:false, techDa:"", techEn:"", firework:"",
   hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
-  standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},packages:[],air:iataLine()});
+  standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},innerPackages:[],packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
 const initialDoc = () => ({transportId:transportId(),iataTransportId:transportId(),iataOverpacks:[],sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
@@ -494,7 +503,7 @@ function documentLines() {
       nem:nemForBasis(model,false),amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
     return [first,...model.packages.map((line,packageIndex) => ({
       ...model, goodsIndex:index, sea:seaQuantities(model,line,true), count:line.count, pack:line.pack, amount:line.perPackage ? total(line.amount,line.count) : line.amount,
-      unit:line.roadUnit, nem:nemForBasis(line,false), gross:line.gross, volume:line.volume, marks:line.marks, net:line.net,
+      unit:line.roadUnit, nem:nemForBasis(line,false), gross:line.gross, volume:line.volume, marks:line.marks, net:line.net, innerPackages:line.innerPackages,
       bulk:false, together:false, lineLabel:label + " · Emballagelinje " + (packageIndex + 2),
       air:{...model.air,quantity:iataPackageAmount(model,line,line.airAmount,line.unit),
         unit:line.unit,option:line.option,overpack:line.overpack,
@@ -536,6 +545,129 @@ function setAmountBasis(packing,perPackage) {
   packing.perPackage = perPackage;
 }
 
+function readInnerPackages(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0,maxLines).map(source => {
+    const item = innerLine();
+    for (const key of Object.keys(item)) {
+      if (typeof source?.[key] === "string") item[key] = source[key].slice(0,70);
+    }
+    if (!innerTypes.has(item.type) && item.type !== "other") item.type = "";
+    if (!["mL","L","g","kg"].includes(item.unit)) item.unit = "";
+    return item;
+  });
+}
+
+function isMultimodalBox(packing) {
+  const key = packageKeys.get(searchFold(packing.pack.trim()));
+  return mode === "multimodal" && !packing.bulk && !packing.together && /(?:^| )Papkasse\(r\)$/.test(key);
+}
+
+function boxContents(packing) {
+  return isMultimodalBox(packing) ? packing.innerPackages.filter(item => item.count || item.type || item.amount) : [];
+}
+
+function innerDescription(item,english = false) {
+  const {count,type,amount,unit,custom} = item;
+  if (!Number.isSafeInteger(Number(count)) || !positive(count) || !positive(amount) || !unit ||
+      !(type === "other" ? custom.trim() : innerTypes.has(type))) return "";
+  const kind = type === "other" ? custom.trim() :
+    inflectPackaging(english ? innerTypes.get(type) : type.toLowerCase(),Number(count) > 1);
+  const quantity = english ? String(Number(amount)) : String(Number(amount)).replace(".",",");
+  return Number(count) + " × " + kind + (english ? " of " : " à ") + quantity + " " + unit;
+}
+
+function paintInnerPackages(group,packing) {
+  const actions = group.querySelector(".package-actions");
+  const existing = actions.querySelector("[data-inner-toggle]");
+  if (!isMultimodalBox(packing)) {
+    existing?.remove();
+    group.querySelector(".inner-panel")?.remove();
+    group.querySelector(".inner-summary")?.remove();
+    return;
+  }
+  if (existing) return;
+  const fragment = document.querySelector("#inner-packages-template").content.cloneNode(true);
+  const toggle = fragment.querySelector("[data-inner-toggle]");
+  const panel = fragment.querySelector(".inner-panel");
+  const summary = fragment.querySelector(".inner-summary");
+  const list = panel.querySelector(".inner-list");
+  const add = panel.querySelector("[data-add-inner]");
+  panel.id = "inner-" + transportId();
+  toggle.setAttribute("aria-controls",panel.id);
+  actions.prepend(toggle);
+  group.append(fragment);
+  const items = packing.innerPackages;
+  function showContents() {
+    const open = expandedBoxes.has(packing);
+    const contents = boxContents(packing);
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded",String(open));
+    summary.hidden = open || !contents.length;
+    summary.textContent = "Pr. papkasse · " + contents.map(item => innerDescription(item) || "Udfyld indvendig emballage").join(" + ");
+    add.disabled = items.length >= maxLines;
+  }
+  function appendLine(item) {
+    const line = document.querySelector("#inner-line-template").content.firstElementChild.cloneNode(true);
+    const type = line.querySelector('[data-inner="type"]');
+    for (const name of innerTypes.keys()) type.add(new Option(inflectPackaging(name,true),name));
+    type.add(new Option("Anden type","other"));
+    for (const input of line.querySelectorAll("[data-inner]")) input.value = item[input.dataset.inner];
+    const custom = line.querySelector(".inner-custom");
+    custom.hidden = item.type !== "other";
+    line.addEventListener("input",event => {
+      item[event.target.dataset.inner] = event.target.value;
+      custom.hidden = item.type !== "other";
+      save();
+    });
+    line.querySelector("[data-remove-inner]").addEventListener("click",() => {
+      items.splice(items.indexOf(item),1);
+      line.remove();
+      showContents();
+      add.focus();
+      save();
+    });
+    list.append(line);
+  }
+  function addLine() {
+    if (items.length >= maxLines) return;
+    const item = innerLine();
+    items.push(item);
+    appendLine(item);
+    showContents();
+    list.lastElementChild.querySelector("input").focus();
+  }
+  toggle.addEventListener("click",() => {
+    if (expandedBoxes.has(packing)) expandedBoxes.delete(packing);
+    else expandedBoxes.add(packing);
+    showContents();
+    if (!panel.hidden && !items.length) addLine();
+  });
+  add.addEventListener("click",addLine);
+  items.forEach(appendLine);
+  showContents();
+}
+
+// Earlier drafts can carry marks and volume on an extra package line.
+// Keep printed values visible until the user removes them.
+function showLegacyPackageData(group,line) {
+  const values = [line.marks && "Kollimærker " + line.marks, line.volume && "Rumfang " + line.volume + " m³"].filter(Boolean);
+  if (!values.length) return;
+  const note = document.createElement("div");
+  note.className = "buttons legacy-package";
+  note.textContent = "Fra tidligere kladde · " + values.join(" · ");
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.textContent = "Fjern fra emballagelinjen";
+  clear.addEventListener("click",() => {
+    line.marks = line.volume = "";
+    note.remove();
+    save();
+  });
+  note.append(clear);
+  group.append(note);
+}
+
 function paintPackageControls(card,model) {
   const air = mode === "iata";
   const row = documentRow(model.id);
@@ -563,7 +695,7 @@ function paintPackageControls(card,model) {
   if (!tank) {
     const grid = card.querySelector(".road-amounts");
     if (!grid.querySelector("[data-sea]")) bindSeaQuantities(grid,card,model,model);
-    grid.append(quantityLabels[2]);
+    grid.append(quantityLabels[2],grid.querySelector(".package-actions"));
     if (mode === "multimodal") paintSeaQuantities(grid,model,model);
   }
   const hasNem = !air && row?.cl === "1";
@@ -582,16 +714,14 @@ function paintPackageControls(card,model) {
   const area = card.querySelector(".extra-packages");
   const iataPackingDetails = card.querySelector(".iata-packing-details");
   iataPackingDetails.replaceChildren();
-  const openDetails = new Set([...area.children].flatMap((group,index) =>
-    group.querySelector("details[open]") ? [index] : []));
+  paintInnerPackages(card.querySelector(".primary-package"),model);
   area.replaceChildren();
   model.packages.forEach((line,packageIndex) => {
     const group = document.querySelector("#package-template").content.firstElementChild.cloneNode(true);
     group.setAttribute("aria-label","Emballagelinje " + (packageIndex + 2));
     group.querySelector(".package-air").hidden = !air;
     group.querySelector(".package-pi").hidden = !air;
-    group.querySelector(".package-sea").hidden = mode !== "multimodal";
-    group.querySelector(".package-sea").open = openDetails.has(packageIndex);
+    paintInnerPackages(group,line);
     group.querySelector(".package-nem").hidden = air || row?.cl !== "1";
     const field = name => group.querySelector(`[data-package="${name}"]`);
     const unit = field("unit");
@@ -623,6 +753,7 @@ function paintPackageControls(card,model) {
     if (mode === "multimodal") {
       bindSeaQuantities(grid,card,model,line);
       paintSeaQuantities(grid,model,line);
+      showLegacyPackageData(group,line);
     }
     const paintPack = () => {
       const pack = field("pack");
@@ -646,6 +777,7 @@ function paintPackageControls(card,model) {
       } else {
         line[storageKey] = event.target.value;
       }
+      if (key === "pack") paintInnerPackages(group,line);
       if (key === "amount" && !air) {
         syncSeaAmount(line,line.roadUnit);
         clearIataQuantityOverride(model,line,line.roadUnit);
@@ -948,6 +1080,7 @@ rowArea.addEventListener("input", event => {
     } else {
       model[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
     }
+    if (input.dataset.field === "pack") paintInnerPackages(card.querySelector(".primary-package"),model);
     if (input.dataset.field === "count") {
       paintPackaging(card,model);
       if (mode === "iata") {
@@ -1211,6 +1344,7 @@ function sanitizeDraft(source) {
       }
     }
     model.seaValues = readSeaValues(input?.seaValues);
+    model.innerPackages = readInnerPackages(input?.innerPackages);
     if (!byId.get(model.id)?.names[model.name] && !seaById.get(model.id)?.names[model.name]) {
       if (model.id && !model.search) model.search = "UN " + model.id.split("-")[0];
       model.id = "";
@@ -1242,6 +1376,7 @@ function sanitizeDraft(source) {
           if (typeof sourceLine?.[key] === "string") line[key] = sourceLine[key].slice(0,240);
         }
         line.seaValues = readSeaValues(sourceLine?.seaValues);
+        line.innerPackages = readInnerPackages(sourceLine?.innerPackages);
         if (typeof sourceLine?.nemPerPackage === "boolean") line.nemPerPackage = sourceLine.nemPerPackage;
         if (typeof sourceLine?.perPackage === "boolean") line.perPackage = sourceLine.perPackage;
         if (!["kg","L"].includes(line.roadUnit)) line.roadUnit = "kg";
@@ -1355,6 +1490,9 @@ function validate() {
     }
     if (!model.together && !model.bulk && (!Number.isInteger(Number(model.count)) || Number(model.count) < 1 || !model.pack.trim())) {
       throw new Error(prefix + "Indtast antal kolli og emballage.");
+    }
+    if (boxContents(model).some(item => !innerDescription(item))) {
+      throw new Error(prefix + "Udfyld antal, emballagetype, mængde og enhed for hver indvendig emballage.");
     }
     if (mode === "multimodal" && Object.values(model.sea).some(value => Number(value) < 0)) {
       throw new Error(prefix + "Mængde og vægt må ikke være negative.");
@@ -1529,6 +1667,7 @@ function makeMultimodalPdf() {
       const packaging = model.bulk ? "Tank/bulk" :
         model.together ? "Packed together" : [model.count,packageText(model,true)].filter(Boolean).join(" × ");
       const description = goodsText(row,model,"en",true);
+      const contents = boxContents(model).map(item => innerDescription(item,true)).join(" + ");
       const ems = imdgById.get(row.id)?.ems;
       const hazard = [hasClassThree(row,model) && model.flashpoint && `${model.flashpoint} °C c.c.`,ems && "EmS: " + ems,
         row.cl === "1" && model.nem && model.nem + " kg NEQ",
@@ -1538,7 +1677,7 @@ function makeMultimodalPdf() {
       const quantity = net ? net + " kg" + (litres ? "\n(" + litres + " L)" : "") :
         litres ? litres + " L" : "";
       return `<tr><td class="lines">${escapeHtml(model.marks)}</td>
-        <td>${escapeHtml(packaging)}<br><strong>${escapeHtml(description)}</strong>
+        <td>${escapeHtml(packaging)}${contents ? "<br>Per box · " + escapeHtml(contents) : ""}<br><strong>${escapeHtml(description)}</strong>
         ${hazard ? "<br>" + escapeHtml(hazard) : ""}</td>
         <td>${escapeHtml(gross)}</td><td class="lines">${escapeHtml(quantity)}</td><td>${escapeHtml(model.volume)}</td></tr>`;
     }).join("")}</tbody></table></div>`;
