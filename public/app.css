@@ -239,3 +239,9 @@ dialog.preview {width:min(94vw,920px)}
 .lookup-action {margin-top:12px}
 .lookup-variant + .lookup-variant {margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
 @media(max-width:520px){.lookup-panel .detail-grid {grid-template-columns:1fr}}
+
+.team-forms {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+.team-members {border-top:1px solid var(--line)}
+.team-member {display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:14px 0;border-bottom:1px solid var(--line)}
+.team-member > div {flex:1;min-width:min(100%,180px);overflow-wrap:anywhere}
+#team-history {margin-top:20px}

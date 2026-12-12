@@ -1934,6 +1934,22 @@ pdfButton.addEventListener("click", () => {
 });
 addEventListener("message", event => {
   if (event.source !== parent) return;
+  if (event.data?.type === "cantell:products" && Array.isArray(event.data.products)) {
+    const changed = Boolean(products.length) !== Boolean(event.data.products.length);
+    products.splice(0,products.length,...event.data.products);
+    for (const card of rowArea.children) {
+      const model = cards.get(card);
+      if (changed) {
+        const choice = card.querySelector(".goods-source");
+        choice.disabled = choice.closest("label").hidden = !products.length;
+        choice.closest(".lookup").classList.toggle("catalog-only",!products.length);
+        if (!products.length) model.source = model.air.source = "catalog";
+        paintSelection(card,model,true);
+      }
+      const search = card.querySelector(".search");
+      if (document.activeElement === search) searchGoods(search,card,model);
+    }
+  }
   if (event.data?.type === "cantell:save-now") save();
   if (event.data?.type === "cantell:editor-action" && ["add","pdf","reset"].includes(event.data.action)) {
     if (event.data.action === "reset") resetDocument();
@@ -1951,6 +1967,8 @@ addEventListener("message", event => {
     status(event.data.error || "PDF klar til gennemsyn.",Boolean(event.data.error));
   }
 });
+if (boot.team) post("team-products",{});
+if (boot.historyId) post("revision",{revision:boot.revision});
 new ResizeObserver(() => post("height",{height:document.body.scrollHeight})).observe(document.body);
 
 bindIata();

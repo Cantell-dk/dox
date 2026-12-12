@@ -159,6 +159,115 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(status, 401)
             self.assertEqual(json.loads(body), {"error": "Ugyldig e-mail eller adgangskode."})
 
+    def test_team_access_is_directional(self):
+        with server.database() as db:
+            ids = []
+            for name in ("grant-owner","grant-recipient","grant-outsider"):
+                user = db.execute("INSERT INTO users(email,name,password,role) VALUES(?,?,?,'user') RETURNING id",
+                                  (name+"@example.com",name,"unused")).fetchone()
+                ids.append(user["id"])
+            owner,member,other = ids
+            server.manage_team(db,owner,{"action":"create","name":"Adgangstest"})
+            key = server.team_details(db,owner)["team"]["key"]
+            server.manage_team(db,member,{"action":"join","key":key})
+            for outsider in (owner,member):
+                with self.assertRaises(ValueError):
+                    server.manage_team(db,outsider,{"action":"grant","member":other,"access":"write"})
+            server.manage_team(db,owner,{"action":"grant","member":member,"access":"write"})
+            self.assertEqual(server.team_access(db,owner,member),"write")
+            self.assertFalse(server.team_access(db,member,owner))
+            server.manage_team(db,owner,{"action":"grant","member":member,"access":"none"})
+            self.assertFalse(server.team_access(db,owner,member))
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_team_sharing(self):
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            def account(name):
+                page = browser.new_page(base_url=self.origin)
+                password = secrets.token_urlsafe(24)
+                credentials = {"email":name+"@example.com","password":password}
+                for action, data in [("register",{**credentials,"name":name}),("login",credentials)]:
+                    self.assertTrue(post(page,"/api/"+action,data).ok)
+                return page
+
+            def post(page,url,data):
+                return page.request.post(url,headers={"Origin":self.origin},data=data)
+
+            owner, member, outsider = [account(name) for name in ("Teamowner","Teammember","Outsider")]
+            owner_id = owner.request.get("/api/session").json()["user"]["id"]
+            member_id = member.request.get("/api/session").json()["user"]["id"]
+            product = {"action":"create","name":"Teamprodukt","classification":"1203-1","packaging":"Papkasse(r)"}
+            self.assertTrue(post(member,"/api/products",product).ok)
+            owner.goto("/mit-team")
+            owner.get_by_label("Teamnavn").fill("Testteam")
+            owner.get_by_role("button",name="Opret team").click()
+            expect(owner.get_by_role("heading",name="Testteam")).to_be_visible()
+            key = owner.get_by_label("Teamnøgle").input_value()
+            member.goto("/mit-team")
+            member.get_by_label("Teamnøgle").fill(key)
+            member.get_by_role("button",name="Tilslut team").click()
+            expect(member.get_by_text("Teamowner",exact=True)).to_be_visible()
+            self.assertIsNone(member.request.get("/api/team").json()["team"]["key"])
+            owner.reload()
+            saved = owner.request.get("/api/products").json()["products"][0]
+            updated = {**saved,"action":"update","name":"Ændret produkt"}
+            self.assertTrue(post(owner,"/api/products",updated).ok)
+            self.assertEqual(member.request.get("/api/products").json()["products"][0]["name"],updated["name"])
+            self.assertFalse(outsider.request.get("/api/products").json()["products"])
+            self.assertFalse(post(outsider,"/api/products",updated).ok)
+
+            doc_id = secrets.token_hex(16)
+            doc = {"id":doc_id,"name":"Team.pdf","mode":"adr","snapshot":json.dumps({"reference":"A","transportId":doc_id}),
+                   "pdf":base64.b64encode(b"%PDF-1.4 test").decode()}
+            revision = post(owner,"/api/documents",doc).json()["revision"]
+            url = f"/api/team/{owner_id}/documents"
+            edit = {**doc,"owner":owner_id,"historyId":doc_id,"revision":revision,"snapshot":'{"reference":"B"}'}
+            self.assertEqual(member.request.get(url).status,403)
+            permission = owner.get_by_label("Adgang til mine dokumenter for Teammember")
+            def grant(value):
+                with owner.expect_response(lambda r:r.url.endswith("/api/team") and r.request.method=="POST") as response:
+                    permission.select_option(value)
+                self.assertTrue(response.value.ok)
+
+            grant("read")
+            member.reload()
+            member.get_by_role("button",name="Vis dokumenter").click()
+            expect(member.get_by_role("button",name="Se PDF")).to_be_visible()
+            expect(member.get_by_role("link",name="Genåbn")).to_have_count(0)
+            self.assertTrue(member.request.get(url+"/"+doc_id+"/pdf").ok)
+            self.assertEqual(post(member,"/api/documents",edit).status,403)
+            self.assertEqual(member.request.get(f"/editor?history={doc_id}&owner={owner_id}").status,403)
+            grant("write")
+            member.reload()
+            member.get_by_role("button",name="Vis dokumenter").click()
+            member.get_by_role("link",name="Genåbn").click()
+            expect(member.frame_locator("#editor").locator("#reference")).to_have_value("A")
+            frame = member.frame_locator("#editor")
+            card = frame.locator(".goods-card").first
+            frame.locator("#issuer-details summary").click()
+            frame.locator("#reference").fill("B")
+            frame.locator("#issuerName").fill("Test")
+            card.locator(".search").fill("1203")
+            card.locator(".suggestions button").first.click()
+            card.locator("[data-field=count]").fill("1")
+            card.locator("[data-field=pack]").fill("Dunk")
+            card.locator("[data-field=amount]").fill("2")
+            member.locator("[data-editor-action=pdf]").click()
+            with member.expect_response(lambda r:r.url.endswith("/api/documents") and r.request.method=="POST") as response:
+                member.get_by_text("Download og gem",exact=True).click(timeout=15000)
+            self.assertTrue(response.value.ok,response.value.text())
+            self.assertEqual(post(member,"/api/documents",edit).status,409)
+            self.assertEqual(owner.request.get("/api/documents").json()["documents"][0]["reference"],"B")
+            self.assertFalse(member.request.get("/api/documents").json()["documents"])
+            self.assertEqual(outsider.request.get(url).status,403)
+            self.assertFalse(post(outsider,"/api/team",{"action":"grant","access":"write","member":member_id}).ok)
+            grant("none")
+            self.assertEqual(member.request.get(url+"/"+doc_id+"/pdf").status,403)
+            self.assertEqual(post(member,"/api/documents",edit).status,403)
+            browser.close()
+
     def test_private_product_list(self):
         admin, anonymous = self.browser(), self.browser()
         self.assertEqual(self.fetch(anonymous, "/api/products")[0], 401)
