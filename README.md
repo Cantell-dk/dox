@@ -141,3 +141,16 @@ dokumenttyper og gennemser PDF'erne. Brug eventuelt `CANTELL_CHROMIUM_PATH` til 
 Standardbrugere oprettes på `/opret`. Del `/politi` med politiet og `/admin` med Cantells ansatte. De to indgange sender et engangslink til henholdsvis en adresse på præcis `politi.dk` eller `cantell.dk`. Modtageren vælger navn og adgangskode via linket inden for 30 minutter. På den almindelige indgang bekræftes adresser på de to arbejdsdomæner også, før standardkontoen oprettes. Eksisterende konti redigeres via Administration.
 
 Konfigurér `RESEND_API_KEY` som en hemmelighed på Dox og `CANTELL_DOX_MAIL_FROM` som afsenderadresse på et domæne, der er verificeret hos Resend. Mailen bruger portalens konfigurerede offentlige origin til bekræftelseslinket.
+
+### Sammenlæsning
+
+Editoren vurderer hvert par af valgte godslinjer. ADR-kontrollen bruger faresedler,
+klassifikationskode og LQ efter 7.5.2. IATA-kontrollen bruger den valgte
+DGR 67-post og overpack. Andre udgaver og tvetydige tilfælde henvises til
+manuel vurdering. En stuvningsadvarsel blokerer ikke i sig selv et dokument.
+
+IMDG-klassereglerne er baseret på ændring 42-24, 7.2.4. Filen
+`imdg-segregation.json` grupperer UN-numre med ens udtrukket klasse,
+sekundærfarer og SG-/SGG-koder fra IMO-resolution MSC.556(108), kapitel 3.2,
+kolonne 3, 4 og 16b. Koderne er et supplement til den konkrete tabelpost.
+Varianter uden entydig dækning samt klasse 1 kræver særskilt vurdering.

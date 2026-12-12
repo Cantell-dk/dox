@@ -80,6 +80,8 @@ class PortalTest(unittest.TestCase):
                                        "hazard": "7", "group": "", "options": [["pax", "See Part 2;7 and Part 4;9", None, ""]]})
             catalog["entries"].append({"number": "UN 0014", "id": "test-0014", "name": "Cartridges for tools, blank",
                                        "hazard": "1.4S", "group": "", "options": [["pax", "130", 25, "kg"]]})
+            catalog["entries"].append({"number":"UN 1498", "name":"Sodium nitrate", "id":"test-1498",
+                                       "hazard":"5.1", "group":"III", "options":[["pax","559",25,"kg"]]})
             path = server.DATA / "test-air.json"
             path.write_text(json.dumps(catalog), encoding="utf-8")
             cls.enterClassContext(patch.dict(os.environ, {"CANTELL_IATA_CATALOG": str(path)}))
@@ -628,6 +630,57 @@ class PortalTest(unittest.TestCase):
             preview.click()
             expect(page.locator("#modal header button").first).to_be_visible(timeout=15000)
             self.assertNotIn("II-YELLOW", page.evaluate("window.render"))
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_segregation_and_modal_lookup(self):
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin, viewport={"width":390,"height":850})
+            account = {"email": "modal-check@example.com", "password": secrets.token_urlsafe(24)}
+            for endpoint, body in [("register", {**account, "name": "Test"}), ("login", account)]:
+                self.assertTrue(page.request.post("/api/" + endpoint, headers={"Origin": self.origin}, data=body).ok)
+            page.goto("/stoffer")
+            page.locator("#search").fill("0007")
+            page.locator("#results button").first.click()
+            modal = page.locator("#modal")
+            expect(modal.locator(".lookup-panel h3").first).to_contain_text("ADR")
+            expect(modal.locator(".lookup-panel").filter(has_text="IMDG · Søtransport")).to_contain_text("F-B, S-X")
+            self.assertLessEqual(modal.evaluate("e=>e.scrollWidth"), modal.evaluate("e=>e.clientWidth"))
+            page.set_viewport_size({"width":1280,"height":850})
+            modal.get_by_role("link",name="Brug i ADR-dokument").click()
+            editor = page.frame_locator("#editor")
+            box = editor.locator("#segregation")
+            expect(box).to_be_hidden()
+            page.locator("[data-editor-action=add]").click()
+            cards = editor.locator(".goods-card")
+            def pick(card,un):
+                card.locator(".search").fill(un)
+                card.locator(".suggestions button").first.click()
+
+            expect(box).to_be_hidden()
+            pick(cards.last,"1203")
+            expect(box).to_contain_text("7.5.2.1")
+            page.locator("[data-editor-action=pdf]").click()
+            expect(box).to_have_attribute("aria-invalid","true")
+            page.locator('#document-mode label:has(input[value="multimodal"])').click()
+            pick(cards.first,"1789")
+            pick(cards.last,"1824")
+            expect(box).to_contain_text("SG36")
+            expect(box).to_contain_text("SGG18")
+            page.locator('#document-mode label:has(input[value="iata"])').click()
+            expect(box).not_to_contain_text("SG36")
+            pick(cards.first,"1088")
+            pick(cards.last,"1498")
+            expect(box).to_contain_text("adskillelse ved lastning")
+            for card in [cards.first,cards.last]:
+                card.locator(".iata-assignment").select_option(index=1)
+            expect(box).to_contain_text("må ikke være i samme overpack")
+            page.locator("[data-editor-action=pdf]").click()
+            expect(editor.locator("#editor-message")).to_contain_text("samme overpack")
+            cards.last.locator("[data-remove]").click()
+            expect(box).to_be_hidden()
             browser.close()
 
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
