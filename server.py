@@ -923,12 +923,20 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/settings":
                 self.save_user_defaults(db, user["id"], data)
             elif path == "/api/documents/copy":
-                snapshot = self.document_snapshot(db,user["id"],data.get("id"))
+                source_owner = data.get("sourceOwner",user["id"])
+                if type(source_owner) is not int or (source_owner != user["id"] and
+                        not team_access(db,source_owner,user["id"])):
+                    return self.json(403, {"error":"Du har ikke adgang til dokumentet."})
+                snapshot = self.document_snapshot(db,source_owner,data.get("id"))
                 if snapshot is None:
                     return self.json(404, {"error":"Dokumentet blev ikke fundet."})
                 mode = db.execute("SELECT mode FROM documents WHERE user_id=? AND id=?",
-                                  (user["id"],data["id"])).fetchone()["mode"]
+                                  (source_owner,data["id"])).fetchone()["mode"]
                 details = json.loads(snapshot)
+                if source_owner != user["id"]:
+                    defaults = self.read_draft(db,user["id"],USER_DEFAULT_SLOT)
+                    for key in ("issuer","issuerName","issuerRole","issuerPlace","signature"):
+                        details[key] = defaults.get(key,"")
                 details.update(transportId=secrets.token_hex(16),iataTransportId=secrets.token_hex(16))
                 copy_id = details["transportId"]
                 self.write_draft(db,user["id"],"copy:"+copy_id,{"roadDocument":export_json(details)})
