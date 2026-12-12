@@ -278,6 +278,39 @@ def battery_instructions(edition, number, instruction):
     return [["cao-ia", pi, 35, "kg"], ["cao-ib", pi + " IB", ib_limit, "kg"]]
 
 
+# DGR 67 uses a section reference for radioactive material and exceptions.
+RADIOACTIVE_NUMBERS = set("2912 2913 2915 2916 2917 2919 2977 2978 3321 3322 3323 3324 3325 3326 3327 3328 3329 3330 3331 3332 3333".split())
+REFERENCE_PI = {"2857": "211", "3363": "962", "3373": "650", "3507": "603"}
+
+
+def iata_reference(entry):
+    number = entry["number"].removeprefix("UN ")
+    if entry.get("allForbidden"):
+        return entry
+    options = []
+    for option in entry["options"]:
+        kind, instruction, *rest = option
+        if number in REFERENCE_PI and instruction.casefold() == "see " + REFERENCE_PI[number]:
+            instruction = REFERENCE_PI[number]
+        if number in {"0407", "0448"} and instruction == "114 b)":
+            instruction = "114"
+        options.append([kind, instruction, *rest])
+    result = {**entry, "options": options}
+    if number in {"2977", "2978"} and result["hazard"] == "7 (6.1)":
+        result["hazard"] = "7 (6.1, 8)"
+    if number == "3507" and result["hazard"] == "6.1 (7)":
+        result["hazard"] = "6.1 (7, 8)"
+    if number in RADIOACTIVE_NUMBERS and entry["hazard"].split()[0] == "7":
+        result.update(radioactive=True, options=[], note="IATA DGR 10.3. Angiv kollikategori og oplysninger efter 10.8.3.9.3.")
+    elif number in {"2908", "2909", "2910", "2911"}:
+        result.update(options=[], note="Radioaktivt materiale i undtagelseskolli. Ved opfyldelse af undtagelsesvilkårene kræves normalt ingen Shipper’s Declaration.")
+    elif number == "3496":
+        result.update(options=[], note="A199: Når betingelserne er opfyldt, er batterierne Not Restricted ved lufttransport.")
+    elif number == "3373":
+        result.update(options=[], note="PI 650. Forsendelser i overensstemmelse med PI 650 kræver normalt ingen Shipper’s Declaration.")
+    return result
+
+
 def working_iata_option(record, kind, column):
     instruction = (record.get(column + "PackingInstruction") or "").strip()
     if not re.fullmatch(r"Y\d{3}" if kind == "lq" else r"\d{3}", instruction):
@@ -324,6 +357,16 @@ def normalize_working_iata_catalog(source):
         hazard = primary + (f" ({subsidiary})" if subsidiary else "")
         options = [option for kind, column in IATA_OPTION_COLUMNS
                    if (option := working_iata_option(record, kind, column))]
+        if edition[1] == "67":
+            for kind, column in IATA_OPTION_COLUMNS:
+                raw = record.get(column + "PackingInstruction") or ""
+                pi = REFERENCE_PI.get(number[2])
+                if pi and raw.casefold() == "see " + pi:
+                    options.append([kind, pi, None, "", "Se PI " + pi])
+                elif number[2] in {"0407", "0448"} and raw == "114 b)":
+                    corrected = {**record, column + "PackingInstruction": "114"}
+                    if option := working_iata_option(corrected, kind, column):
+                        options.append(option)
         options.extend(battery_instructions(edition[1], formatted_number,
                                              record.get("cargoOnlyPackingInstruction") or ""))
         marker = re.compile(re.escape(name.rstrip("*∗★").strip()) + r"\s*[*∗★]", re.IGNORECASE)
@@ -394,7 +437,7 @@ def iata_catalog():
             name = entry["name"].title()
             entry = {**entry, "nameDa": translations[name], "qualifier": ""}
             found.add(name)
-        entries.append(entry)
+        entries.append(iata_reference(entry))
     for name in translations:
         if name in found:
             continue

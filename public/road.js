@@ -77,7 +77,7 @@ const innerTypes = new Map([
 const expandedBoxes = new WeakSet();
 const innerLine = () => ({count:"",type:"",custom:"",amount:"",unit:"mL"});
 const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",seaValues:{},perPackage:true,airAmount:"",unit:"",nem:"",nemPerPackage:false,net:"",gross:"",volume:"",marks:"",
-  innerPackages:[],option:"",overpack:"",airNet:"",authorization:"",notes:""});
+  innerPackages:[],...radFields(),option:"",overpack:"",airNet:"",authorization:"",notes:""});
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"",nemPerPackage:false, techDa:"", techEn:"", firework:"",
   hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},innerPackages:[],packages:[],air:iataLine()});
@@ -507,7 +507,7 @@ function documentLines() {
       bulk:false, together:false, lineLabel:label + " · Emballagelinje " + (packageIndex + 2),
       air:{...model.air,quantity:iataPackageAmount(model,line,line.airAmount,line.unit),
         unit:line.unit,option:line.option,overpack:line.overpack,
-        net:line.airNet,authorization:line.authorization,notes:line.notes}
+        ...Object.fromEntries(Object.keys(radFields()).map(key => [key,line[key]])),net:line.airNet,authorization:line.authorization,notes:line.notes}
     }))];
   });
 }
@@ -730,7 +730,9 @@ function paintPackageControls(card,model) {
       group.querySelector(".package-nem .package-field-label").textContent = nemLabel(line.perPackage);
     };
     if (air) {
+      showRadioactiveFields(group,iataRecord(model.air),line);
       const option = field("option");
+      option.disabled = !iataRecord(model.air)?.options.length;
       option.replaceChildren(...Array.from(card.querySelector(".iata-pi").options, item => item.cloneNode(true)));
       unit.add(new Option("kg G","kg G"));
       const selected = iataDetails({...model.air,option:line.option}).option;
@@ -746,6 +748,11 @@ function paintPackageControls(card,model) {
     for (const input of group.querySelectorAll("[data-package]")) {
       const key = input.dataset.package;
       input.value = key === "amount" && air ? iataPackageAmount(model,line,line.airAmount,line.unit) : line[key];
+    }
+    if (air && iataRecord(model.air)?.radioactive) {
+      field("amount").value = unit.value = "";
+      field("amount").disabled = unit.disabled = true;
+      field("option").value = "";
     }
     if (!air) paintRoadUnit(unit,line.roadUnit,line.perPackage,false,litresAllowed);
     paintLineNem();
@@ -777,6 +784,7 @@ function paintPackageControls(card,model) {
       } else {
         line[storageKey] = event.target.value;
       }
+      if (key === "category") showRadioactiveFields(event.target.closest(".package-air"),iataRecord(model.air),line);
       if (key === "pack") paintInnerPackages(group,line);
       if (key === "amount" && !air) {
         syncSeaAmount(line,line.roadUnit);

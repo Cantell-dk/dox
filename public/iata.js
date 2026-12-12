@@ -1,8 +1,9 @@
 "use strict";
 
 const iataFields = ["iataAircraft","iataWaybill","iataDeparture","iataDestination","iataEdition","iataHandling"];
+const radFields = () => ({category:"",ti:"",dimensions:"",radDescription:"",radContent:"",radActivity:"",radFissile:""});
 const iataLine = () => ({number:"",entry:"",option:"",
-  authorization:"",quantity:"",unit:"",net:"",notes:"",overpack:"",
+  ...radFields(),authorization:"",quantity:"",unit:"",net:"",notes:"",overpack:"",
   classification:"",label:"",source:"",search:""});
 const iataOptionNames = {lq:"Begrænset mængde",pax:"Passenger and Cargo Aircraft",cao:"Cargo Aircraft Only",
   "cao-ia":"Cargo Aircraft Only","cao-ib":"Cargo Aircraft Only"};
@@ -32,8 +33,8 @@ function applyIataRecord(model,record) {
   const line = model.air;
   const entry = record?.id || "";
   if (line.entry !== entry || (record && airNumber(line.number) !== record.number)) {
-    Object.assign(line,{entry,option:"",authorization:""});
-    for (const packing of model.packages) Object.assign(packing,{option:"",authorization:""});
+    Object.assign(line,{...radFields(),entry,option:"",authorization:""});
+    for (const packing of model.packages) Object.assign(packing,{...radFields(),option:"",authorization:""});
   }
   if (record) line.number = record.number;
 }
@@ -93,12 +94,17 @@ function compactIataName(name) {
 
 function matchesIataClassification(entry,row,model) {
   if (entry.number !== "UN " + row.un || (entry.group || "") !== (row.c["4"] || "")) return false;
+  if (row.un === "3507" && row.cl === "6.1" && entry.hazard === "6.1 (7, 8)") return true;
   const hazard = labels(row,model).replace(/\s/g,"");
   return hazard && entry.hazard.replace(/\s/g,"") === hazard;
 }
 
 function adrIataMatches(row,index,model) {
   const name = row.names[index];
+  if (row.cl === "7") {
+    const matches = currentIataEntries().filter(entry => entry.number === "UN " + row.un && entry.hazard.startsWith("7"));
+    if (matches.length === 1 && name) return matches;
+  }
   if (!name) return [];
   if (row.seaOnly) return iataReferenceOptions()
     .filter(item => item.sea?.row.id === row.id && item.sea.index === index).map(item => item.record);
@@ -267,7 +273,7 @@ function paintIataLookup(card,model,restoreInput = false) {
 
 function ensureIataOverpacks() {
   while (draft.iataOverpacks.length < draft.rows.length) {
-    draft.iataOverpacks.push({id:transportId(),mark:""});
+    draft.iataOverpacks.push({id:transportId(),mark:"",radInfo:""});
   }
 }
 
@@ -283,11 +289,25 @@ function overpackLabel(overpack,index) {
   return overpack.mark.trim() ? label + " · " + overpack.mark.trim() : label;
 }
 
+function radioactiveInstruction(line) {
+  const values = [line.category];
+  if (line.category !== "I-WHITE") values.push("TI " + line.ti, line.dimensions);
+  if (line.radFissile.trim()) values.push(line.radFissile.trim());
+  return values.join("\n");
+}
+
+function showRadioactiveFields(scope, record, line) {
+  const box = scope.querySelector(".rad-fields");
+  box.hidden = !record?.radioactive;
+  for (const field of box.querySelectorAll(".rad-yellow")) field.hidden = !["II-YELLOW","III-YELLOW"].includes(line.category);
+}
+
 function paintIataLine(card,model) {
   const line = model.air;
   const row = byId.get(model.id);
   const entries = row?.names[model.name] ? adrIataMatches(row,model.name,model) : [];
   const record = iataRecord(line,row);
+  showRadioactiveFields(card,record,line);
   const option = iataDetails(line).option;
   const options = record?.options || [];
   const standard = options.find(([type]) => type === "pax") || options.find(([type]) => cargoInstruction(type)) || options[0];
@@ -301,6 +321,13 @@ function paintIataLine(card,model) {
   unitInput.value = record ? line.unit : "";
   card.querySelector('[data-air="quantity"]').value = iataPackageAmount(model,model,line.quantity,line.unit);
   unitInput.disabled = Boolean(unit) || !record;
+  if (record?.radioactive) {
+    unitInput.value = "";
+    unitInput.disabled = true;
+  }
+  const amountInput = card.querySelector('[data-air="quantity"]');
+  amountInput.disabled = Boolean(record?.radioactive);
+  if (amountInput.disabled) amountInput.value = "";
   const picker = card.querySelector(".iata-entry");
   const conditions = iataConditions(entries);
   picker.replaceChildren(new Option("Vælg præcisering",""),...conditions);
@@ -316,7 +343,11 @@ function paintIataLine(card,model) {
     ...(record?.options || []).map(([type,instruction,limit,unit,limitText]) =>
       new Option([iataInstructionLabel(type,instruction),iataOptionNames[type],
         limitText || (limit ? limit + " " + unit + " pr. kolli" : "")].filter(Boolean).join(" · "),type)));
-  pi.value = line.option;
+  if (record?.radioactive) pi.replaceChildren(new Option("IATA DGR 10.3",""));
+  if (record?.note && !record.radioactive && !record.options.length && !record.allForbidden) {
+    pi.replaceChildren(new Option(record.number === "UN 3373" ? "650" : "Se stofoplysninger",""));
+  }
+  pi.value = record && !record.options.length ? "" : line.option;
   pi.disabled = Boolean(line.search) || !record?.options.length;
   card.querySelector(".iata-technical").hidden = !needsIataTechnical(record);
   card.querySelector(".iata-net-total").hidden = !line.overpack || line.unit !== "kg G";
@@ -332,7 +363,7 @@ function readIataOverpacks(source) {
   const unique = new Map();
   for (const entry of source.slice(0,30)) {
     if (/^[a-f0-9]{32}$/.test(entry?.id) && typeof entry.mark === "string") {
-      unique.set(entry.id,{id:entry.id,mark:entry.mark.slice(0,40)});
+      unique.set(entry.id,{id:entry.id,mark:entry.mark.slice(0,40),radInfo:typeof entry.radInfo === "string" ? entry.radInfo.slice(0,240) : ""});
     }
   }
   return [...unique.values()];
@@ -344,7 +375,9 @@ function paintIataControls() {
   const used = new Set(draft.rows.flatMap(model =>
     [model.air.overpack,...model.packages.map(line => line.overpack)].filter(Boolean)));
   const naming = document.querySelector("#iata-overpack-names");
-  naming.hidden = used.size < 2;
+  const radIds = new Set(documentLines().filter(model => iataRecord(model.air)?.radioactive && model.air.overpack)
+    .map(model => model.air.overpack));
+  naming.hidden = used.size < 2 && !radIds.size;
   if (naming.hidden) return;
   for (const {overpack,index} of availableOverpacks().filter(({overpack}) => used.has(overpack.id))) {
     const label = document.createElement("label");
@@ -362,7 +395,17 @@ function paintIataControls() {
       save();
     });
     label.append(input);
-    area.append(label);
+    if (used.size > 1) area.append(label);
+    if (radIds.has(overpack.id)) {
+      const field = document.createElement("label");
+      field.textContent = "Overpack #" + (index + 1) + " – kategori samt TI, dimensioner og CSI, hvor relevant (engelsk)";
+      const info = document.createElement("input");
+      info.maxLength = 240;
+      info.value = overpack.radInfo || "";
+      info.addEventListener("input", () => { overpack.radInfo = info.value; save(); });
+      field.append(info);
+      area.append(field);
+    }
   }
 }
 
@@ -407,6 +450,7 @@ function bindIata() {
     } else {
       model.air[key] = event.target.value;
     }
+    if (key === "category") showRadioactiveFields(card,iataRecord(model.air),model.air);
     if (key === "unit") {
       model.air.quantity = "";
       paintIataLine(card,model);
@@ -462,6 +506,10 @@ function validateIata() {
       throw new Error("Angiv en unik mærkning for hver overpack. Brug samme mærkning som på selve overpacken.");
     }
   }
+  for (const group of groups) {
+    if (group.lines.some(model => iataRecord(model.air)?.radioactive) && !group.radInfo?.trim())
+      throw new Error("Angiv overpackens kategori og relevante klasse 7-oplysninger under Overpacks.");
+  }
   const radioactive = new Set();
   for (const {id,air:line,pack,count,techEn,lineLabel,goodsIndex} of documentLines()) {
     const prefix = lineLabel + " · ";
@@ -475,7 +523,17 @@ function validateIata() {
     }
     const primary = airClass({hazard});
     radioactive.add(primary === "7");
+    if (record.number === "UN 3507" && (line.unit !== "kg" || Number(line.quantity) >= 0.1)) throw new Error(prefix + "UN 3507 kræver mindre end 0,1 kg pr. kolli.");
     if (needsIataTechnical(record) && !techEn.trim()) throw new Error(prefix + "Angiv den påkrævede tekniske betegnelse.");
+    if (record.radioactive) {
+      if (!Number.isSafeInteger(Number(count)) || !positive(count) || !pack.trim()) throw new Error(prefix + "Udfyld antal kolli og emballage.");
+      if (!["I-WHITE","II-YELLOW","III-YELLOW"].includes(line.category) || !line.radContent.trim() || !line.radActivity.trim())
+        throw new Error(prefix + "Angiv kollikategori, radionuklid, form og aktivitet under IATA-oplysninger.");
+      if (line.category !== "I-WHITE" && (!/^\d+(?:\.\d+)?$/.test(line.ti) || !line.dimensions.trim()))
+        throw new Error(prefix + "Angiv transportindeks og kolliets dimensioner med enhed.");
+      if (/, fissile(?:,|$)/i.test(record.name) && !line.radFissile.trim()) throw new Error(prefix + "Angiv Criticality Safety Index (CSI).");
+      continue;
+    }
     if (!option) {
       throw new Error(prefix + (record.note || (record.options.length ? "Vælg den relevante pakkeinstruktion." :
         "Der er ingen tilladt pakkeinstruktion i den valgte tabelpost.")));
@@ -533,22 +591,24 @@ function makeIataPdf() {
   const cells = ({air:line,pack,count,techEn,goodsIndex},keep) => {
     const data = iataDetails(line);
     const packaging = packagingName(pack,count);
-    const quantity = line.quantity ? " × " + airAmount(line.quantity) + " " + line.unit : "";
-    const fields = [data.number,data.name + (needsIataTechnical(data.record) && techEn.trim() ? " (" + techEn.trim() + ")" : ""),
+    const quantity = data.record?.radioactive ? " × " + line.radActivity.trim() : line.quantity ? " × " + airAmount(line.quantity) + " " + line.unit : "";
+    const fields = [data.number,data.name + (data.record?.radioactive && line.radDescription.trim() ? " (" + line.radDescription.trim() + ")" : "") + (needsIataTechnical(data.record) && techEn.trim() ? " (" + techEn.trim() + ")" : ""),
       data.hazard,data.group];
     const identification = fields.map(value => '<td class="lines"><span class="iata-identification">' + h(value) + '</span></td>').join("");
-    const packing = '<td class="lines">' + h(Number(count)) + '<span class="iata-packaging"> ' + h(packaging) +
+    const content = data.record?.radioactive ? h(line.radContent.trim()) + "<br>" : "";
+    const packing = '<td class="lines">' + content + h(Number(count)) + '<span class="iata-packaging"> ' + h(packaging) +
       '</span>' + h(quantity) + (line.notes.trim() ? "\n" + h(line.notes.trim()) : "") + '</td>';
-    return '<tr data-iata-goods="' + goodsIndex + '" data-iata-pack="' + h(packagingName(pack,1)) + '"' +
+    return '<tr data-iata-goods="' + h(data.record?.radioactive ? goodsIndex + ":" + line.radDescription.trim() : goodsIndex) + '" data-iata-pack="' + h(packagingName(pack,1)) + '"' +
       (keep ? ' data-keep-next=""' : '') + '>' + identification + packing +
-      [data.instruction,line.authorization].map(value => '<td class="lines">' + h(value) + '</td>').join("") + '</tr>';
+      [data.record?.radioactive ? radioactiveInstruction(line) : data.instruction,line.authorization].map(value => '<td class="lines">' + h(value) + '</td>').join("") + '</tr>';
   };
   const overpacks = groups.map(group => {
-    const totals = groups.length > 1 ? iataTotals(group.lines) : [];
+    const isRadioactive = group.lines.some(model => iataRecord(model.air)?.radioactive);
+    const totals = groups.length > 1 && !isRadioactive ? iataTotals(group.lines) : [];
     const label = ["Overpack Used" + (group.mark.trim() ? " · " + group.mark.trim() : ""),
       totals.length ? "Total net quantity per overpack: " + totals.join("; ") : ""].filter(Boolean).join("\n");
     return group.lines.map((line,index) => cells(line,index === group.lines.length - 1)).join("") +
-      '<tr class="iata-overpack-marker"><td></td><td></td><td></td><td></td><td class="lines">' + h(label) + '</td><td></td><td></td></tr>';
+      '<tr class="iata-overpack-marker"><td></td><td></td><td></td><td></td><td class="lines">' + h(label) + '</td><td class="lines">' + h(isRadioactive ? group.radInfo : "") + '</td><td></td></tr>';
   }).join("");
   const heading = '<h2 class="iata-heading">NATURE AND QUANTITY OF DANGEROUS GOODS</h2>';
   const labels = ["UN or ID No.","Proper Shipping Name","Class or Division (subsidiary hazard)","Packing Group",
