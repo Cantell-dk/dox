@@ -113,7 +113,7 @@ function adrIataMatches(row,index,model) {
   const compatible = currentIataEntries().filter(entry => matchesIataClassification(entry,row,model));
   // Do not match the long DGR qualifier as part of the proper shipping name.
   // ADR also uses parenthetical synonyms (e.g. ETHANOL (ETHYL ALCOHOL)).
-  const english = iataNameKey(name[1]);
+  const english = iataNameKey(row.un === "0014" ? name[1].replace(/^cartridge for tools,/i,"Cartridges for tools,") : name[1]);
   const exact = compatible.filter(entry => iataNameKey(iataName(entry)) === english);
   if (exact.length > 1) {
     // A duplicated name may carry a different ADR synonym in its qualifier.
@@ -183,7 +183,7 @@ function selectIataGoods(model,row,index,product) {
     line.classification === classification && entry.id === line.entry);
   applyIataRecord(model,match);
   Object.assign(line,{number,classification,label:product ? productLabel(product.name,row.un) : optionText(row,index),
-    source:product ? "products" : "catalog",search:""});
+    source:product && products.length ? "products" : "catalog",search:""});
   if (product && !model.pack) model.pack = product.packaging;
 }
 
@@ -497,23 +497,23 @@ function iataGroups() {
   return {groups,loose};
 }
 
-function validateIata() {
-  if (!draft.issuerName.trim()) throw new Error("Angiv underskriverens navn under udsteder.");
-  if (!["pax","cao"].includes(draft.iataAircraft)) throw new Error("Vælg flytype.");
-  if (!/^\d{2,3}$/.test(draft.iataEdition)) throw new Error("Vælg en IATA DGR-udgave.");
+function validateIata(report) {
+  if (!draft.issuerName.trim()) report("Angiv underskriverens navn under udsteder.","#issuerName");
+  if (!["pax","cao"].includes(draft.iataAircraft)) report("Vælg flytype.","#iataAircraft");
+  if (!/^\d{2,3}$/.test(draft.iataEdition)) report("Vælg en IATA DGR-udgave.","#iataEdition");
   const {groups} = iataGroups();
   if (groups.length > 1) {
     const marks = groups.map(group => group.mark.trim().toUpperCase());
     if (marks.some(mark => !mark) || new Set(marks).size !== marks.length) {
-      throw new Error("Angiv en unik mærkning for hver overpack. Brug samme mærkning som på selve overpacken.");
+      report("Angiv en unik mærkning for hver overpack. Brug samme mærkning som på selve overpacken.","#iata-overpacks input");
     }
   }
   for (const group of groups) {
     if (group.lines.some(model => iataRecord(model.air)?.radioactive) && !group.radInfo?.trim())
-      throw new Error("Angiv overpackens kategori og relevante klasse 7-oplysninger under Overpacks.");
+      report("Angiv overpackens kategori og relevante klasse 7-oplysninger under Overpacks.","#iata-overpacks input");
   }
   const radioactive = new Set();
-  for (const {id,air:line,pack,count,techEn,lineLabel,goodsIndex} of documentLines()) {
+  for (const {id,air:line,pack,count,nem,techEn,lineLabel,goodsIndex} of documentLines()) {
     const prefix = lineLabel + " · ";
     const {hazard,record,option} = iataDetails(line);
     const row = byId.get(id);
@@ -521,46 +521,47 @@ function validateIata() {
     if (line.search || !record || !(row?.names[model.name] ?
         adrIataMatches(row,model.name,model).includes(record) :
         iataReferenceOptions().some(item => item.record === record))) {
-      throw new Error(prefix + "Vælg en dansk godsbetegnelse med en entydig IATA-post, og udfyld eventuel præcisering.");
+      report(prefix + "Vælg en dansk godsbetegnelse med en entydig IATA-post, og udfyld eventuel præcisering.",".iata-entry,.search");
+      continue;
     }
     const primary = airClass({hazard});
     radioactive.add(primary === "7");
-    if (record.number === "UN 3507" && (line.unit !== "kg" || Number(line.quantity) >= 0.1)) throw new Error(prefix + "UN 3507 kræver mindre end 0,1 kg pr. kolli.");
-    if (needsIataTechnical(record) && !techEn.trim()) throw new Error(prefix + "Angiv den påkrævede tekniske betegnelse.");
+    if (record.number === "UN 3507" && (line.unit !== "kg" || Number(line.quantity) >= 0.1)) report(prefix + "UN 3507 kræver mindre end 0,1 kg pr. kolli.","[data-air=quantity],[data-package=amount]");
+    if (needsIataTechnical(record) && !techEn.trim()) report(prefix + "Angiv den påkrævede tekniske betegnelse.","[data-field=techEn]");
+    validatePackageIdentity(count,pack,prefix,report);
     if (record.radioactive) {
-      if (!Number.isSafeInteger(Number(count)) || !positive(count) || !pack.trim()) throw new Error(prefix + "Udfyld antal kolli og emballage.");
       if (!["I-WHITE","II-YELLOW","III-YELLOW"].includes(line.category) || !line.radContent.trim() || !line.radActivity.trim())
-        throw new Error(prefix + "Angiv kollikategori, radionuklid, form og aktivitet under IATA-oplysninger.");
+        report(prefix + "Angiv kollikategori, radionuklid, form og aktivitet under IATA-oplysninger.",".rad-package,.rad-fields");
       if (line.category !== "I-WHITE" && (!/^\d+(?:\.\d+)?$/.test(line.ti) || !line.dimensions.trim()))
-        throw new Error(prefix + "Angiv transportindeks og kolliets dimensioner med enhed.");
-      if (/, fissile(?:,|$)/i.test(record.name) && !line.radFissile.trim()) throw new Error(prefix + "Angiv Criticality Safety Index (CSI).");
+        report(prefix + "Angiv transportindeks og kolliets dimensioner med enhed.","[data-air=ti],[data-package=ti],[data-air=dimensions],[data-package=dimensions]");
+      if (/, fissile(?:,|$)/i.test(record.name) && !line.radFissile.trim()) report(prefix + "Angiv Criticality Safety Index (CSI).","[data-rad=radFissile],[data-air=radFissile],[data-package=radFissile]");
       continue;
     }
     if (!option) {
-      throw new Error(prefix + (record.note || (record.options.length ? "Vælg den relevante pakkeinstruktion." :
-        "Der er ingen tilladt pakkeinstruktion i den valgte tabelpost.")));
+      report(prefix + (record.note || (record.options.length ? "Vælg den relevante pakkeinstruktion." :
+        "Der er ingen tilladt pakkeinstruktion i den valgte tabelpost.")),".iata-pi,[data-package=option]");
     }
-    if (cargoInstruction(option[0]) && !airCargo()) throw new Error(prefix + "Den valgte pakkeinstruktion kræver Cargo Aircraft Only.");
-    if (!Number.isSafeInteger(Number(count)) || !positive(count) || !pack.trim()) {
-      throw new Error(prefix + "Udfyld antal kolli og vælg emballage.");
+    if (cargoInstruction(option?.[0]) && !airCargo()) report(prefix + "Den valgte pakkeinstruktion kræver Cargo Aircraft Only.",".iata-pi,[data-package=option]");
+    if (/^1(?:\.|$)/.test(primary) && (!positive(nem) || (line.unit.startsWith("kg") && Number(nem) > Number(line.quantity) * Number(count)))) {
+      report(prefix + "Angiv positiv NEM pr. kolli, højst kolliets mængde i kg.","[data-field=nem],[data-package=nem]");
     }
     const customQuantity = primary === "7" && line.notes.trim();
     if (!customQuantity && (!positive(line.quantity) || !["kg","L","kg G"].includes(line.unit))) {
-      throw new Error(prefix + "Indtast mængde pr. kolli og enhed.");
+      report(prefix + "Indtast mængde pr. kolli og enhed.","[data-air=quantity],[data-package=amount]");
     }
     if (option?.[3] && (option[3] !== line.unit || (option[2] && Number(line.quantity) > option[2]))) {
-      throw new Error(prefix + "Mængden pr. kolli skal være højst " + option[2] + " " + option[3] + ".");
+      report(prefix + "Mængden pr. kolli skal være højst " + option[2] + " " + option[3] + ".","[data-air=quantity],[data-package=amount]");
     }
     const alternativeLimits = option?.[5];
     if (alternativeLimits && (!(line.unit in alternativeLimits) || Number(line.quantity) > alternativeLimits[line.unit])) {
-      throw new Error(prefix + "Mængdegrænsen pr. kolli er " + option[4] + ".");
+      report(prefix + "Mængdegrænsen pr. kolli er " + option[4] + ".","[data-air=quantity],[data-package=amount]");
     }
     if (groups.length > 1 && line.overpack && line.unit === "kg G" &&
         (!positive(line.net) || Number(line.net) > Number(line.quantity))) {
-      throw new Error(prefix + "Indtast nettomængden pr. kolli til overpackens total.");
+      report(prefix + "Indtast nettomængden pr. kolli til overpackens total.","[data-air=net],[data-package=airNet]");
     }
   }
-  if (radioactive.size > 1) throw new Error("Brug særskilte IATA-erklæringer for radioaktivt og øvrigt gods.");
+  if (radioactive.size > 1) report("Brug særskilte IATA-erklæringer for radioaktivt og øvrigt gods.",".goods-card");
 }
 
 function iataTotals(lines) {
@@ -590,7 +591,7 @@ function makeIataPdf() {
     const prefix = name.match(/^(\S+)\s+/);
     return prefix && codes.has(prefix[1]) ? name.slice(prefix[0].length) : name;
   };
-  const cells = ({air:line,pack,count,techEn,goodsIndex},keep) => {
+  const cells = ({air:line,pack,count,nem,techEn,goodsIndex},keep) => {
     const data = iataDetails(line);
     const packaging = packagingName(pack,count);
     const quantity = data.record?.radioactive ? " × " + line.radActivity.trim() : line.quantity ? " × " + airAmount(line.quantity) + " " + line.unit : "";
@@ -599,7 +600,7 @@ function makeIataPdf() {
     const identification = fields.map(value => '<td class="lines"><span class="iata-identification">' + h(value) + '</span></td>').join("");
     const content = data.record?.radioactive ? h(line.radContent.trim()) + "<br>" : "";
     const packing = '<td class="lines">' + content + h(Number(count)) + '<span class="iata-packaging"> ' + h(packaging) +
-      '</span>' + h(quantity) + (line.notes.trim() ? "\n" + h(line.notes.trim()) : "") + '</td>';
+      '</span>' + h(quantity) + (/^1(?:\.|$)/.test(data.hazard) && positive(nem) ? " (" + h(airAmount(Number(nem) / Number(count))) + " kg NEM)" : "") + (line.notes.trim() ? "\n" + h(line.notes.trim()) : "") + '</td>';
     return '<tr data-iata-goods="' + h(data.record?.radioactive ? goodsIndex + ":" + line.radDescription.trim() : goodsIndex) + '" data-iata-pack="' + h(packagingName(pack,1)) + '"' +
       (keep ? ' data-keep-next=""' : '') + '>' + identification + packing +
       [data.record?.radioactive ? radioactiveInstruction(line) : data.instruction,line.authorization].map(value => '<td class="lines">' + h(value) + '</td>').join("") + '</tr>';
@@ -625,7 +626,7 @@ function makeIataPdf() {
     '</tbody></table><div class="iata-blank">' + columnSizes.map(width => '<span style="width:' + width + '%"></span>').join("") +
     '</div></div>';
   const choice = (label,selected) => selected ? '<strong>' + label + '</strong>' : '<del>' + label + '</del>';
-  const radio = draft.rows.every(model => airClass(iataDetails(model.air)) === "7");
+  const radio = documentLines().every(model => airClass(iataDetails(model.air)) === "7");
   const content = `<div class="pdf-paper pdf-iata">
     <div class="pdf-top"><h1>SHIPPER’S DECLARATION FOR DANGEROUS GOODS</h1></div>
     <div class="pdf-form">

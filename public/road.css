@@ -250,3 +250,7 @@ dialog::backdrop {background:#293547b5}
 .road-radiation {display:grid;gap:12px;margin:12px 0}
 .rad-package {min-width:0;margin:0;padding:12px;border:1px solid var(--line);border-radius:8px}
 .rad-package legend {padding:0 6px;font-weight:650}
+
+.lookup.catalog-only {grid-template-columns:1fr}
+.is-iata .package-has-nem .package-table {--package-columns:minmax(4rem,.8fr) minmax(0,2fr) minmax(5rem,1fr) minmax(4rem,.65fr) minmax(5rem,1fr) minmax(6rem,1.3fr) 2rem}
+[aria-invalid="true"] {outline:2px solid #b12d35;outline-offset:-2px;border-radius:4px}

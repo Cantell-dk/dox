@@ -760,6 +760,8 @@ async function productList(police = false) {
     const numberField = (field,label,max = "") => `<label class="field">${label}
       <input class="control" name="${field}" type="number" step="any" min="0.000000001" ${max ? 'max="' + max + '"' : ""}
         inputmode="decimal" value="${clean(product?.[field])}"></label>`;
+    const radFields = {radNuclide:"Radionuklid(er)",radForm:"Fysisk og kemisk form (engelsk)",radActivity:"Aktivitet pr. kolli med enhed",
+      ti:"Transportindeks (TI)",dimensions:"Kolliets dimensioner med enhed",radCert:"Godkendelsescertifikat",radFissile:"CSI / fissil undtagelse"};
     openModal(product ? "Rediger produkt" : "Tilføj produkt", `<form class="stack">
       <label class="field">Eget produktnavn<input class="control" name="name" maxlength="150" value="${clean(product?.name)}" required></label>
       <div class="classification-picker">
@@ -773,6 +775,14 @@ async function productList(police = false) {
         <option value="">Ingen standardemballage</option>${Object.keys(packages).map(key =>
           `<option value="${clean(key)}">${clean(singlePackage(key))}</option>`).join("")}</select></label>
       <p class="error" role="alert" hidden></p>
+      <fieldset class="stack" data-product-inner><legend>Indvendige emballager pr. papkasse</legend><div class="stack" data-inner-rows></div>
+        <button type="button" class="button secondary" data-inner-add>Tilføj indvendig emballage</button></fieldset>
+      <fieldset class="stack" data-product-rad><legend>Standardoplysninger for klasse 7</legend>
+        ${Object.entries(radFields).map(([key,label]) => `<label class="field">${label}<input class="control" name="${key}" maxlength="118" value="${clean(product?.radiation?.[key])}"></label>`).join("")}
+        <label class="field">Kollikategori<select class="control" name="category"><option value="">Angiv i dokumentet</option>
+          <option value="I-WHITE">I-HVID</option><option value="II-YELLOW">II-GUL</option><option value="III-YELLOW">III-GUL</option></select></label></fieldset>
+      <fieldset class="stack" data-product-tech><legend>Teknisk betegnelse</legend>
+        ${[["techDa","Dansk"],["techEn","Engelsk"]].map(([key,label]) => `<label class="field">${label}<input class="control" name="${key}" maxlength="160" value="${clean(product?.[key])}"></label>`).join("")}</fieldset>
       <div class="product-weights">
         ${numberField("net","Standardnettovægt pr. kolli (kg)")}
         ${numberField("gross","Standardbruttovægt pr. kolli (kg)")}
@@ -797,11 +807,43 @@ async function productList(police = false) {
     let selected = classified.get(`${product?.classification}:${product?.nameIndex ?? 0}`);
     let matches = [], activeIndex = -1;
     form.elements.packaging.value = product?.packaging || "";
+    form.elements.category.value = product?.radiation?.category || "";
+    const innerPanel = form.querySelector("[data-product-inner]");
+    const innerRows = innerPanel.querySelector("[data-inner-rows]");
+    function addInner(item = {}) {
+      const row = document.createElement("div");
+      row.className = "product-weights";
+      row.innerHTML = `<label>Antal<input class="control" data-key="count" type="number" min="1" step="1" required></label>
+        <label>Emballagetype<select class="control" data-key="type" required><option value="">Vælg type</option>
+        ${[...innerTypes.keys()].map(key => '<option value="' + clean(key) + '">' + clean(singlePackage(key)) + '</option>').join("")}
+        <option value="other">Anden type</option></select></label>
+        <label>Betegnelse (engelsk)<input class="control" data-key="custom" maxlength="70"></label>
+        <label>Mængde pr. stk.<input class="control" data-key="amount" type="number" min="0.000000001" step="any" required></label>
+        <label>Enhed<select class="control" data-key="unit"><option>mL</option><option>L</option><option>g</option><option>kg</option></select></label>
+        <button type="button" class="button secondary">Fjern</button>`;
+      for (const input of row.querySelectorAll("[data-key]")) input.value = item[input.dataset.key] || (input.dataset.key === "unit" ? "mL" : "");
+      const type = row.querySelector("[data-key=type]"), custom = row.querySelector("[data-key=custom]");
+      const showCustom = () => {custom.closest("label").hidden = custom.disabled = type.value !== "other"; custom.required = !custom.disabled;};
+      type.onchange = showCustom;
+      showCustom();
+      row.querySelector("button").onclick = () => row.remove();
+      innerRows.append(row);
+    }
+    for (const item of product?.innerPackages || []) addInner(item);
+    innerPanel.querySelector("[data-inner-add]").onclick = () => addInner();
+    form.elements.packaging.onchange = () => {
+      innerPanel.hidden = innerPanel.disabled = !/(?:^| )Papkasse\(r\)$/.test(form.elements.packaging.value);
+    };
+    form.elements.packaging.onchange();
     const {environmental,nemMethod,nem,nemFactor,firework} = form.elements;
     let manualEnvironmental = Boolean(product?.environmental) && !environmentalClassifications.has(product?.classification);
     nemMethod.value = product?.nemFactor ? "factor" : product?.nem ? "fixed" : "";
     function paintStandards() {
       const row = selected?.row;
+      const rad = form.querySelector("[data-product-rad]");
+      rad.hidden = rad.disabled = row?.cl !== "7";
+      const tech = form.querySelector("[data-product-tech]");
+      tech.hidden = tech.disabled = !row || !/\b(?:274|318)\b/.test(row.c["6"] || "") && !/n\.o\.s\./i.test(row.en);
       const isClassOne = row?.cl === "1";
       const automatic = environmentalClassifications.has(row?.id);
       environmental.disabled = automatic;
@@ -879,7 +921,13 @@ async function productList(police = false) {
       }
     });
     bindForm(form, async data => {
-      await api(productApi, {...data, classification:selected.row.id, nameIndex:selected.index,
+      const radiation = {};
+      if (selected.row.cl === "7") {
+        for (const key of ["category",...Object.keys(radFields)]) radiation[key] = form.elements[key].value.trim();
+      }
+      const innerPackages = innerPanel.disabled ? [] : [...innerRows.children].map(row =>
+        Object.fromEntries([...row.querySelectorAll("[data-key]")].map(input => [input.dataset.key,input.value])));
+      await api(productApi, {...data, radiation, innerPackages, classification:selected.row.id, nameIndex:selected.index,
         environmental:environmental.checked,
         action:product ? "update" : "create", id:product?.id});
       await reload();
