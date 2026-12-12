@@ -1,7 +1,7 @@
 "use strict";
 
 const iataFields = ["iataAircraft","iataWaybill","iataDeparture","iataDestination","iataEdition","iataHandling"];
-const radFields = () => ({category:"",ti:"",dimensions:"",radDescription:"",radContent:"",radActivity:"",radFissile:""});
+const radFields = () => ({category:"",ti:"",dimensions:"",radDescription:"",radContent:"",radActivity:"",radFissile:"",radNuclide:"",radForm:"",radActivityUnit:"",radExclusive:"",radA2:"",radCert:"",radAdr:"",radImdg:""});
 const iataLine = () => ({number:"",entry:"",option:"",
   ...radFields(),authorization:"",quantity:"",unit:"",net:"",notes:"",overpack:"",
   classification:"",label:"",source:"",search:""});
@@ -33,13 +33,14 @@ function applyIataRecord(model,record) {
   const line = model.air;
   const entry = record?.id || "";
   if (line.entry !== entry || (record && airNumber(line.number) !== record.number)) {
-    Object.assign(line,{...radFields(),entry,option:"",authorization:""});
-    for (const packing of model.packages) Object.assign(packing,{...radFields(),option:"",authorization:""});
+    Object.assign(line,{entry,option:"",authorization:""});
+    for (const packing of model.packages) Object.assign(packing,{option:"",authorization:""});
   }
   if (record) line.number = record.number;
 }
 
 function clearIataSelection(model) {
+  for (const line of [model.air,...model.packages]) Object.assign(line,radFields());
   Object.assign(model,{id:"",search:"",productId:"",productName:""});
   applyIataRecord(model,undefined);
   Object.assign(model.air,{number:"",classification:"",label:"",search:""});
