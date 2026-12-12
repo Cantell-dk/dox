@@ -1032,7 +1032,8 @@ async function catalog() {
     const airInfo = air.length ? `<h3>IATA · DGR ${clean(edition)} · ${clean(number)}</h3>
       ${air.map(r => `<p><strong>${clean(r.name)}</strong> · ${clean([r.hazard,r.group].filter(Boolean).join(" · "))}
       <br>${clean(r.note || (r.allForbidden ? "Forbudt for passager- og fragtfly." :
-        r.options.map(([type,pi]) => ({lq:"LQ",pax:"PAX",cao:"CAO","cao-ia":"CAO","cao-ib":"CAO"}[type] + " " + pi)).join(" · ") || "Ingen pakkeinstruktion angivet."))}</p>`).join("")}
+        r.options.map(([type,pi]) => ({lq:"LQ",pax:"PAX",cao:"CAO","cao-ia":"CAO","cao-ib":"CAO"}[type] +
+          " " + iataInstructionLabel(type,pi))).join(" · ") || "Ingen pakkeinstruktion angivet."))}</p>`).join("")}
       <a class="button secondary" href="/dokument?version=iata&amp;${row.names.length ?
         "pick=" + encodeURIComponent(row.id) : "pickAir=" + encodeURIComponent(air[0].id)}">Vis i IATA-dokumentet</a>` : "";
     openModal(`${number} · Klasse ${row.cl}`, `<p><strong>${clean(row.da)}</strong></p><p class="muted">${clean(row.en)}</p>

@@ -5,7 +5,7 @@ const iataLine = () => ({number:"",entry:"",option:"",
   authorization:"",quantity:"",unit:"",net:"",notes:"",overpack:"",
   classification:"",label:"",source:"",search:""});
 const iataOptionNames = {lq:"Begrænset mængde",pax:"Passenger and Cargo Aircraft",cao:"Cargo Aircraft Only",
-  "cao-ia":"Sektion IA · Cargo Aircraft Only","cao-ib":"Cargo Aircraft Only"};
+  "cao-ia":"Cargo Aircraft Only","cao-ib":"Cargo Aircraft Only"};
 const positive = value => Number.isFinite(Number(value)) && Number(value) > 0;
 const airNumber = value => value.trim().toUpperCase().replace(/^(?:(UN|ID)\s*)?(\d{4})$/,(_,type,num) => (type || "UN") + " " + num);
 const airQuantityFormat = new Intl.NumberFormat("en",{useGrouping:false,maximumFractionDigits:12});
@@ -314,7 +314,8 @@ function paintIataLine(card,model) {
   const pi = card.querySelector(".iata-pi");
   pi.replaceChildren(new Option(record && !record.options.length ? (record.allForbidden ? "Forbudt for passager- og fragtfly" : "Ingen pakkeinstruktion angivet") : "Vælg pakkeinstruktion",""),
     ...(record?.options || []).map(([type,instruction,limit,unit,limitText]) =>
-      new Option([instruction,iataOptionNames[type],limitText || (limit ? limit + " " + unit + " pr. kolli" : "")].filter(Boolean).join(" · "),type)));
+      new Option([iataInstructionLabel(type,instruction),iataOptionNames[type],
+        limitText || (limit ? limit + " " + unit + " pr. kolli" : "")].filter(Boolean).join(" · "),type)));
   pi.value = line.option;
   pi.disabled = Boolean(line.search) || !record?.options.length;
   card.querySelector(".iata-technical").hidden = !needsIataTechnical(record);
@@ -522,16 +523,23 @@ function makeIataPdf() {
   const logo = imageData(draft.logo) ? '<img alt="" src="' + h(draft.logo) + '">' : "";
   const signature = imageData(draft.signature) ? '<img alt="" src="' + h(draft.signature) + '">' : "";
   const {groups,loose} = iataGroups();
+  // Only strip a leading code from the packaging catalogue. Keep other prefixes in free text.
+  const codes = new Set(Object.keys(packNames).filter(key => /^\d/.test(key)).map(key => key.split(" ")[0]));
+  const packagingName = (pack,count) => {
+    const name = packageText({pack,count},true);
+    const prefix = name.match(/^(\S+)\s+/);
+    return prefix && codes.has(prefix[1]) ? name.slice(prefix[0].length) : name;
+  };
   const cells = ({air:line,pack,count,techEn,goodsIndex},keep) => {
     const data = iataDetails(line);
-    const packaging = packageText({pack,count},true);
+    const packaging = packagingName(pack,count);
     const quantity = line.quantity ? " × " + airAmount(line.quantity) + " " + line.unit : "";
     const fields = [data.number,data.name + (needsIataTechnical(data.record) && techEn.trim() ? " (" + techEn.trim() + ")" : ""),
       data.hazard,data.group];
     const identification = fields.map(value => '<td class="lines"><span class="iata-identification">' + h(value) + '</span></td>').join("");
     const packing = '<td class="lines">' + h(Number(count)) + '<span class="iata-packaging"> ' + h(packaging) +
       '</span>' + h(quantity) + (line.notes.trim() ? "\n" + h(line.notes.trim()) : "") + '</td>';
-    return '<tr data-iata-goods="' + goodsIndex + '" data-iata-pack="' + h(packageText({pack,count:1},true)) + '"' +
+    return '<tr data-iata-goods="' + goodsIndex + '" data-iata-pack="' + h(packagingName(pack,1)) + '"' +
       (keep ? ' data-keep-next=""' : '') + '>' + identification + packing +
       [data.instruction,line.authorization].map(value => '<td class="lines">' + h(value) + '</td>').join("") + '</tr>';
   };
