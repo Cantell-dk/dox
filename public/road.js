@@ -668,9 +668,106 @@ function showLegacyPackageData(group,line) {
   group.append(note);
 }
 
+const exceptedClass7 = row => ["2908","2909","2910","2911"].includes(row.un);
+const fissileClass7 = row => /(?:^|\+)\s*7E\b/.test(row.c["5"] || "");
+const needsA2 = row => ["2913","3321","3322","3324","3325","3326"].includes(row.un);
+const categoryDa = {"I-WHITE":"I-HVID","II-YELLOW":"II-GUL","III-YELLOW":"III-GUL"};
+const activityUnits = ["Bq","kBq","MBq","GBq","TBq","PBq","EBq"];
+const massUnits = ["mg","g","kg"];
+const splitActivity = value => value.trim().match(/^(\d+(?:[.,]\d+)?(?:e[+-]?\d+)?)\s*(Bq|kBq|MBq|GBq|TBq|PBq|EBq|mg|g|kg)$/i);
+
+function paintRoadRadiation(card,model,row) {
+  const section = card.querySelector(".road-radiation");
+  section.replaceChildren();
+  section.hidden = mode === "iata" || row?.cl !== "7";
+  if (section.hidden) return;
+  const exempt = exceptedClass7(row);
+  [model.air,...model.packages].forEach((line,index) => {
+    const box = document.querySelector("#road-radiation-template").content.firstElementChild.cloneNode(true);
+    box.querySelector("legend").textContent = "Klasse 7 · " + (model.bulk ? "Tank/bulk" : "Emballagelinje " + (index + 1));
+    const input = key => box.querySelector('[data-rad="' + key + '"]');
+    for (const node of box.querySelectorAll("[data-rad]")) {
+      node.value = line[node.dataset.rad] || "";
+      node.addEventListener("input", () => {
+        line[node.dataset.rad] = node.value;
+        if (node.dataset.rad === "category") showTi();
+        save();
+      });
+    }
+    input("radA2").closest("label").hidden = !needsA2(row);
+    const showTi = () => { input("ti").closest("label").hidden = !["II-YELLOW","III-YELLOW"].includes(line.category); };
+    showTi();
+    const nuclide = box.querySelector("[data-rad-nuclide]");
+    const form = box.querySelector("[data-rad-form]");
+    // Legacy IATA drafts keep their original, potentially multi-nuclide description intact.
+    const structured = [line.radNuclide,line.radForm].filter(Boolean).join(", ") === line.radContent;
+    nuclide.value = structured ? line.radNuclide : line.radContent;
+    form.value = structured ? line.radForm : "";
+    const updateContent = () => {
+      line.radNuclide = nuclide.value.trim();
+      line.radForm = form.value.trim();
+      line.radContent = [line.radNuclide,line.radForm].filter(Boolean).join(", ");
+      save();
+    };
+    nuclide.oninput = form.oninput = updateContent;
+    const amount = box.querySelector("[data-rad-amount]");
+    const unit = box.querySelector("[data-rad-unit]");
+    const units = fissileClass7(row) ? activityUnits.concat(massUnits) : activityUnits;
+    for (const symbol of units) unit.add(new Option(symbol,symbol));
+    unit.add(new Option("Fritekst med enhed","text"));
+    const match = splitActivity(line.radActivity);
+    unit.value = match && units.includes(match[2]) ? match[2] : line.radActivity ? "text" : line.radActivityUnit || "MBq";
+    amount.value = unit.value === "text" ? line.radActivity : match?.[1] || "";
+    const update = () => {
+      line.radActivityUnit = unit.value;
+      line.radActivity = [amount.value.trim(),amount.value.trim() && unit.value !== "text" ? unit.value : ""].filter(Boolean).join(" ");
+      save();
+    };
+    amount.oninput = update;
+    unit.onchange = update;
+    const remarks = box.querySelector("[data-rad-remarks]");
+    const key = mode === "adr" ? "radAdr" : "radImdg";
+    remarks.value = line[key];
+    remarks.oninput = () => { line[key] = remarks.value; save(); };
+    if (exempt) {
+      for (const label of box.querySelectorAll("label")) label.hidden = !["radCert","radFissile","radExclusive"].some(key => label.contains(input(key))) && !label.contains(remarks);
+    }
+    section.append(box);
+  });
+}
+
+function validateRoadRadiation(row,line,prefix) {
+  if (exceptedClass7(row)) return;
+  if (!line.radContent.trim() || !line.radActivity.trim() || !["I-WHITE","II-YELLOW","III-YELLOW"].includes(line.category))
+    throw new Error(prefix + "Udfyld radionuklid og form, aktivitet samt kategori under Klasse 7.");
+  if ((line.radNuclide || line.radForm) && [line.radNuclide,line.radForm].filter(Boolean).join(", ") === line.radContent &&
+      (!line.radNuclide || !line.radForm)) throw new Error(prefix + "Angiv både radionuklid og materialets form.");
+  const match = splitActivity(line.radActivity);
+  const allowed = fissileClass7(row) ? activityUnits.concat(massUnits) : activityUnits;
+  if (match ? !allowed.includes(match[2]) || !(Number(match[1].replace(",",".")) > 0) :
+      !/(?:^|[\s;:])(?:[1-9]\d*(?:[.,]\d+)?|0[.,]\d*[1-9]\d*)\s*(?:[kMGTPEmµun]?Bq)\b/.test(line.radActivity))
+    throw new Error(prefix + "Angiv positiv aktivitet med enhed, fx 50 MBq.");
+  if (line.category !== "I-WHITE" && !/^\d+(?:[.,]\d+)?$/.test(line.ti))
+    throw new Error(prefix + "Angiv transportindeks (TI) for kategori II eller III.");
+  if (needsA2(row) && (!line.radA2.trim() || !Number.isFinite(Number(line.radA2)) || Number(line.radA2) < 0)) throw new Error(prefix + "Angiv forsendelsens samlede aktivitet som multiplum af A₂.");
+  if (fissileClass7(row) && !line.radFissile.trim()) throw new Error(prefix + "Udfyld CSI eller oplysninger om fissil undtagelse.");
+}
+
+function roadRadiationText(row,line,lang) {
+  if (row.cl !== "7") return "";
+  const en = lang === "en";
+  const values = exceptedClass7(row) ? [line.radFissile] : [line.radContent, line.radActivity + (en ? " per package" : " pr. kolli"),
+    en ? line.category : categoryDa[line.category], line.category !== "I-WHITE" && "TI " + line.ti, line.radFissile];
+  values.push(line.radCert && (en ? "Certificate " : "Certifikat ") + line.radCert,line.radExclusive === "yes" && (en ? "EXCLUSIVE USE SHIPMENT" : "FORSENDELSE UNDER ENEANVENDELSE"),
+    needsA2(row) && line.radA2 && (en ? "Total consignment activity: " : "Forsendelsens samlede aktivitet: ") + line.radA2 + " × A₂",
+    mode === "adr" ? line.radAdr : line.radImdg);
+  return values.filter(Boolean).join(" · ");
+}
+
 function paintPackageControls(card,model) {
   const air = mode === "iata";
   const row = documentRow(model.id);
+  paintRoadRadiation(card,model,row);
   const index = draft.rows.indexOf(model);
   const packedTogether = model.together || draft.rows[index + 1]?.together;
   const canAdd = air || (!model.bulk && !packedTogether);
@@ -900,6 +997,7 @@ function paintMode() {
     if (air) {
       setPackagingDisabled(card,model,false);
       if (restoreIataSelection(card,model)) seeded = true;
+      for (const input of card.querySelectorAll(".rad-fields [data-air]")) input.value = model.air[input.dataset.air];
       paintIataLine(card,model);
     }
     paintSelection(card,model,true);
@@ -937,6 +1035,9 @@ function select(card, row, nameIndex, product) {
 }
 
 function applyRoadSelection(card,model,row,nameIndex,product) {
+  if (model.air.number && model.air.number !== "UN " + row.un) {
+    for (const line of [model.air,...model.packages]) Object.assign(line,radFields());
+  }
   if (card.dataset.selectedId !== row.id || model.name !== nameIndex) {
     model.emptyTransport = "";
     model.hayCondition = "";
@@ -1485,7 +1586,7 @@ function validate() {
       throw new Error(prefix + "Angiv mængden i kg for den valgte stofpost.");
     }
     const quantities = mode === "multimodal" ? [model.sea.litres,model.sea.net] : [model.amount];
-    if (!model.empty && row.un !== "3509" && !quantities.some(positive)) throw new Error(prefix + "Indtast en positiv mængde.");
+    if (!model.empty && row.cl !== "7" && row.un !== "3509" && !quantities.some(positive)) throw new Error(prefix + "Indtast en positiv mængde.");
     if (row.cl === "1" && !model.empty && Number(model.nem)<=0) throw new Error(prefix + "Indtast NEM i kg.");
     const {net,gross} = mode === "multimodal" ? model.sea : model;
     if (net && gross && Number(gross) < Number(net)) {
@@ -1513,9 +1614,7 @@ function validate() {
       throw new Error(prefix + "Angiv resternes klasser og sekundærfarer i feltet til UN 3509.");
     }
     if (row.cl === "7" && model.empty) throw new Error(prefix + "Brug den relevante klasse 7-post for tomt udstyr eller undtagelseskolli.");
-    if (row.cl === "7" && !draft.additional.trim()) {
-      throw new Error(prefix + "Udfyld de særlige dokumentoplysninger under Øvrige oplysninger.");
-    }
+    if (row.cl === "7") validateRoadRadiation(row,model.air,prefix);
   }
 
 }
@@ -1537,7 +1636,7 @@ function goodsText(row, model, lang, multimodal = false) {
     !["3077","3082"].includes(row.un) && (en ? "ENVIRONMENTALLY HAZARDOUS" : "MILJØFARLIGT"));
   const rest = [environment,
     model.lq && (en ? "LIMITED QUANTITY" : "BEGRÆNSET MÆNGDE")].filter(Boolean);
-  const goods = [description,restrictions,...rest].filter(Boolean).join(", ");
+  const goods = [description,restrictions,roadRadiationText(row,model.air,lang),...rest].filter(Boolean).join(", ");
   if (!model.empty || row.un === "3509") return goods;
   if (!multimodal && model.bulk) {
     const {tank,bulk} = transportOptions(row);

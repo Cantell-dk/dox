@@ -207,6 +207,7 @@
         <div class="extra-packages"></div>
         <div hidden><button type="button" class="package-icon" data-add-package aria-label="Tilføj emballagelinje" title="Tilføj emballagelinje">+</button></div>
       </div>
+      <section class="road-radiation" aria-label="Klasse 7-oplysninger" hidden></section>
       <div class="columns adr-net" hidden></div>
       <details class="multimodal-details" data-multimodal hidden>
         <summary>Multimodale oplysninger for godslinjen</summary>
@@ -270,6 +271,25 @@
           <label>Supplerende kollioplysninger (engelsk)<input data-package="notes" maxlength="240"></label>
       </div>
     </div>
+  </template>
+  <datalist id="radionuclides"><option value="F-18"></option><option value="Tc-99m"></option><option value="I-123"></option><option value="I-131"></option><option value="Lu-177"></option><option value="Co-60"></option><option value="Cs-137"></option><option value="Ir-192"></option><option value="Am-241"></option></datalist>
+  <template id="road-radiation-template">
+    <fieldset class="rad-package">
+      <legend></legend>
+      <div class="columns">
+        <label>Radionuklid(er)<input data-rad-nuclide list="radionuclides" maxlength="120" placeholder="Vælg eller skriv radionuklid"></label>
+        <label>Fysisk og kemisk form (engelsk)<input data-rad-form maxlength="118" placeholder="Fx sodium pertechnetate solution"></label>
+        <label>Maksimal aktivitet pr. kolli under transport<input data-rad-amount maxlength="80" inputmode="decimal"></label>
+        <label>Enhed<select data-rad-unit></select></label>
+        <label>Kategori<select data-rad="category"><option value="">Vælg kategori</option><option value="I-WHITE">I-HVID</option><option value="II-YELLOW">II-GUL</option><option value="III-YELLOW">III-GUL</option></select></label>
+        <label>Transportindeks (TI)<input data-rad="ti" type="number" min="0" step="any"></label>
+        <label>CSI / fissil undtagelse, hvis relevant<input data-rad="radFissile" maxlength="140"></label>
+        <label>Godkendelsescertifikaters identifikationsmærker, hvis relevant<input data-rad="radCert" maxlength="200"></label>
+        <label>Forsendelse under eneanvendelse<select data-rad="radExclusive"><option value="">Nej</option><option value="yes">Ja</option></select></label>
+        <label>Forsendelsens samlede aktivitet som multiplum af A₂<input data-rad="radA2" type="number" step="any" min="0"></label>
+        <label>Øvrige klasse 7-oplysninger for transportformen (engelsk)<input data-rad-remarks maxlength="240" placeholder="Fx oplysninger om LSA/SCO"></label>
+      </div>
+    </fieldset>
   </template>
   <template id="inner-packages-template">
     <button type="button" data-inner-toggle aria-label="Indhold – indvendige emballager" title="Indvendige emballager" aria-expanded="false">
