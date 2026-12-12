@@ -130,6 +130,7 @@ def init_db():
             PRIMARY KEY(user_id, id)
         )
         """
+        create_view = "CREATE OR REPLACE VIEW" if db.postgres else "CREATE VIEW IF NOT EXISTS"
         schema = f"""
         CREATE TABLE IF NOT EXISTS users (
             id {user_id_type}, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
@@ -154,7 +155,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS official_cantell_team (
             singleton INTEGER PRIMARY KEY CHECK(singleton=1), team_id INTEGER NOT NULL REFERENCES teams(owner_id)
         );
-        CREATE VIEW IF NOT EXISTS effective_team_grants AS
+        {create_view} effective_team_grants AS
             SELECT owner_id, member_id, access FROM team_grants
             UNION ALL
             SELECT o.user_id, m.user_id, 'write' FROM team_members o
