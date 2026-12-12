@@ -556,6 +556,32 @@ def product_settings(data, classification):
         raise ValueError("NEM må ikke være højere end nettovægten.")
     settings = {"net": net, "gross": gross, "environmental": env or classification in environmental_classifications(),
                 "nem": nem, "nemFactor": factor, "firework": firework}
+    for key in ("techDa", "techEn"):
+        if key in data:
+            value = data[key]
+            if not isinstance(value, str) or len(value) > 160:
+                raise ValueError("Teknisk betegnelse må højst have 160 tegn.")
+            settings[key] = value.strip()
+    radiation = data.get("radiation", {})
+    keys = {"radNuclide", "radForm", "radActivity", "category", "ti", "dimensions", "radCert", "radFissile"}
+    if (not isinstance(radiation, dict) or (radiation and class_code != "7")
+            or any(key not in keys or not isinstance(value, str) or len(value) > 118 for key, value in radiation.items())
+            or radiation.get("category", "") not in ("", "I-WHITE", "II-YELLOW", "III-YELLOW")):
+        raise ValueError("Ugyldige klasse 7-standarder.")
+    settings["radiation"] = {key: value.strip() for key, value in radiation.items() if value.strip()}
+    inner = data.get("innerPackages", [])
+    if not isinstance(inner, list) or len(inner) > 30 or (inner and not data.get("packaging", "").endswith("Papkasse(r)")):
+        raise ValueError("Indvendige emballager kræver en papkasse og højst 30 indholdslinjer.")
+    settings["innerPackages"] = []
+    for item in inner:
+        if not isinstance(item, dict) or any(not isinstance(item.get(key, ""), str) or len(item.get(key, "")) > 70
+                                             for key in ("type", "custom", "count", "amount", "unit")):
+            raise ValueError("Ugyldig indvendig emballage.")
+        if (not re.fullmatch(r"[1-9][0-9]{0,8}", item.get("count", "")) or not item.get("type", "").strip()
+                or (item["type"] == "other" and not item.get("custom", "").strip())
+                or item.get("unit") not in ("mL", "L", "g", "kg") or not product_weight(item, "amount", "Mængde")):
+            raise ValueError("Angiv antal, emballagetype, mængde og enhed.")
+        settings["innerPackages"].append({key: item.get(key, "").strip() for key in ("type", "custom", "count", "amount", "unit")})
     if "nameIndex" in data:
         index = data["nameIndex"]
         if type(index) is not int or not 0 <= index < name_count:

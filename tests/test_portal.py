@@ -78,6 +78,8 @@ class PortalTest(unittest.TestCase):
                                            "group": "", "options": [option]})
             catalog["entries"].append({"number": "UN 2915", "id": "test-2915", "name": "Radioactive material, Type A package",
                                        "hazard": "7", "group": "", "options": [["pax", "See Part 2;7 and Part 4;9", None, ""]]})
+            catalog["entries"].append({"number": "UN 0014", "id": "test-0014", "name": "Cartridges for tools, blank",
+                                       "hazard": "1.4S", "group": "", "options": [["pax", "130", 25, "kg"]]})
             path = server.DATA / "test-air.json"
             path.write_text(json.dumps(catalog), encoding="utf-8")
             cls.enterClassContext(patch.dict(os.environ, {"CANTELL_IATA_CATALOG": str(path)}))
@@ -626,6 +628,74 @@ class PortalTest(unittest.TestCase):
             preview.click()
             expect(page.locator("#modal header button").first).to_be_visible(timeout=15000)
             self.assertNotIn("II-YELLOW", page.evaluate("window.render"))
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_preview_empty_rows_product_defaults_and_air_nem(self):
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            account = {"email": "preview@example.com", "password": secrets.token_urlsafe(24)}
+            for endpoint, body in [("register", {**account, "name": "Test"}), ("login", account)]:
+                self.assertTrue(page.request.post("/api/" + endpoint, headers={"Origin": self.origin}, data=body).ok)
+            page.add_init_script('addEventListener("message",e=>{if(e.data?.type==="cantell:render")window.render=e.data.html})')
+            page.goto("/dokument?version=iata")
+            editor = page.frame_locator("#editor")
+            card = editor.locator(".goods-card").first
+            expect(card.locator(".goods-source")).to_be_hidden()
+            editor.locator("#issuer-details summary").click()
+            editor.locator("#issuerName").fill("Test")
+            card.locator(".search").fill("0014")
+            card.locator(".suggestions button").filter(has_text="værktøj").first.click()
+            card.locator(".iata-pi").select_option("pax")
+            card.locator("[data-field=count]").fill("3")
+            card.locator("[data-field=pack]").fill("Papkasse")
+            card.locator("[data-air=quantity]").fill("2")
+            card.locator("[data-add-package]").click()
+            page.locator("[data-editor-action=add]").click()
+            preview = page.locator("[data-editor-action=pdf]")
+            preview.click()
+            nem = card.locator("[data-field=nem]")
+            expect(nem).to_have_attribute("aria-invalid","true")
+            nem.fill("0.4")
+            close = page.locator("#modal header button").first
+            for mode in ["iata", "adr", "multimodal"]:
+                page.locator(f'#document-mode label:has(input[value="{mode}"])').click()
+                preview.click()
+                expect(close).to_be_visible(timeout=15000)
+                self.assertIn("0.4 kg NEM" if mode == "iata" else "1.2 kg NEM" if mode == "adr" else "1.2 kg NEQ",
+                              page.evaluate("window.render"))
+                close.click()
+            card.locator("[data-package=count]").fill("1")
+            preview.click()
+            expect(card.locator("[data-package=pack]")).to_have_attribute("aria-invalid", "true")
+            page.goto("/produkter")
+            page.locator("#product-add").click()
+            form = page.locator("#modal form")
+            form.locator("[name=name]").fill("Testprodukt")
+            form.locator("#classification-search").fill("2915")
+            form.locator("[role=option]").first.click()
+            form.locator("[name=radNuclide]").fill("Tc-99m")
+            form.locator("[name=radForm]").fill("solution")
+            form.locator("[name=radActivity]").fill("20 MBq")
+            form.locator("[name=category]").select_option("I-WHITE")
+            form.locator("[name=packaging]").select_option("Papkasse(r)")
+            form.locator("[data-inner-add]").click()
+            form.locator("[data-key=count]").fill("2")
+            form.locator("[data-key=type]").select_option("Glasflaske(r)")
+            form.locator("[data-key=amount]").fill("10")
+            form.locator("[type=submit]").click()
+            expect(form).to_have_count(0)
+            product = page.request.get("/api/products").json()["products"][0]
+            self.assertEqual(product["radiation"]["radActivity"], "20 MBq")
+            self.assertEqual(product["innerPackages"][0]["count"], "2")
+            page.goto("/dokument?version=multimodal")
+            card.locator(".goods-source").select_option("products")
+            card.locator(".search").fill("Testprodukt")
+            card.locator(".suggestions button").first.click()
+            expect(card.locator("[data-rad-amount]").first).to_have_value("20")
+            expect(card.locator(".inner-summary").first).to_contain_text("10 mL")
             browser.close()
 
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")

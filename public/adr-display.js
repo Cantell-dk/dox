@@ -39,3 +39,11 @@ function imdgSupplementRows(catalog, supplement) {
       note:sea.note || "", seaOnly:true};
   });
 }
+
+const innerTypes = new Map([
+  ["Spraydåse(r)","spray can(s)"],["Glasflaske(r)","glass bottle(s)"],
+  ["Plastflaske(r)","plastic bottle(s)"],["Metalflaske(r)","metal bottle(s)"],
+  ["Metaldåse(r)","metal can(s)"],["Plastdunk(e)","plastic jerrican(s)"],
+  ["Glasbeholder(e)","glass container(s)"],["Plastbeholder(e)","plastic container(s)"],
+  ["Pose(r)","bag(s)"],["Tube(r)","tube(s)"]
+]);

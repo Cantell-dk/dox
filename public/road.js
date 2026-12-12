@@ -67,19 +67,12 @@ const requestedMode = new URLSearchParams(location.search).get("mode");
 let mode = ["multimodal","iata"].includes(requestedMode) ? requestedMode : "adr";
 const maxLines = 30;
 const seaFields = ["litres","net","gross"];
-const innerTypes = new Map([
-  ["Spraydåse(r)","spray can(s)"],["Glasflaske(r)","glass bottle(s)"],
-  ["Plastflaske(r)","plastic bottle(s)"],["Metalflaske(r)","metal bottle(s)"],
-  ["Metaldåse(r)","metal can(s)"],["Plastdunk(e)","plastic jerrican(s)"],
-  ["Glasbeholder(e)","glass container(s)"],["Plastbeholder(e)","plastic container(s)"],
-  ["Pose(r)","bag(s)"],["Tube(r)","tube(s)"]
-]);
 const expandedBoxes = new WeakSet();
 const innerLine = () => ({count:"",type:"",custom:"",amount:"",unit:"mL"});
 const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",seaValues:{},perPackage:true,airAmount:"",unit:"",nem:"",nemPerPackage:false,net:"",gross:"",volume:"",marks:"",
   innerPackages:[],...radFields(),option:"",overpack:"",airNet:"",authorization:"",notes:""});
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"",nemPerPackage:false, techDa:"", techEn:"", firework:"",
-  hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
+  hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police && products.length ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},innerPackages:[],packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
@@ -181,8 +174,8 @@ function nemForBasis(packing,perPackage) {
 
 const nemLabel = perPackage => perPackage ? "NEM (kg pr. kolli)" : "NEM (kg i alt)";
 function paintNem(card,model) {
-  const basis = model.perPackage && !model.bulk && !model.together;
-  const mixed = model.packages.some(line => line.perPackage !== basis);
+  const basis = mode === "iata" || (model.perPackage && !model.bulk && !model.together);
+  const mixed = mode !== "iata" && model.packages.some(line => line.perPackage !== basis);
   card.classList.toggle("mixed-nem",mixed);
   card.querySelector(".package-nem-heading").textContent = mixed ? "NEM (kg)" : nemLabel(basis);
   card.querySelector(".nem .package-field-label").textContent = nemLabel(basis);
@@ -494,14 +487,29 @@ function bindSeaQuantities(grid,card,model,packing) {
   });
 }
 
+function hasPackingInput(packing, air) {
+  const values = [packing.count,packing.pack,packing.amount,packing.net,packing.gross,packing.nem,
+    packing.volume,packing.marks,...Object.values(packing.seaValues),
+    air.quantity,air.airAmount,air.airNet,air.notes,air.authorization,air.radContent,air.radActivity,
+    air.category,air.ti,air.dimensions,air.radDescription,air.radCert,air.radExclusive,air.radA2,air.radAdr,air.radImdg,air.radFissile];
+  return values.some(value => String(value ?? "").trim()) ||
+    packing.innerPackages.some(item => item.count || item.type || item.amount || item.custom);
+}
+
 function documentLines() {
   return draft.rows.flatMap((model,index) => {
     const label = "Godslinje " + (index + 1);
     const total = (amount,count) => weightText(Number(amount) * Number(count));
+    const extras = model.packages.map((line,packageIndex) => ({line,packageIndex}))
+      .filter(({line}) => hasPackingInput(line,line));
+    const primary = hasPackingInput(model,model.air) || model.bulk || model.together;
+    const identified = model.id || model.search || model.air.number || model.air.search || model.air.entry;
+    if (!primary && !extras.length && !identified &&
+        ![model.techDa,model.techEn,model.firework,model.residue,model.hazards,model.waste,model.empty,model.lq,model.env].some(Boolean)) return [];
     const first = {...model,lineLabel:label,goodsIndex:index,sea:seaQuantities(model,model,true),
       air:{...model.air,quantity:iataPackageAmount(model,model,model.air.quantity,model.air.unit)},
       nem:nemForBasis(model,false),amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
-    return [first,...model.packages.map((line,packageIndex) => ({
+    return [...(primary || !extras.length ? [first] : []),...extras.map(({line,packageIndex}) => ({
       ...model, goodsIndex:index, sea:seaQuantities(model,line,true), count:line.count, pack:line.pack, amount:line.perPackage ? total(line.amount,line.count) : line.amount,
       unit:line.roadUnit, nem:nemForBasis(line,false), gross:line.gross, volume:line.volume, marks:line.marks, net:line.net, innerPackages:line.innerPackages,
       bulk:false, together:false, lineLabel:label + " · Emballagelinje " + (packageIndex + 2),
@@ -577,16 +585,16 @@ function innerDescription(item,english = false) {
   return Number(count) + (english ? " " : " × ") + kind + (english ? " of " : " à ") + quantity + " " + unit;
 }
 
-function paintInnerPackages(group,packing) {
+function paintInnerPackages(group,packing,refresh = false) {
   const actions = group.querySelector(".package-actions");
   const existing = actions.querySelector("[data-inner-toggle]");
-  if (!isMultimodalBox(packing)) {
+  if (refresh || !isMultimodalBox(packing)) {
     existing?.remove();
     group.querySelector(".inner-panel")?.remove();
     group.querySelector(".inner-summary")?.remove();
-    return;
+    if (!isMultimodalBox(packing)) return;
   }
-  if (existing) return;
+  if (existing && !refresh) return;
   const fragment = document.querySelector("#inner-packages-template").content.cloneNode(true);
   const toggle = fragment.querySelector("[data-inner-toggle]");
   const panel = fragment.querySelector(".inner-panel");
@@ -736,21 +744,21 @@ function paintRoadRadiation(card,model,row) {
   });
 }
 
-function validateRoadRadiation(row,line,prefix) {
+function validateRoadRadiation(row,line,prefix,report) {
   if (exceptedClass7(row)) return;
   if (!line.radContent.trim() || !line.radActivity.trim() || !["I-WHITE","II-YELLOW","III-YELLOW"].includes(line.category))
-    throw new Error(prefix + "Udfyld radionuklid og form, aktivitet samt kategori under Klasse 7.");
+    report(prefix + "Udfyld radionuklid og form, aktivitet samt kategori under Klasse 7.",".rad-package,.rad-fields");
   if ((line.radNuclide || line.radForm) && [line.radNuclide,line.radForm].filter(Boolean).join(", ") === line.radContent &&
-      (!line.radNuclide || !line.radForm)) throw new Error(prefix + "Angiv både radionuklid og materialets form.");
+      (!line.radNuclide || !line.radForm)) report(prefix + "Angiv både radionuklid og materialets form.",".rad-package,.rad-fields");
   const match = splitActivity(line.radActivity);
   const allowed = fissileClass7(row) ? activityUnits.concat(massUnits) : activityUnits;
   if (match ? !allowed.includes(match[2]) || !(Number(match[1].replace(",",".")) > 0) :
       !/(?:^|[\s;:])(?:[1-9]\d*(?:[.,]\d+)?|0[.,]\d*[1-9]\d*)\s*(?:[kMGTPEmµun]?Bq)\b/.test(line.radActivity))
-    throw new Error(prefix + "Angiv positiv aktivitet med enhed, fx 50 MBq.");
+    report(prefix + "Angiv positiv aktivitet med enhed, fx 50 MBq.","[data-rad-amount]");
   if (line.category !== "I-WHITE" && !/^\d+(?:[.,]\d+)?$/.test(line.ti))
-    throw new Error(prefix + "Angiv transportindeks (TI) for kategori II eller III.");
-  if (needsA2(row) && (!line.radA2.trim() || !Number.isFinite(Number(line.radA2)) || Number(line.radA2) < 0)) throw new Error(prefix + "Angiv forsendelsens samlede aktivitet som multiplum af A₂.");
-  if (fissileClass7(row) && !line.radFissile.trim()) throw new Error(prefix + "Udfyld CSI eller oplysninger om fissil undtagelse.");
+    report(prefix + "Angiv transportindeks (TI) for kategori II eller III.","[data-rad=ti],[data-air=ti],[data-package=ti]");
+  if (needsA2(row) && (!line.radA2.trim() || !Number.isFinite(Number(line.radA2)) || Number(line.radA2) < 0)) report(prefix + "Angiv forsendelsens samlede aktivitet som multiplum af A₂.","[data-rad=radA2]");
+  if (fissileClass7(row) && !line.radFissile.trim()) report(prefix + "Udfyld CSI eller oplysninger om fissil undtagelse.","[data-rad=radFissile],[data-air=radFissile],[data-package=radFissile]");
 }
 
 function roadRadiationText(row,line,lang) {
@@ -795,7 +803,10 @@ function paintPackageControls(card,model) {
     grid.append(quantityLabels[2],grid.querySelector(".package-actions"));
     if (mode === "multimodal") paintSeaQuantities(grid,model,model);
   }
-  const hasNem = !air && row?.cl === "1";
+  const hasNem = air ? /^1(?:\.|$)/.test(iataDetails(model.air).hazard) : row?.cl === "1";
+  const nemField = quantityLabels[2];
+  nemField.hidden = nemField.querySelector("input").disabled = !hasNem;
+  if (air) card.querySelector(".iata-pi").closest("label").before(nemField);
   card.classList.toggle("package-has-nem",hasNem);
   card.querySelector(".package-nem-heading").hidden = !hasNem;
   paintNem(card,model);
@@ -819,12 +830,12 @@ function paintPackageControls(card,model) {
     group.querySelector(".package-air").hidden = !air;
     group.querySelector(".package-pi").hidden = !air;
     paintInnerPackages(group,line);
-    group.querySelector(".package-nem").hidden = air || row?.cl !== "1";
+    group.querySelector(".package-nem").hidden = !hasNem;
     const field = name => group.querySelector(`[data-package="${name}"]`);
     const unit = field("unit");
     const paintLineNem = () => {
-      field("nem").value = nemForBasis(line,line.perPackage);
-      group.querySelector(".package-nem .package-field-label").textContent = nemLabel(line.perPackage);
+      field("nem").value = nemForBasis(line,air || line.perPackage);
+      group.querySelector(".package-nem .package-field-label").textContent = nemLabel(air || line.perPackage);
     };
     if (air) {
       showRadioactiveFields(group,iataRecord(model.air),line);
@@ -887,7 +898,7 @@ function paintPackageControls(card,model) {
         syncSeaAmount(line,line.roadUnit);
         clearIataQuantityOverride(model,line,line.roadUnit);
       }
-      if (key === "nem") line.nemPerPackage = line.perPackage;
+      if (key === "nem") line.nemPerPackage = air || line.perPackage;
       if (key === "count") {
         if (air && line.airAmount && !line.perPackage && positive(line.count)) {
           line.airAmount = storeIataPackageAmount(model,line,line.airAmount,line.unit);
@@ -945,6 +956,12 @@ function paintRows() {
   draft.rows.forEach((model,index) => {
     const card = document.querySelector("#row-template").content.firstElementChild.cloneNode(true);
     cards.set(card,model);
+    if (!products.length) {
+      model.source = model.air.source = "catalog";
+      const choice = card.querySelector(".goods-source");
+      choice.disabled = choice.closest("label").hidden = true;
+      choice.closest(".lookup").classList.add("catalog-only");
+    }
     card.dataset.selectedId = model.id;
     card.dataset.productId = model.productId;
     card.querySelector("h3").textContent = "Godslinje " + (index+1);
@@ -1073,7 +1090,15 @@ function applyRoadSelection(card,model,row,nameIndex,product) {
     model.standardNem = product?.nem || "";
     model.nemFactor = product?.nemFactor || "";
     model.nemManual = false;
-    if (productChanged && product) model.pack = product.packaging;
+    if (productChanged) {
+      model.innerPackages = readInnerPackages(product?.innerPackages);
+      if (product) model.pack = product.packaging;
+      paintInnerPackages(card.querySelector(".primary-package"),model,true);
+      if (row.cl === "7") {
+        Object.assign(model.air,radFields(),product?.radiation);
+        model.air.radContent = [model.air.radNuclide,model.air.radForm].filter(Boolean).join(", ");
+      }
+    }
     for (const field of ["firework","flashpoint","techDa","techEn","amount","net","gross","nem","batteryCategory"]) {
       card.querySelector(`[data-field="${field}"]`).value = model[field];
     }
@@ -1184,7 +1209,7 @@ rowArea.addEventListener("input", event => {
     if (input.dataset.field === "gross") model.standardGross = "";
     if (input.dataset.field === "nem") {
       model.standardNem = "";
-      model.nemPerPackage = model.perPackage;
+      model.nemPerPackage = mode === "iata" || model.perPackage;
       model.nemManual = Boolean(input.value);
       if (!input.value) applyProductWeights(card,model);
     }
@@ -1544,77 +1569,86 @@ function fireworkNotes() {
   });
 }
 
-function validate() {
-  if (!draft.date || !/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) throw new Error("Indtast dato for dokumentet under udsteder.");
-  if (mode === "iata") return validateIata();
+function validatePackageIdentity(count,pack,prefix,report) {
+  if (!Number.isSafeInteger(Number(count)) || !positive(count)) {
+    report(prefix + "Indtast antal kolli.","[data-field=count],[data-package=count]");
+  }
+  if (!pack.trim()) report(prefix + "Vælg eller indtast emballage.","[data-field=pack],[data-package=pack]");
+}
+
+function validate(report) {
+  if (!documentLines().length) report("Vælg gods til mindst én godslinje.",".search");
+  if (!draft.date || !/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) report("Indtast dato for dokumentet under udsteder.","#date");
+  if (mode === "iata") return validateIata(report);
   for (const [index,model] of draft.rows.entries()) {
-    if (model.packages.length && (model.bulk || model.together || draft.rows[index + 1]?.together)) {
-      throw new Error("Godslinje " + (index + 1) + " · Fjern valget for tank, bulk eller sammenpakning for at bruge flere emballagelinjer.");
+    if (model.packages.some(line => hasPackingInput(line,line)) && (model.bulk || model.together || draft.rows[index + 1]?.together)) {
+      report("Godslinje " + (index + 1) + " · Fjern valget for tank, bulk eller sammenpakning for at bruge flere emballagelinjer.",".package-table");
     }
   }
   for (const model of documentLines()) {
     const prefix = model.lineLabel + " · ";
     const row = documentRow(model.id);
-    if (!row?.names[model.name]) throw new Error(prefix + (row?.note || "Vælg en post fra stoflisten for denne transportform."));
+    if (!row?.names[model.name]) {
+      report(prefix + (row?.note || "Vælg en post fra stoflisten for denne transportform."),".search");
+      continue;
+    }
     if (mode === "multimodal" && row.un === "1327" && model.hayCondition !== "regulated") {
       const condition = model.hayCondition;
       const message = condition === "refused" ? "Løst, vådt, fugtigt eller olieforurenet gods afvises." :
         condition === "exempt" && model.name === 0 ? "Ved SP 954 skal afsenderens attest følge godsoplysningerne efter 5.4.4.2." :
         "Angiv godsets tilstand for UN 1327.";
-      throw new Error(prefix + message);
+      report(prefix + message,"[data-field=hayCondition]");
     }
     if (model.battery376 && (mode === "adr" || draft.carriageClause) && !["0","2"].includes(model.batteryCategory)) {
-      throw new Error(prefix + "Angiv transportkategori efter vurdering af det beskadigede eller defekte batteri.");
+      report(prefix + "Angiv transportkategori efter vurdering af det beskadigede eller defekte batteri.","[data-field=batteryCategory]");
     }
     const {tank,bulk} = transportOptions(row);
     if (mode === "adr" && model.bulk && model.empty && tank && bulk && !["tank","bulk"].includes(model.emptyTransport)) {
-      throw new Error(prefix + "Vælg tankvogn eller bulktransport.");
+      report(prefix + "Vælg tankvogn eller bulktransport.","[data-field=emptyTransport]");
     }
     if (model.bulk && !tank && !bulk) {
-      throw new Error(prefix + "Den valgte tabelpost angiver ingen tank- eller bulktransport.");
+      report(prefix + "Den valgte tabelpost angiver ingen tank- eller bulktransport.","[data-field=bulk]");
     }
-    if (!model.together && !model.bulk && (!Number.isInteger(Number(model.count)) || Number(model.count) < 1 || !model.pack.trim())) {
-      throw new Error(prefix + "Indtast antal kolli og emballage.");
-    }
+    if (!model.together && !model.bulk) validatePackageIdentity(model.count,model.pack,prefix,report);
     if (boxContents(model).some(item => !innerDescription(item))) {
-      throw new Error(prefix + "Udfyld antal, emballagetype, mængde og enhed for hver indvendig emballage.");
+      report(prefix + "Udfyld antal, emballagetype, mængde og enhed for hver indvendig emballage.",".inner-panel,[data-inner-toggle]");
     }
     if (mode === "multimodal" && Object.values(model.sea).some(value => Number(value) < 0)) {
-      throw new Error(prefix + "Mængde og vægt må ikke være negative.");
+      report(prefix + "Mængde og vægt må ikke være negative.","[data-sea]");
     }
     if (mode === "adr" && model.unit === "L" && positive(model.amount) && !allowsAdrLitres(draft.rows[model.goodsIndex])) {
-      throw new Error(prefix + "Angiv mængden i kg for den valgte stofpost.");
+      report(prefix + "Angiv mængden i kg for den valgte stofpost.","[data-field=unit],[data-package=unit]");
     }
     const quantities = mode === "multimodal" ? [model.sea.litres,model.sea.net] : [model.amount];
-    if (!model.empty && row.cl !== "7" && row.un !== "3509" && !quantities.some(positive)) throw new Error(prefix + "Indtast en positiv mængde.");
-    if (row.cl === "1" && !model.empty && Number(model.nem)<=0) throw new Error(prefix + "Indtast NEM i kg.");
+    if (!model.empty && row.cl !== "7" && row.un !== "3509" && !quantities.some(positive)) report(prefix + "Indtast en positiv mængde.","[data-field=amount],[data-package=amount],[data-sea=net],[data-sea=litres]");
+    if (row.cl === "1" && !model.empty && Number(model.nem)<=0) report(prefix + "Indtast NEM i kg.","[data-field=nem],[data-package=nem]");
     const {net,gross} = mode === "multimodal" ? model.sea : model;
     if (net && gross && Number(gross) < Number(net)) {
-      throw new Error(prefix + "Bruttovægten må ikke være mindre end nettovægten.");
+      report(prefix + "Bruttovægten må ikke være mindre end nettovægten.","[data-field=gross],[data-sea=gross]");
     }
     if (row.cl === "1" && net && Number(model.nem) > Number(net)) {
-      throw new Error(prefix + "NEM må ikke være højere end nettovægten.");
+      report(prefix + "NEM må ikke være højere end nettovægten.","[data-field=nem],[data-package=nem]");
     }
     if (row.c["5"]?.startsWith("Se ") && !/^\d(?:\.\d)?(?: \(\d(?:\.\d)?(?:, \d(?:\.\d)?)*\))?$/.test(model.hazards.trim())) {
-      throw new Error(prefix + "Indtast hovedfare og eventuelle sekundærfarer, fx 3 (8).");
+      report(prefix + "Indtast hovedfare og eventuelle sekundærfarer, fx 3 (8).","[data-field=hazards]");
     }
     if (row.un === "0478" && !pyrotechnicNames.has(model.techDa)) {
-      throw new Error(prefix + "Vælg en teknisk betegnelse i menuen.");
+      report(prefix + "Vælg en teknisk betegnelse i menuen.",".pyrotechnic-name");
     }
     if ((special(row,274) || special(row,318)) && (!model.techDa.trim() || !model.techEn.trim())) {
-      throw new Error(prefix + (special(row,274) ? "Indtast teknisk betegnelse på dansk og engelsk." :
-        "Udfyld oplysningerne om smitstoffet på dansk og engelsk efter SP 318."));
+      report(prefix + (special(row,274) ? "Indtast teknisk betegnelse på dansk og engelsk." :
+        "Udfyld oplysningerne om smitstoffet på dansk og engelsk efter SP 318."),"[data-field=techDa],[data-field=techEn]");
     }
     if (fireworks(row) && !/^[A-Z]{1,3}\/\S.+$/i.test(model.firework.trim())) {
-      throw new Error(prefix + "Indtast fyrværkerireferencen med landekode, fx DK/…");
+      report(prefix + "Indtast fyrværkerireferencen med landekode, fx DK/…","[data-field=firework]");
     }
-    if (model.lq && !allowsLq(row)) throw new Error(prefix + "ADR tabel A angiver ingen tilladt begrænset mængde.");
-    if (model.lq && model.bulk) throw new Error(prefix + "Begrænset mængde kan ikke vælges sammen med tank- eller bulktransport.");
+    if (model.lq && !allowsLq(row)) report(prefix + "ADR tabel A angiver ingen tilladt begrænset mængde.","[data-field=lq]");
+    if (model.lq && model.bulk) report(prefix + "Begrænset mængde kan ikke vælges sammen med tank- eller bulktransport.","[data-field=lq]");
     if (row.un === "3509" && !/^(?:3|4\.1|5\.1|6\.1|8|9)(?:\s*,\s*(?:3|4\.1|5\.1|6\.1|8|9))*$/.test(model.residue.trim())) {
-      throw new Error(prefix + "Angiv resternes klasser og sekundærfarer i feltet til UN 3509.");
+      report(prefix + "Angiv resternes klasser og sekundærfarer i feltet til UN 3509.","[data-field=residue]");
     }
-    if (row.cl === "7" && model.empty) throw new Error(prefix + "Brug den relevante klasse 7-post for tomt udstyr eller undtagelseskolli.");
-    if (row.cl === "7") validateRoadRadiation(row,model.air,prefix);
+    if (row.cl === "7" && model.empty) report(prefix + "Brug den relevante klasse 7-post for tomt udstyr eller undtagelseskolli.","[data-field=empty]");
+    if (row.cl === "7") validateRoadRadiation(row,model.air,prefix,report);
   }
 
 }
@@ -1784,11 +1818,50 @@ function makeMultimodalPdf() {
   return documentPages;
 }
 
+function showInvalidFields(error,focus) {
+  if (!error.selector) return;
+  const line = /^Godslinje (\d+)(?: · Emballagelinje (\d+))?/.exec(error.message);
+  const card = line && rowArea.children[Number(line[1]) - 1];
+  const index = Number(line?.[2] || 1) - 1;
+  const scope = card || document;
+  const packageGroup = card?.querySelectorAll(".package-line")[index];
+  const airGroup = index ? card?.querySelectorAll(".iata-packing-details > .package-air")[index - 1] : card?.querySelector(".iata-row-details");
+  const radGroup = card?.querySelectorAll(".rad-package")[index];
+  const fields = [...scope.querySelectorAll(error.selector)].filter(node => {
+    const group = node.closest(".package-line,.package-air,.rad-package,.iata-row-details");
+    return !group || group === packageGroup || group === airGroup || group === radGroup ||
+      (!index && group.classList.contains("iata-row-details"));
+  });
+  const targets = fields.filter(node => !node.closest("[hidden]"));
+  if (!targets.length && card) targets.push(packageGroup || card);
+  for (const target of targets) {
+    for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+      if (parent.tagName === "DETAILS") parent.open = true;
+    }
+  }
+  const visible = targets.filter(node => node.getClientRects().length);
+  for (const node of visible) node.setAttribute("aria-invalid","true");
+  if (focus) {
+    visible[0]?.scrollIntoView({block:"center"});
+    visible[0]?.focus({preventScroll:true});
+  }
+}
+
+function clearInvalidFields() {
+  for (const node of document.querySelectorAll('[aria-invalid="true"]')) node.removeAttribute("aria-invalid");
+}
+document.addEventListener("input",event => event.target.closest('[aria-invalid="true"]')?.removeAttribute("aria-invalid"));
 const pdfButton = document.querySelector("#pdf");
 pdfButton.addEventListener("click", () => {
   status("");
   try {
-    validate();
+    clearInvalidFields();
+    const errors = [];
+    validate((message,selector) => errors.push({message,selector}));
+    if (errors.length) {
+      errors.forEach((error,index) => showInvalidFields(error,index === 0));
+      throw new Error(errors[0].message);
+    }
     pdfButton.disabled = true;
     post("actions",{canAdd:lineCount() < maxLines,canPreview:false});
     status("Klargør PDF…");
