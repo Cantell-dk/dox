@@ -212,11 +212,11 @@ function shell(content, editor = false) {
 }
 
 function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
-  const numbered = onDownload && name === null;
   openModal("Gennemse transportdokument", `
     <div class="modal-actions preview-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
-    ${numbered ? '<button type="button" class="button" id="save-numbered-pdf">Download og gem</button>' :
-      `<a class="button" download="${clean(name)}">${onDownload ? "Download og gem" : "Download kopi"}</a>`}</div>
+    ${onDownload ? '<button type="button" class="button" id="save-preview">Download og gem</button>' :
+      `<a class="button" download="${clean(name)}">Download kopi</a>`}</div>
+    ${onDownload ? '<p role="status" id="preview-save-status" hidden></p>' : ""}
     ${pages.length ? '<div class="pdf-preview-pages" aria-label="Forhåndsvisning af PDF"></div>' :
       '<iframe title="Forhåndsvisning af PDF"></iframe>'}`, true);
   displayUrl = URL.createObjectURL(blob);
@@ -231,13 +231,16 @@ function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
     });
   } else modal.querySelector("iframe").src = previewUrl || displayUrl;
   modal.querySelector("#open-pdf").href = previewUrl || displayUrl;
-  if (numbered) {
-    const button = modal.querySelector("#save-numbered-pdf");
+  if (onDownload) {
+    const button = modal.querySelector("#save-preview");
+    const status = modal.querySelector("#preview-save-status");
     button.addEventListener("click", async () => {
       button.disabled = true;
       try {
+        status.hidden = false;
+        status.textContent = "Gemmer dokumentet…";
         const savedName = await onDownload();
-        if (!savedName) return;
+        status.textContent = "Gemt i dokumenthistorikken.";
         const link = document.createElement("a");
         link.download = savedName;
         link.href = URL.createObjectURL(blob);
@@ -245,6 +248,8 @@ function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      } catch (error) {
+        status.textContent = "Dokumentet kunne ikke gemmes. " + error.message;
       } finally {
         button.disabled = false;
       }
@@ -253,7 +258,6 @@ function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
   }
   const download = modal.querySelector("[download]");
   download.href = displayUrl;
-  if (onDownload) download.addEventListener("click", onDownload);
 }
 
 function readDataUrl(blob, errorMessage) {
@@ -441,8 +445,9 @@ function documentHistory(adminUserId, member) {
         return `<tr><td>${clean(title)}</td><td>${clean(doc.reference || "—")}</td><td>${mode}</td>
           <td>${date.format(doc.created * 1000)}</td><td>${clean(doc.issuer || "—")}</td><td><div class="history-actions">
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
-          ${adminView || (member && member.received !== "write") ? "" : `<a class="button secondary small" href="/dokument?history=${id}${member ? "&amp;owner="+member.id : ""}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn</a>`}
-          ${adminView || member ? "" : `<button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
+          ${adminView || (member && member.received !== "write") ? "" : `<a class="button secondary small" href="/dokument?history=${id}${member ? "&amp;owner="+member.id : ""}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn og ret</a>`}
+          ${adminView || member ? "" : `<button type="button" class="button secondary small" data-copy="${id}">Opret tilsvarende</button>
+          <button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
           </div></td></tr>`;
       }).join("");
       panel.querySelector(".table-wrap").hidden = !documents.length;
@@ -456,12 +461,17 @@ function documentHistory(adminUserId, member) {
   previous.addEventListener("click", () => {page--; load();});
   next.addEventListener("click", () => {page++; load();});
   list.addEventListener("click", async event => {
-    const button = event.target.closest("button[data-pdf],button[data-delete]");
-    const doc = documents.find(entry => entry.id === (button?.dataset.pdf || button?.dataset.delete));
+    const button = event.target.closest("button[data-pdf],button[data-copy],button[data-delete]");
+    const doc = documents.find(entry => entry.id === (button?.dataset.pdf || button?.dataset.copy || button?.dataset.delete));
     if (!doc) return;
     if (button.dataset.delete && !confirm(`Vil du slette ${doc.name} fra historikken?`)) return;
     button.disabled = true;
     try {
+      if (button.dataset.copy) {
+        const {id,mode} = await api("/api/documents/copy",{id:doc.id});
+        location.assign("/dokument?" + new URLSearchParams({copy:id,version:mode}));
+        return;
+      }
       if (button.dataset.delete) {
         await api("/api/documents/delete", {id:doc.id});
         await load();
@@ -475,6 +485,7 @@ function documentHistory(adminUserId, member) {
     } catch (error) { notify(error.message); }
     finally {button.disabled = false;}
   });
+  addEventListener("pageshow",event => { if (event.persisted && panel.isConnected) load(); });
   load();
 }
 
@@ -504,7 +515,7 @@ function home() {
 }
 
 function editor() {
-  const historyId = query.get("history");
+  let historyId = query.get("history"), copyId = query.get("copy");
   const owner = query.has("owner") ? Number(query.get("owner")) : null;
   let revision, historySave, productTimer;
   let mode = ["multimodal","iata"].includes(query.get("version")) ? query.get("version") : "adr";
@@ -589,7 +600,7 @@ function editor() {
     pending = [];
     if (!batch.length) return;
     status.textContent = "Gemmer kladde…";
-    request = api("/api/draft", {slot:"adr", changes:batch, historyId, owner, revision});
+    request = api("/api/draft", {slot:"adr", changes:batch, historyId, copyId, owner, revision});
     try {
       await request;
       status.textContent = "Kladde gemt på din konto";
@@ -620,6 +631,7 @@ function editor() {
     }, 12000);
     const params = new URLSearchParams({mode});
     if (historyId) params.set("history",historyId);
+    if (copyId) params.set("copy",copyId);
     if (owner !== null) params.set("owner",owner);
     for (const key of ["pick","pickProduct","pickAir"]) {
       if (withSelection && query.has(key)) params.set(key,query.get(key));
@@ -715,13 +727,21 @@ function editor() {
       page instanceof Blob && page.type === "image/jpeg") : [];
     previewPdf(message.blob, job.name, undefined, () => {
       const queued = (historySave || Promise.resolve()).then(async () => {
+        if (copyId) await persist();
         if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
-        const result = await api("/api/documents", {id:owner ? historyId : job.transportId,historyId,owner,revision,generationId:job.id,name:job.name,mode:job.mode,
+        const result = await api("/api/documents", {id:historyId || copyId || job.transportId,historyId,copyId,owner,revision,generationId:job.id,name:job.name,mode:job.mode,
           snapshot:job.snapshot,pdf:await readPdf(message.blob)});
-        if (historyId && (owner || job.transportId === historyId)) revision = result.revision;
+        if (copyId) {
+          historyId = copyId;
+          copyId = null;
+          query.delete("copy");
+          query.set("history",historyId);
+          history.replaceState(null,"",location.pathname + "?" + query);
+        }
+        if (historyId) revision = result.revision;
         notify("Transportdokumentet er gemt i historikken.");
         return result.name;
-      }).catch(error => notify("Historikken kunne ikke gemmes. " + error.message))
+      })
         .finally(() => {if (historySave === queued) historySave = undefined;});
       historySave = queued;
       return queued;
