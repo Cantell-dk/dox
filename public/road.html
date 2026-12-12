@@ -267,10 +267,10 @@
   </template>
   <template id="inner-line-template">
     <div class="inner-line">
-      <label>Antal<input data-inner="count" type="number" min="1" step="1" inputmode="numeric" placeholder="12"></label>
-      <label>Emballagetype<select data-inner="type"><option value="">Vælg type</option></select></label>
-      <label>Mængde pr. stk.<input data-inner="amount" type="number" min="0" step="any" inputmode="decimal" placeholder="300"></label>
-      <label>Enhed<select data-inner="unit"><option>mL</option><option>L</option><option>g</option><option>kg</option></select></label>
+      <label><span class="inner-heading">Antal</span><input data-inner="count" type="number" min="1" step="1" inputmode="numeric" placeholder="fx 12"></label>
+      <label><span class="inner-heading">Emballagetype</span><select data-inner="type"><option value="">Vælg type</option></select></label>
+      <label><span class="inner-heading">Mængde pr. stk.</span><input data-inner="amount" type="number" min="0" step="any" inputmode="decimal" placeholder="fx 300"></label>
+      <label><span class="inner-heading">Enhed</span><select data-inner="unit"><option>mL</option><option>L</option><option>g</option><option>kg</option></select></label>
       <button type="button" class="package-icon" data-remove-inner aria-label="Fjern indvendig emballage" title="Fjern indvendig emballage">×</button>
       <label class="inner-custom" hidden>Emballagetype på engelsk<input data-inner="custom" lang="en" maxlength="70"></label>
     </div>
