@@ -130,6 +130,7 @@ def init_db():
             PRIMARY KEY(user_id, id)
         )
         """
+        create_view = "CREATE OR REPLACE VIEW" if db.postgres else "CREATE VIEW IF NOT EXISTS"
         schema = f"""
         CREATE TABLE IF NOT EXISTS users (
             id {user_id_type}, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
@@ -147,6 +148,22 @@ def init_db():
             owner_id INTEGER NOT NULL REFERENCES users(id), member_id INTEGER NOT NULL REFERENCES users(id),
             access TEXT NOT NULL CHECK(access IN ('read','write')), PRIMARY KEY(owner_id,member_id)
         );
+        CREATE TABLE IF NOT EXISTS team_denials (
+            owner_id INTEGER NOT NULL REFERENCES users(id), member_id INTEGER NOT NULL REFERENCES users(id),
+            PRIMARY KEY(owner_id,member_id)
+        );
+        CREATE TABLE IF NOT EXISTS official_cantell_team (
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), team_id INTEGER NOT NULL REFERENCES teams(owner_id)
+        );
+        {create_view} effective_team_grants AS
+            SELECT owner_id, member_id, access FROM team_grants
+            UNION ALL
+            SELECT o.user_id, m.user_id, 'write' FROM team_members o
+            JOIN official_cantell_team official ON official.team_id=o.team_id
+            JOIN team_members m ON m.team_id=o.team_id AND m.user_id<>o.user_id
+            JOIN users u ON u.id=m.user_id AND u.role='admin' AND u.active=1
+            WHERE NOT EXISTS (SELECT 1 FROM team_grants g WHERE g.owner_id=o.user_id AND g.member_id=m.user_id)
+              AND NOT EXISTS (SELECT 1 FROM team_denials d WHERE d.owner_id=o.user_id AND d.member_id=m.user_id);
         CREATE TABLE IF NOT EXISTS police_users (
             user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
         );
@@ -208,6 +225,12 @@ def init_db():
                            "FROM documents_previous")
                 db.execute("DROP TABLE documents_previous")
                 db.execute("CREATE INDEX documents_user_created ON documents(user_id, created DESC, id)")
+
+        db.execute("""CREATE TABLE IF NOT EXISTS team_hidden_documents (
+            user_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(user_id,id),
+            FOREIGN KEY(user_id,id) REFERENCES documents(user_id,id) ON DELETE CASCADE
+        )""")
+        sync_cantell_administrators(db)
 
 
 def encode_password(value):
@@ -527,6 +550,23 @@ def has_team(db, actor):
     return bool(db.execute("SELECT 1 FROM team_members WHERE user_id=?", (actor,)).fetchone())
 
 
+def sync_cantell_administrators(db):
+    official = db.execute("SELECT team_id FROM official_cantell_team").fetchone()
+    if official:
+        team_id = official["team_id"]
+    else:
+        founder = db.execute("SELECT id FROM users WHERE email='mh@cantell.dk' AND role='admin' AND active=1").fetchone()
+        if not founder:
+            return
+        team_id = founder["id"]
+        db.execute("INSERT INTO teams(owner_id,name,invite) VALUES(?,?,?) ON CONFLICT(owner_id) DO NOTHING",
+                   (team_id,"Cantell",secrets.token_urlsafe(24)))
+        db.execute("INSERT INTO official_cantell_team(singleton,team_id) VALUES(1,?)", (team_id,))
+    db.execute("INSERT INTO team_members(user_id,team_id) SELECT id,? FROM users WHERE role='admin' AND active=1 "
+               "ON CONFLICT(user_id) DO UPDATE SET team_id=excluded.team_id WHERE team_members.team_id<>excluded.team_id",
+               (team_id,))
+
+
 def team_details(db, actor):
     team = db.execute("SELECT t.* FROM teams t JOIN team_members m ON m.team_id=t.owner_id WHERE m.user_id=?",
                       (actor,)).fetchone()
@@ -534,22 +574,25 @@ def team_details(db, actor):
         return {"team": None}
     members = db.execute(
         "SELECT u.id,u.name,u.email,g.access AS granted,r.access AS received FROM team_members m "
-        "JOIN users u ON u.id=m.user_id LEFT JOIN team_grants g ON g.owner_id=? AND g.member_id=u.id "
-        "LEFT JOIN team_grants r ON r.owner_id=u.id AND r.member_id=? WHERE m.team_id=? AND u.active=1 "
+        "JOIN users u ON u.id=m.user_id LEFT JOIN effective_team_grants g ON g.owner_id=? AND g.member_id=u.id "
+        "LEFT JOIN effective_team_grants r ON r.owner_id=u.id AND r.member_id=? WHERE m.team_id=? AND u.active=1 "
         "ORDER BY u.name,u.email", (actor,actor,team["owner_id"])).fetchall()
     return {"team": {"name": team["name"], "key": team["invite"] if team["owner_id"] == actor else None,
                      "members": [dict(m) for m in members]}}
 
 
 SHARED_DOCUMENT_OWNERS = (
-    "SELECT g.owner_id, g.access FROM team_grants g "
+    "SELECT g.owner_id, g.access FROM effective_team_grants g "
     "JOIN team_members a ON a.user_id=g.owner_id "
     "JOIN team_members b ON b.user_id=g.member_id AND b.team_id=a.team_id "
     "JOIN users u ON u.id=a.user_id AND u.active=1 WHERE g.member_id=?"
 )
 
 
-def team_access(db, owner, member):
+def team_access(db, owner, member, document_id=None):
+    if document_id is not None and (not isinstance(document_id,str) or db.execute(
+            "SELECT 1 FROM team_hidden_documents WHERE user_id=? AND id=?", (owner,document_id)).fetchone()):
+        return None
     row = db.execute(SHARED_DOCUMENT_OWNERS + " AND g.owner_id=?", (member,owner)).fetchone()
     return row and row["access"]
 
@@ -581,8 +624,10 @@ def manage_team(db, actor, data):
                                (member,membership["team_id"])).fetchone()):
             raise ValueError("Ugyldigt medlem eller adgangsniveau.")
         if access == "none":
+            db.execute("INSERT INTO team_denials VALUES(?,?) ON CONFLICT DO NOTHING", (actor,member))
             db.execute("DELETE FROM team_grants WHERE owner_id=? AND member_id=?", (actor,member))
         else:
+            db.execute("DELETE FROM team_denials WHERE owner_id=? AND member_id=?", (actor,member))
             db.execute("INSERT INTO team_grants(owner_id,member_id,access) VALUES(?,?,?) "
                        "ON CONFLICT(owner_id,member_id) DO UPDATE SET access=excluded.access", (actor,member,access))
     else:
@@ -761,11 +806,11 @@ class Handler(BaseHTTPRequestHandler):
             shared = re.fullmatch(r"/api/team/([1-9][0-9]{0,9})/documents(?:/([a-f0-9]{32})/pdf)?",path)
             if shared:
                 owner = int(shared[1])
-                if not team_access(db,owner,user["id"]):
+                if not team_access(db,owner,user["id"],shared[2]):
                     return self.json(403, {"error":"Du har ikke adgang til disse dokumenter."})
                 if shared[2]:
                     return self.document_pdf(db,owner,shared[2])
-                return self.document_history(db,owner,parsed.query)
+                return self.document_history(db,owner,parsed.query,team_view=True)
             if path == "/api/settings":
                 return self.json(200, self.read_draft(db, user["id"], USER_DEFAULT_SLOT))
             if path == "/api/products":
@@ -812,7 +857,7 @@ class Handler(BaseHTTPRequestHandler):
                     owner = parse_qs(parsed.query).get("owner", [None])[0]
                     revision = None
                     if owner is not None and (not history_id or not re.fullmatch(r"[1-9][0-9]{0,9}",owner)
-                            or team_access(db,int(owner),user["id"]) != "write"):
+                            or team_access(db,int(owner),user["id"],history_id) != "write"):
                         return self.json(403, {"error":"Du har ikke skriveadgang til dokumentet."})
                     copy_id = parse_qs(parsed.query).get("copy", [""])[0]
                     if copy_id:
@@ -897,7 +942,7 @@ class Handler(BaseHTTPRequestHandler):
             if shared:
                 owner = data["owner"]
                 if (path not in ("/api/documents","/api/draft") or type(owner) is not int or
-                        team_access(db,owner,user["id"]) != "write" or not history_id):
+                        team_access(db,owner,user["id"],history_id) != "write" or not history_id):
                     return self.json(403, {"error":"Du har ikke skriveadgang til dokumentet."})
             if history_id and path in ("/api/documents","/api/draft"):
                 snapshot = self.document_snapshot(db,owner,history_id)
@@ -925,7 +970,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/documents/copy":
                 source_owner = data.get("sourceOwner",user["id"])
                 if type(source_owner) is not int or (source_owner != user["id"] and
-                        not team_access(db,source_owner,user["id"])):
+                        not team_access(db,source_owner,user["id"],data.get("id"))):
                     return self.json(403, {"error":"Du har ikke adgang til dokumentet."})
                 snapshot = self.document_snapshot(db,source_owner,data.get("id"))
                 if snapshot is None:
@@ -952,6 +997,8 @@ class Handler(BaseHTTPRequestHandler):
                 if shared and data["id"] != history_id:
                     raise ValueError("Ugyldigt dokument.")
                 result["name"] = self.save_document(db, owner, data)
+                if not shared and data.get("hideFromTeam") is True:
+                    db.execute("INSERT INTO team_hidden_documents VALUES(?,?) ON CONFLICT DO NOTHING",(owner,data["id"]))
                 result["revision"] = token_hash(data["snapshot"])
                 if shared:
                     db.execute("DELETE FROM drafts WHERE user_id=? AND slot=?",
@@ -960,6 +1007,16 @@ class Handler(BaseHTTPRequestHandler):
                     self.record_generation(db, user["id"], data["generationId"])
             elif path == "/api/documents/generations":
                 self.record_generation(db, user["id"], data.get("id"))
+            elif path == "/api/documents/visibility":
+                document_id = data.get("id")
+                if not isinstance(document_id,str) or type(data.get("hidden")) is not bool:
+                    raise ValueError("Ugyldig dokumentindstilling.")
+                if not db.execute("SELECT 1 FROM documents WHERE user_id=? AND id=?", (owner,document_id)).fetchone():
+                    return self.json(404, {"error":"Dokumentet blev ikke fundet."})
+                if data["hidden"]:
+                    db.execute("INSERT INTO team_hidden_documents VALUES(?,?) ON CONFLICT DO NOTHING",(owner,document_id))
+                else:
+                    db.execute("DELETE FROM team_hidden_documents WHERE user_id=? AND id=?",(owner,document_id))
             elif path == "/api/documents/delete":
                 self.delete_document(db, user["id"], data.get("id"))
             elif path == "/api/products":
@@ -1088,7 +1145,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(404, {"error": "Dokumentet blev ikke fundet."})
         return self.respond(200, bytes(row["pdf"]), "application/pdf", PDF_FILE_CSP)
 
-    def document_history(self, db, user_id, query, admin=False, overview=False):
+    def document_history(self, db, user_id, query, admin=False, overview=False, team_view=False):
         raw_page = parse_qs(query).get("page", ["1"])[0]
         if not re.fullmatch(r"[1-9][0-9]{0,5}", raw_page):
             return self.json(400, {"error": "Ugyldigt sidenummer."})
@@ -1102,6 +1159,12 @@ class Handler(BaseHTTPRequestHandler):
                        " UNION ALL SELECT id,'owner' FROM users WHERE id=?) owners ON owners.owner_id=d.user_id")
             owner_fields = "owners.owner_id, owners.access, "
             params = (user_id,user_id)
+        hidden = "EXISTS (SELECT 1 FROM team_hidden_documents h WHERE h.user_id=d.user_id AND h.id=d.id)"
+        if team_view:
+            sources += " AND NOT " + hidden
+        if overview:
+            sources += " WHERE owners.access='owner' OR NOT " + hidden
+            owner_fields += hidden + " AS hidden, "
         rows = db.execute(
             f"SELECT {owner_fields}d.id, d.name, d.mode, d.created, {snapshot} ->> 'sender' AS sender, "
             f"{snapshot} ->> 'recipient' AS recipient, {snapshot} ->> 'issuerName' AS issuer, "
@@ -1379,6 +1442,8 @@ class Handler(BaseHTTPRequestHandler):
         if created is None:
             raise ValueError("E-mailadressen er allerede i brug.")
         Handler.set_police_profile(db, created["id"], police)
+        if role == "admin":
+            sync_cantell_administrators(db)
 
     @staticmethod
     def manage_user(db, actor, data):
@@ -1405,11 +1470,15 @@ class Handler(BaseHTTPRequestHandler):
             if role not in ("admin", "user"):
                 raise ValueError("Vælg en gyldig rolle.")
             db.execute("UPDATE users SET role=? WHERE id=?", (role, target_id))
+            if role == "admin":
+                sync_cantell_administrators(db)
             return
         if target_id == actor["id"]:
             raise ValueError("Brug Min konto til at ændre din egen adgangskode.")
         if action == "active" and type(data.get("active")) is bool:
             db.execute("UPDATE users SET active=? WHERE id=?", (int(data["active"]), target_id))
+            if data["active"] and target["role"] == "admin":
+                sync_cantell_administrators(db)
         elif action == "reset":
             db.execute("UPDATE users SET password=? WHERE id=?",
                        (encode_password(validate_password(data.get("password"))), target_id))
@@ -1440,6 +1509,7 @@ def main():
                     raise ValueError("Første administrator er allerede oprettet.")
                 db.execute("INSERT INTO users (email,name,password,role) VALUES (?,?,?,'admin')",
                            (email, clean_name(args.name), encode_password(password)))
+                sync_cantell_administrators(db)
         except ValueError as error:
             parser.error(str(error))
         print("Administratorkonto oprettet.")
