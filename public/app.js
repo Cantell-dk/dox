@@ -412,6 +412,7 @@ async function teamPage() {
 
 function documentHistory(adminUserId, member) {
   const adminView = adminUserId !== undefined;
+  const overview = !adminView && !member;
   const endpoint = adminView ? `/api/admin/users/${encodeURIComponent(adminUserId)}/documents` : member ? `/api/team/${member.id}/documents` : "/api/documents";
   const panel = document.querySelector("#documents");
   const list = panel.querySelector("tbody");
@@ -425,7 +426,7 @@ function documentHistory(adminUserId, member) {
     previous.disabled = true;
     next.disabled = true;
     try {
-      const result = await api(endpoint + "?page=" + page);
+      const result = await api(endpoint + "?page=" + page + (overview ? "&scope=team" : ""));
       documents = result.documents;
       if (!documents.length && page > 1) {page--; return load();}
       if (adminView) {
@@ -437,22 +438,24 @@ function documentHistory(adminUserId, member) {
         document.querySelector("#usage-saved").textContent = format.format(saved);
         document.querySelector("#usage-summary").hidden = false;
       }
-      list.innerHTML = documents.map(doc => {
+      list.innerHTML = documents.map((doc,index) => {
+        const sharedOwner = member?.id || (doc.access && doc.access !== "owner" ? doc.owner_id : null);
+        const access = member?.received || doc.access;
         const mode = {adr:"ADR",multimodal:"Multimodal",iata:"IATA"}[doc.mode];
         const id = encodeURIComponent(doc.id);
         const parties = [doc.sender,doc.recipient].map(address => String(address || "").trim().split(/\r?\n/,1)[0].trim()).filter(Boolean);
         const title = parties.join(" - ") || doc.name.replace(/\.pdf$/i,"").replace(/(?:^| - )\d{4}-\d{2}-\d{2} - (?:ADR|Multimodal|IATA)$/i,"") || "Transportdokument";
-        return `<tr><td>${clean(title)}</td><td>${clean(doc.reference || "—")}</td><td>${mode}</td>
+        return `<tr data-row="${index}"><td>${clean(title)}${overview ? `<br><small class="muted">Ejer · ${clean(doc.owner_name)}</small>` : ""}</td><td>${clean(doc.reference || "—")}</td><td>${mode}</td>
           <td>${date.format(doc.created * 1000)}</td><td>${clean(doc.issuer || "—")}</td><td><div class="history-actions">
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
-          ${adminView || (member && member.received !== "write") ? "" : `<a class="button secondary small" href="/dokument?history=${id}${member ? "&amp;owner="+member.id : ""}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn og ret</a>`}
-          ${adminView || member ? "" : `<button type="button" class="button secondary small" data-copy="${id}">Opret tilsvarende</button>
+          ${adminView || (sharedOwner && access !== "write") ? "" : `<a class="button secondary small" href="/dokument?history=${id}${sharedOwner ? "&amp;owner="+sharedOwner : ""}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn og ret</a>`}
+          ${adminView || sharedOwner ? "" : `<button type="button" class="button secondary small" data-copy="${id}">Opret tilsvarende</button>
           <button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
           </div></td></tr>`;
       }).join("");
       panel.querySelector(".table-wrap").hidden = !documents.length;
       status.textContent = documents.length ? "Side " + page :
-        (adminView || member ? "Brugeren har ingen gemte transportdokumenter." : "Du har endnu ikke gemt nogen transportdokumenter.");
+        (adminView || member ? "Brugeren har ingen gemte transportdokumenter." : "Ingen gemte dokumenter at vise.");
       next.disabled = !result.more;
     } catch (error) {
       status.textContent = error.message;
@@ -462,7 +465,8 @@ function documentHistory(adminUserId, member) {
   next.addEventListener("click", () => {page++; load();});
   list.addEventListener("click", async event => {
     const button = event.target.closest("button[data-pdf],button[data-copy],button[data-delete]");
-    const doc = documents.find(entry => entry.id === (button?.dataset.pdf || button?.dataset.copy || button?.dataset.delete));
+    if (!button) return;
+    const doc = documents[Number(button.closest("tr").dataset.row)];
     if (!doc) return;
     if (button.dataset.delete && !confirm(`Vil du slette ${doc.name} fra historikken?`)) return;
     button.disabled = true;
@@ -478,7 +482,8 @@ function documentHistory(adminUserId, member) {
         notify("Dokumentet er slettet fra historikken.");
         return;
       }
-      const url = endpoint + "/" + encodeURIComponent(doc.id) + "/pdf";
+      const pdfBase = overview && doc.access !== "owner" ? `/api/team/${doc.owner_id}/documents` : endpoint;
+      const url = pdfBase + "/" + encodeURIComponent(doc.id) + "/pdf";
       const response = await fetch(url);
       if (!response.ok) throw new Error("PDF’en kunne ikke åbnes.");
       previewPdf(await response.blob(), doc.name, url);

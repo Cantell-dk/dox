@@ -541,11 +541,16 @@ def team_details(db, actor):
                      "members": [dict(m) for m in members]}}
 
 
+SHARED_DOCUMENT_OWNERS = (
+    "SELECT g.owner_id, u.name AS owner_name, g.access FROM team_grants g "
+    "JOIN team_members a ON a.user_id=g.owner_id "
+    "JOIN team_members b ON b.user_id=g.member_id AND b.team_id=a.team_id "
+    "JOIN users u ON u.id=a.user_id AND u.active=1 WHERE g.member_id=?"
+)
+
+
 def team_access(db, owner, member):
-    row = db.execute("SELECT g.access FROM team_grants g JOIN team_members a ON a.user_id=g.owner_id "
-                     "JOIN team_members b ON b.user_id=g.member_id AND b.team_id=a.team_id "
-                     "JOIN users u ON u.id=a.user_id AND u.active=1 WHERE g.owner_id=? AND g.member_id=?",
-                     (owner,member)).fetchone()
+    row = db.execute(SHARED_DOCUMENT_OWNERS + " AND g.owner_id=?", (member,owner)).fetchone()
     return row and row["access"]
 
 
@@ -773,7 +778,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, {"products": police_products(db), "packaging": packaging_options(),
                                        "environmentalClassifications": sorted(environmental_classifications())})
             if path == "/api/documents":
-                return self.document_history(db, user["id"], parsed.query)
+                return self.document_history(db, user["id"], parsed.query, overview=parse_qs(parsed.query).get("scope") == ["team"])
             admin_documents = re.fullmatch(
                 r"/api/admin/users/([1-9][0-9]{0,8})/documents(?:/([a-f0-9]{32})/pdf)?", path
             )
@@ -1075,19 +1080,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(404, {"error": "Dokumentet blev ikke fundet."})
         return self.respond(200, bytes(row["pdf"]), "application/pdf", PDF_FILE_CSP)
 
-    def document_history(self, db, user_id, query, admin=False):
+    def document_history(self, db, user_id, query, admin=False, overview=False):
         raw_page = parse_qs(query).get("page", ["1"])[0]
         if not re.fullmatch(r"[1-9][0-9]{0,5}", raw_page):
             return self.json(400, {"error": "Ugyldigt sidenummer."})
         page_size = 10
         snapshot = "snapshot::json" if db.postgres else "snapshot"
+        sources = "FROM documents d WHERE d.user_id=?"
+        owner_fields = ""
+        params = (user_id,)
+        if overview:
+            sources = ("FROM documents d JOIN (" + SHARED_DOCUMENT_OWNERS +
+                       " UNION ALL SELECT id,name,'owner' FROM users WHERE id=?) owners ON owners.owner_id=d.user_id")
+            owner_fields = "owners.owner_id, owners.owner_name, owners.access, "
+            params = (user_id,user_id)
         rows = db.execute(
-            f"SELECT id, name, mode, created, {snapshot} ->> 'sender' AS sender, "
+            f"SELECT {owner_fields}d.id, d.name, d.mode, d.created, {snapshot} ->> 'sender' AS sender, "
             f"{snapshot} ->> 'recipient' AS recipient, {snapshot} ->> 'issuerName' AS issuer, "
-            f"{snapshot} ->> 'reference' AS reference "
-            "FROM documents WHERE user_id=? "
-            "ORDER BY created DESC, id DESC LIMIT ? OFFSET ?", (user_id, page_size + 1,
-                                                                (int(raw_page) - 1) * page_size),
+            f"{snapshot} ->> 'reference' AS reference {sources} "
+            "ORDER BY d.created DESC, d.id DESC, d.user_id DESC LIMIT ? OFFSET ?",
+            (*params,page_size + 1,(int(raw_page) - 1) * page_size),
         ).fetchall()
         result = {"documents": [dict(row) for row in rows[:page_size]], "more": len(rows) > page_size}
         if admin:

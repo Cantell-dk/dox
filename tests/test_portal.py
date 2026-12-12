@@ -185,7 +185,7 @@ class PortalTest(unittest.TestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
             def account(name):
-                page = browser.new_page(base_url=self.origin)
+                page = browser.new_context(base_url=self.origin).new_page()
                 password = secrets.token_urlsafe(24)
                 credentials = {"email":name+"@example.com","password":password}
                 for action, data in [("register",{**credentials,"name":name}),("login",credentials)]:
@@ -231,7 +231,18 @@ class PortalTest(unittest.TestCase):
                     permission.select_option(value)
                 self.assertTrue(response.value.ok)
 
+            home = member.context.new_page()
+            home.goto("/")
+            expect(home.locator("#documents tbody tr")).to_have_count(0)
             grant("read")
+            home.reload()
+            shared_row = home.locator("#documents tbody tr").filter(has_text="Ejer · Teamowner")
+            expect(shared_row.get_by_role("button",name="Se PDF")).to_be_visible()
+            expect(shared_row.get_by_role("link",name="Genåbn og ret")).to_have_count(0)
+            expect(shared_row.get_by_role("button",name="Slet")).to_have_count(0)
+            with home.expect_response(lambda r:r.url.endswith(f"/api/team/{owner_id}/documents/{doc_id}/pdf")) as pdf:
+                shared_row.get_by_role("button",name="Se PDF").click()
+            self.assertTrue(pdf.value.ok)
             member.reload()
             member.get_by_role("button",name="Vis dokumenter").click()
             expect(member.get_by_role("button",name="Se PDF")).to_be_visible()
@@ -240,6 +251,8 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(post(member,"/api/documents",edit).status,403)
             self.assertEqual(member.request.get(f"/editor?history={doc_id}&owner={owner_id}").status,403)
             grant("write")
+            home.reload()
+            expect(shared_row.get_by_role("link",name="Genåbn og ret")).to_have_attribute("href",f"/dokument?history={doc_id}&owner={owner_id}")
             member.reload()
             member.get_by_role("button",name="Vis dokumenter").click()
             member.get_by_role("link",name="Genåbn").click()
@@ -264,6 +277,9 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(outsider.request.get(url).status,403)
             self.assertFalse(post(outsider,"/api/team",{"action":"grant","access":"write","member":member_id}).ok)
             grant("none")
+            home.reload()
+            expect(home.locator("#documents [role=status]")).to_contain_text("Ingen gemte")
+            expect(shared_row).to_have_count(0)
             self.assertEqual(member.request.get(url+"/"+doc_id+"/pdf").status,403)
             self.assertEqual(post(member,"/api/documents",edit).status,403)
             browser.close()
