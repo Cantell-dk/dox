@@ -445,12 +445,12 @@ function documentHistory(adminUserId, member) {
         const id = encodeURIComponent(doc.id);
         const parties = [doc.sender,doc.recipient].map(address => String(address || "").trim().split(/\r?\n/,1)[0].trim()).filter(Boolean);
         const title = parties.join(" - ") || doc.name.replace(/\.pdf$/i,"").replace(/(?:^| - )\d{4}-\d{2}-\d{2} - (?:ADR|Multimodal|IATA)$/i,"") || "Transportdokument";
-        return `<tr data-row="${index}"><td>${clean(title)}${overview ? `<br><small class="muted">Ejer · ${clean(doc.owner_name)}</small>` : ""}</td><td>${clean(doc.reference || "—")}</td><td>${mode}</td>
+        return `<tr data-row="${index}"><td>${clean(title)}</td><td>${clean(doc.reference || "—")}</td><td>${mode}</td>
           <td>${date.format(doc.created * 1000)}</td><td>${clean(doc.issuer || "—")}</td><td><div class="history-actions">
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
           ${adminView || (sharedOwner && access !== "write") ? "" : `<a class="button secondary small" href="/dokument?history=${id}${sharedOwner ? "&amp;owner="+sharedOwner : ""}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn og ret</a>`}
-          ${adminView || sharedOwner ? "" : `<button type="button" class="button secondary small" data-copy="${id}">Opret tilsvarende</button>
-          <button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
+          ${adminView ? "" : `<button type="button" class="button secondary small" data-copy="${id}">Opret tilsvarende</button>`}
+          ${adminView || sharedOwner ? "" : `<button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
           </div></td></tr>`;
       }).join("");
       panel.querySelector(".table-wrap").hidden = !documents.length;
@@ -472,7 +472,7 @@ function documentHistory(adminUserId, member) {
     button.disabled = true;
     try {
       if (button.dataset.copy) {
-        const {id,mode} = await api("/api/documents/copy",{id:doc.id});
+        const {id,mode} = await api("/api/documents/copy",{id:doc.id,sourceOwner:member?.id || doc.owner_id});
         location.assign("/dokument?" + new URLSearchParams({copy:id,version:mode}));
         return;
       }

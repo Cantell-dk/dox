@@ -542,7 +542,7 @@ def team_details(db, actor):
 
 
 SHARED_DOCUMENT_OWNERS = (
-    "SELECT g.owner_id, u.name AS owner_name, g.access FROM team_grants g "
+    "SELECT g.owner_id, g.access FROM team_grants g "
     "JOIN team_members a ON a.user_id=g.owner_id "
     "JOIN team_members b ON b.user_id=g.member_id AND b.team_id=a.team_id "
     "JOIN users u ON u.id=a.user_id AND u.active=1 WHERE g.member_id=?"
@@ -923,12 +923,20 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/settings":
                 self.save_user_defaults(db, user["id"], data)
             elif path == "/api/documents/copy":
-                snapshot = self.document_snapshot(db,user["id"],data.get("id"))
+                source_owner = data.get("sourceOwner",user["id"])
+                if type(source_owner) is not int or (source_owner != user["id"] and
+                        not team_access(db,source_owner,user["id"])):
+                    return self.json(403, {"error":"Du har ikke adgang til dokumentet."})
+                snapshot = self.document_snapshot(db,source_owner,data.get("id"))
                 if snapshot is None:
                     return self.json(404, {"error":"Dokumentet blev ikke fundet."})
                 mode = db.execute("SELECT mode FROM documents WHERE user_id=? AND id=?",
-                                  (user["id"],data["id"])).fetchone()["mode"]
+                                  (source_owner,data["id"])).fetchone()["mode"]
                 details = json.loads(snapshot)
+                if source_owner != user["id"]:
+                    defaults = self.read_draft(db,user["id"],USER_DEFAULT_SLOT)
+                    for key in ("issuer","issuerName","issuerRole","issuerPlace","signature"):
+                        details[key] = defaults.get(key,"")
                 details.update(transportId=secrets.token_hex(16),iataTransportId=secrets.token_hex(16))
                 copy_id = details["transportId"]
                 self.write_draft(db,user["id"],"copy:"+copy_id,{"roadDocument":export_json(details)})
@@ -1091,8 +1099,8 @@ class Handler(BaseHTTPRequestHandler):
         params = (user_id,)
         if overview:
             sources = ("FROM documents d JOIN (" + SHARED_DOCUMENT_OWNERS +
-                       " UNION ALL SELECT id,name,'owner' FROM users WHERE id=?) owners ON owners.owner_id=d.user_id")
-            owner_fields = "owners.owner_id, owners.owner_name, owners.access, "
+                       " UNION ALL SELECT id,'owner' FROM users WHERE id=?) owners ON owners.owner_id=d.user_id")
+            owner_fields = "owners.owner_id, owners.access, "
             params = (user_id,user_id)
         rows = db.execute(
             f"SELECT {owner_fields}d.id, d.name, d.mode, d.created, {snapshot} ->> 'sender' AS sender, "
