@@ -159,6 +159,32 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(status, 401)
             self.assertEqual(json.loads(body), {"error": "Ugyldig e-mail eller adgangskode."})
 
+    def test_automatic_cantell_membership(self):
+        with server.database() as db:
+            db.lock_for_write()
+            try:
+                def account(email,role):
+                    return db.execute("INSERT INTO users(email,name,password,role) VALUES(?,?,?,?) RETURNING id",
+                                      (email,email,"unused",role)).fetchone()["id"]
+                founder = account("mh@cantell.dk","admin")
+                admin = account("moved@example.com","admin")
+                member = account("ordinary@example.com","user")
+                server.manage_team(db,admin,{"action":"create","name":"Cantell"})
+                server.sync_cantell_administrators(db)
+                team = server.team_details(db,founder)["team"]
+                server.manage_team(db,member,{"action":"join","key":team["key"]})
+                self.assertEqual(server.team_access(db,member,admin),"write")
+                self.assertFalse(server.team_access(db,admin,member))
+                for override in ("read","none"):
+                    server.manage_team(db,member,{"action":"grant","member":admin,"access":override})
+                    server.sync_cantell_administrators(db)
+                    self.assertEqual(server.team_access(db,member,admin),None if override=="none" else override)
+                self.assertEqual(server.team_access(db,founder,admin),"write")
+                server.Handler.manage_user(db,{"id":founder},{"id":admin,"action":"role","role":"user"})
+                self.assertFalse(server.team_access(db,founder,admin))
+            finally:
+                db.connection.rollback()
+
     def test_team_access_is_directional(self):
         with server.database() as db:
             ids = []
@@ -265,6 +291,22 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(post(member,"/api/documents",edit).status,403)
             self.assertEqual(member.request.get(f"/editor?history={doc_id}&owner={owner_id}").status,403)
             grant("write")
+            dashboard = owner.context.new_page()
+            dashboard.goto("/")
+            dashboard.get_by_role("button",name="Skjul for teamet").click()
+            expect(dashboard.get_by_role("button",name="Vis for teamet")).to_be_visible()
+            self.assertFalse(member.request.get(url).json()["documents"])
+            self.assertNotIn(doc_id,[d["id"] for d in member.request.get("/api/documents?scope=team").json()["documents"]])
+            self.assertEqual(member.request.get(url+"/"+doc_id+"/pdf").status,403)
+            self.assertEqual(member.request.get(f"/editor?history={doc_id}&owner={owner_id}").status,403)
+            for path,payload in [("documents",edit),("draft",edit),("documents/copy",copy_request)]:
+                self.assertEqual(post(member,"/api/"+path,payload).status,403)
+            dashboard.get_by_role("button",name="Vis for teamet").click()
+            expect(dashboard.get_by_role("button",name="Skjul for teamet")).to_be_visible()
+            hidden_id = secrets.token_hex(16)
+            self.assertTrue(post(owner,"/api/documents",{**doc,"id":hidden_id,"hideFromTeam":True}).ok)
+            self.assertEqual(member.request.get(url+"/"+hidden_id+"/pdf").status,403)
+            self.assertTrue(post(owner,"/api/documents/delete",{"id":hidden_id}).ok)
             home.reload()
             expect(shared_row.get_by_role("link",name="Genåbn og ret")).to_have_attribute("href",f"/dokument?history={doc_id}&owner={owner_id}")
             member.reload()

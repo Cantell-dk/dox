@@ -211,11 +211,12 @@ function shell(content, editor = false) {
   });
 }
 
-function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
+function previewPdf(blob, name, previewUrl, onDownload, pages = [], allowHide = false) {
   openModal("Gennemse transportdokument", `
     <div class="modal-actions preview-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
     ${onDownload ? '<button type="button" class="button" id="save-preview">Download og gem</button>' :
       `<a class="button" download="${clean(name)}">Download kopi</a>`}</div>
+    ${allowHide ? '<label><input type="checkbox" id="hide-from-team"> Skjul dokumentet for teamet</label>' : ""}
     ${onDownload ? '<p role="status" id="preview-save-status" hidden></p>' : ""}
     ${pages.length ? '<div class="pdf-preview-pages" aria-label="Forhåndsvisning af PDF"></div>' :
       '<iframe title="Forhåndsvisning af PDF"></iframe>'}`, true);
@@ -239,7 +240,7 @@ function previewPdf(blob, name, previewUrl, onDownload, pages = []) {
       try {
         status.hidden = false;
         status.textContent = "Gemmer dokumentet…";
-        const savedName = await onDownload();
+        const savedName = await onDownload(Boolean(modal.querySelector("#hide-from-team")?.checked));
         status.textContent = "Gemt i dokumenthistorikken.";
         const link = document.createElement("a");
         link.download = savedName;
@@ -450,7 +451,8 @@ function documentHistory(adminUserId, member) {
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
           ${adminView || (sharedOwner && access !== "write") ? "" : `<a class="button secondary small" href="/dokument?history=${id}${sharedOwner ? "&amp;owner="+sharedOwner : ""}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn og ret</a>`}
           ${adminView ? "" : `<button type="button" class="button secondary small" data-copy="${id}">Opret tilsvarende</button>`}
-          ${adminView || sharedOwner ? "" : `<button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
+          ${adminView || sharedOwner ? "" : `<button type="button" class="button secondary small" data-visibility>${doc.hidden ? "Vis for teamet" : "Skjul for teamet"}</button>
+          <button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
           </div></td></tr>`;
       }).join("");
       panel.querySelector(".table-wrap").hidden = !documents.length;
@@ -464,13 +466,18 @@ function documentHistory(adminUserId, member) {
   previous.addEventListener("click", () => {page--; load();});
   next.addEventListener("click", () => {page++; load();});
   list.addEventListener("click", async event => {
-    const button = event.target.closest("button[data-pdf],button[data-copy],button[data-delete]");
+    const button = event.target.closest("button[data-pdf],button[data-copy],button[data-delete],button[data-visibility]");
     if (!button) return;
     const doc = documents[Number(button.closest("tr").dataset.row)];
     if (!doc) return;
     if (button.dataset.delete && !confirm(`Vil du slette ${doc.name} fra historikken?`)) return;
     button.disabled = true;
     try {
+      if (button.hasAttribute("data-visibility")) {
+        await api("/api/documents/visibility",{id:doc.id,hidden:!doc.hidden});
+        await load();
+        return;
+      }
       if (button.dataset.copy) {
         const {id,mode} = await api("/api/documents/copy",{id:doc.id,sourceOwner:member?.id || doc.owner_id});
         location.assign("/dokument?" + new URLSearchParams({copy:id,version:mode}));
@@ -730,11 +737,11 @@ function editor() {
       .catch(() => notify("PDF’en er oprettet, men genereringen kunne ikke registreres."));
     const pages = Array.isArray(message.pages) ? message.pages.filter(page =>
       page instanceof Blob && page.type === "image/jpeg") : [];
-    previewPdf(message.blob, job.name, undefined, () => {
+    previewPdf(message.blob, job.name, undefined, hideFromTeam => {
       const queued = (historySave || Promise.resolve()).then(async () => {
         if (copyId) await persist();
         if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
-        const result = await api("/api/documents", {id:historyId || copyId || job.transportId,historyId,copyId,owner,revision,generationId:job.id,name:job.name,mode:job.mode,
+        const result = await api("/api/documents", {id:historyId || copyId || job.transportId,historyId,copyId,owner,revision,hideFromTeam,generationId:job.id,name:job.name,mode:job.mode,
           snapshot:job.snapshot,pdf:await readPdf(message.blob)});
         if (copyId) {
           historyId = copyId;
@@ -750,7 +757,7 @@ function editor() {
         .finally(() => {if (historySave === queued) historySave = undefined;});
       historySave = queued;
       return queued;
-    }, pages);
+    }, pages, !owner && !historyId);
     job.finish();
   });
   addEventListener("beforeunload", event => {
