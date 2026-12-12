@@ -279,14 +279,26 @@ function ensureIataOverpacks() {
   }
 }
 
-function availableOverpacks() {
-  const assigned = new Set(draft.rows.flatMap(model =>
-    [model.air.overpack,...model.packages.map(line => line.overpack)]));
-  return draft.iataOverpacks.flatMap((overpack,index) =>
-    index < draft.rows.length || assigned.has(overpack.id) ? [{overpack,index}] : []);
+function availableOverpacks(model) {
+  const assigned = new Set();
+  const usedByOthers = new Set();
+  for (const row of draft.rows) {
+    for (const id of [row.air.overpack,...row.packages.map(line => line.overpack)]) {
+      if (!id) continue;
+      assigned.add(id);
+      if (row !== model) usedByOthers.add(id);
+    }
+  }
+  const options = draft.iataOverpacks.filter(pack => assigned.has(pack.id));
+  if (model && usedByOthers.size === assigned.size && options.length < draft.rows.length) {
+    const next = draft.iataOverpacks.find(pack => !assigned.has(pack.id));
+    if (next) options.push(next);
+  }
+  return options.map((overpack,index) => ({overpack,index}));
 }
 
 function overpackLabel(overpack,index) {
+  if (draft.rows.length === 1) return "Overpack";
   const label = "Overpack #" + (index + 1);
   return overpack.mark.trim() ? label + " · " + overpack.mark.trim() : label;
 }
@@ -354,7 +366,7 @@ function paintIataLine(card,model) {
   card.querySelector(".iata-technical").hidden = !needsIataTechnical(record);
   card.querySelector(".iata-net-total").hidden = !line.overpack || line.unit !== "kg G";
   const assignment = card.querySelector(".iata-assignment");
-  assignment.replaceChildren(new Option("Ikke i overpack",""),...availableOverpacks().map(({overpack,index}) =>
+  assignment.replaceChildren(new Option("Ikke i overpack",""),...availableOverpacks(model).map(({overpack,index}) =>
     new Option(overpackLabel(overpack,index),overpack.id)));
   assignment.value = line.overpack;
   card.querySelector(".iata-overpack-split").hidden = model.packages.every(packing => packing.overpack === line.overpack);
@@ -466,6 +478,10 @@ function bindIata() {
     const model = cards.get(card);
     const line = model.air;
     if (target.matches(".iata-assignment")) {
+      const existing = availableOverpacks().map(item => item.overpack);
+      if (target.value && !existing.some(pack => pack.id === target.value)) {
+        draft.iataOverpacks = [...existing,...draft.iataOverpacks.filter(pack => !existing.includes(pack))];
+      }
       line.overpack = target.value;
       for (const packing of model.packages) packing.overpack = target.value;
       paintMode();
