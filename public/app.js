@@ -174,7 +174,7 @@ function icon(name) {
 }
 
 function shell(content, editor = false) {
-  const nav = [["/", "Oversigt"], ["/dokument", "Transportdokument"], ["/stoffer", "Stofliste"], ["/produkter", "Produktliste"]];
+  const nav = [["/", "Oversigt"], ["/dokument", "Transportdokument"], ["/stoffer", "Stofliste"], ["/produkter", "Produktliste"], ["/mit-team","Mit team"]];
   if (currentUser.role === "admin") nav.push(["/administration", "Administration"]);
   const initials = currentUser.name.trim().split(/\s+/).slice(0,2).map(name => [...name][0]).join("").toUpperCase();
   app.innerHTML = `<header class="topbar"><div class="topbar-inner">${brand}
@@ -360,9 +360,55 @@ async function settings() {
   });
 }
 
-function documentHistory(adminUserId) {
+async function teamPage() {
+  const {team} = await api("/api/team");
+  const heading = '<header class="intro"><h1>Mit team</h1></header>';
+  if (!team) {
+    const form = (action,title,label,input,button) => `<form class="card stack" data-team="${action}">
+      <h2>${title}</h2><label class="field">${label}<input class="control" ${input} required></label>
+      <p class="error" role="alert" hidden></p><button class="button" type="submit">${button}</button></form>`;
+    shell(heading + '<p>Teamet deler produktliste. Du vælger selv, hvem der kan se eller redigere dine gemte dokumenter.</p><div class="team-forms">' +
+      form("create","Opret et team","Teamnavn",'name="name" maxlength="80"',"Opret team") +
+      form("join","Bliv medlem","Teamnøgle",'name="key" autocomplete="off" spellcheck="false"',"Tilslut team") + '</div>');
+    for (const form of app.querySelectorAll("[data-team]")) bindForm(form,async data => {
+      await api("/api/team",{action:form.dataset.team,...data});
+      await teamPage();
+    });
+    return;
+  }
+  shell(heading + `<section class="card"><h2>${clean(team.name)}</h2>
+    <p>Alle i teamet kan tilføje, redigere og slette produkter på den fælles <a href="/produkter">produktliste</a>.</p>
+    ${team.key ? `<label class="field">Teamnøgle<input class="control" readonly value="${clean(team.key)}"></label>` : ""}
+    <h3>Medlemmer</h3><div class="team-members">${team.members.map(m => `<div class="team-member">
+      <div><strong>${clean(m.name)}${m.id === currentUser.id ? " (dig)" : ""}</strong><br>${clean(m.email)}</div>
+      ${m.id === currentUser.id ? "" : `<label class="field">Adgang til mine dokumenter<select class="control" data-member="${m.id}" aria-label="Adgang til mine dokumenter for ${clean(m.name)}">
+      ${[["none","Ingen adgang"],["read","Læseadgang"],["write","Skriveadgang"]].map(([value,label]) =>
+        `<option value="${value}" ${value === (m.granted || "none") ? "selected" : ""}>${label}</option>`).join("")}</select></label>`}
+      ${m.received ? `<button class="button secondary small" data-documents="${m.id}">Vis dokumenter</button>` : ""}
+    </div>`).join("")}</div></section><div id="team-history"></div>`);
+  for (const select of app.querySelectorAll("[data-member]")) select.addEventListener("change",async () => {
+    const member = team.members.find(m => m.id === Number(select.dataset.member));
+    select.disabled = true;
+    try {
+      await api("/api/team",{action:"grant",member:member.id,access:select.value});
+      member.granted = select.value;
+      notify("Dokumentadgangen er opdateret.");
+    } catch (error) {
+      select.value = member.granted || "none";
+      notify(error.message);
+    } finally { select.disabled = false; }
+  });
+  for (const button of app.querySelectorAll("[data-documents]")) button.addEventListener("click",() => {
+    const member = team.members.find(m => m.id === Number(button.dataset.documents));
+    document.querySelector("#team-history").innerHTML = documentHistoryPanel("Dokumenter fra " + clean(member.name));
+    documentHistory(undefined,member);
+    document.querySelector("#team-history").scrollIntoView({block:"start"});
+  });
+}
+
+function documentHistory(adminUserId, member) {
   const adminView = adminUserId !== undefined;
-  const endpoint = adminView ? `/api/admin/users/${encodeURIComponent(adminUserId)}/documents` : "/api/documents";
+  const endpoint = adminView ? `/api/admin/users/${encodeURIComponent(adminUserId)}/documents` : member ? `/api/team/${member.id}/documents` : "/api/documents";
   const panel = document.querySelector("#documents");
   const list = panel.querySelector("tbody");
   const status = panel.querySelector("[role=status]");
@@ -395,13 +441,13 @@ function documentHistory(adminUserId) {
         return `<tr><td>${clean(title)}</td><td>${clean(doc.reference || "—")}</td><td>${mode}</td>
           <td>${date.format(doc.created * 1000)}</td><td>${clean(doc.issuer || "—")}</td><td><div class="history-actions">
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
-          ${adminView ? "" : `<a class="button secondary small" href="/dokument?history=${id}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn</a>
-          <button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
+          ${adminView || (member && member.received !== "write") ? "" : `<a class="button secondary small" href="/dokument?history=${id}${member ? "&amp;owner="+member.id : ""}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn</a>`}
+          ${adminView || member ? "" : `<button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
           </div></td></tr>`;
       }).join("");
       panel.querySelector(".table-wrap").hidden = !documents.length;
       status.textContent = documents.length ? "Side " + page :
-        (adminView ? "Brugeren har ingen gemte transportdokumenter." : "Du har endnu ikke gemt nogen transportdokumenter.");
+        (adminView || member ? "Brugeren har ingen gemte transportdokumenter." : "Du har endnu ikke gemt nogen transportdokumenter.");
       next.disabled = !result.more;
     } catch (error) {
       status.textContent = error.message;
@@ -459,7 +505,8 @@ function home() {
 
 function editor() {
   const historyId = query.get("history");
-  let historySave;
+  const owner = query.has("owner") ? Number(query.get("owner")) : null;
+  let revision, historySave, productTimer;
   let mode = ["multimodal","iata"].includes(query.get("version")) ? query.get("version") : "adr";
   shell(`<header class="intro"><h1>Transportdokument</h1>
     <p class="muted">${historyId ? "Klik på »Download og gem« for at opdatere dokumentet i historikken." : "Transportdokumentet gemmes i historikken, når du vælger »Download og gem«."}</p></header>
@@ -542,7 +589,7 @@ function editor() {
     pending = [];
     if (!batch.length) return;
     status.textContent = "Gemmer kladde…";
-    request = api("/api/draft", {slot:"adr", changes:batch, historyId});
+    request = api("/api/draft", {slot:"adr", changes:batch, historyId, owner, revision});
     try {
       await request;
       status.textContent = "Kladde gemt på din konto";
@@ -573,6 +620,7 @@ function editor() {
     }, 12000);
     const params = new URLSearchParams({mode});
     if (historyId) params.set("history",historyId);
+    if (owner !== null) params.set("owner",owner);
     for (const key of ["pick","pickProduct","pickAir"]) {
       if (withSelection && query.has(key)) params.set(key,query.get(key));
     }
@@ -581,6 +629,18 @@ function editor() {
   addEventListener("message", event => {
     if (event.source !== frame.contentWindow || event.origin !== "null" || !event.data) return;
     const message = event.data;
+    if (message.type === "cantell:team-products" && !productTimer) {
+      const refresh = async () => {
+        if (document.hidden || !ready) return;
+        try {
+          const {products} = await api("/api/products");
+          frame.contentWindow.postMessage({type:"cantell:products",products},"*");
+        } catch { /* Retry when the editor regains focus or at the next refresh. */ }
+      };
+      addEventListener("focus", refresh);
+      productTimer = setInterval(refresh,30000);
+    }
+    if (message.type === "cantell:revision") revision = message.revision;
     if (message.type === "cantell:height" && Number.isFinite(message.height)) {
       frame.style.height = Math.max(680, message.height + 8) + "px";
       if (!ready) {
@@ -656,8 +716,9 @@ function editor() {
     previewPdf(message.blob, job.name, undefined, () => {
       const queued = (historySave || Promise.resolve()).then(async () => {
         if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
-        const result = await api("/api/documents", {id:job.transportId,generationId:job.id,name:job.name,mode:job.mode,
+        const result = await api("/api/documents", {id:owner ? historyId : job.transportId,historyId,owner,revision,generationId:job.id,name:job.name,mode:job.mode,
           snapshot:job.snapshot,pdf:await readPdf(message.blob)});
+        if (historyId && (owner || job.transportId === historyId)) revision = result.revision;
         notify("Transportdokumentet er gemt i historikken.");
         return result.name;
       }).catch(error => notify("Historikken kunne ikke gemmes. " + error.message))
@@ -955,6 +1016,14 @@ async function productList(police = false) {
   try {
     const [listing,rows] = await Promise.all([api(productApi),api("/api/catalog")]);
     products = listing.products;
+    if (listing.team) {
+      app.querySelector(".intro p").textContent = "Teamets fælles produktliste. Ændringer deles med alle medlemmer.";
+      const refresh = () => {
+        if (!document.hidden && !modal.open) reload().catch(error => notify(error.message));
+      };
+      addEventListener("focus",refresh);
+      setInterval(refresh,30000);
+    }
     packages = listing.packaging;
     environmentalClassifications = new Set(listing.environmentalClassifications);
     const labels = new Map();
@@ -1235,6 +1304,7 @@ async function start() {
     }
     if (location.pathname === "/dokument") return editor();
     if (location.pathname === "/stoffer") return await catalog();
+    if (location.pathname === "/mit-team") return await teamPage();
     if (location.pathname === "/produkter") return await productList();
     if (location.pathname === "/indstillinger") return await settings();
     if (location.pathname === "/administration") return await admin();
