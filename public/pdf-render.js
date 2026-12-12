@@ -33,6 +33,28 @@ async function renderPages(source, template, continuation) {
     return form.scrollHeight <= form.clientHeight + 1;
   };
 
+  const measure = document.createElement("canvas").getContext("2d");
+  function wrapPackaging(row) {
+    const label = row.querySelector(".pdf-pack-da");
+    if (!label || !label.textContent.includes("\u00ad")) return;
+    const cell = label.parentElement;
+    const style = getComputedStyle(cell);
+    const width = cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    measure.font = style.fontSize + " " + style.fontFamily;
+    const runs = label.textContent.split(/(\s+)/);
+    label.replaceChildren();
+    for (const run of runs) {
+      const plain = run.replaceAll("\u00ad","");
+      if (run.includes("\u00ad") && measure.measureText(plain).width > width) {
+        const parts = run.split("\u00ad");
+        label.append(parts.shift());
+        for (const part of parts) label.append("-",document.createElement("br"),part);
+      } else {
+        label.append(plain);
+      }
+    }
+  }
+
   function appendRows(body, block) {
     for (const row of block) {
       const previous = body.lastElementChild;
@@ -40,6 +62,7 @@ async function renderPages(source, template, continuation) {
       row.classList.toggle("iata-repeat-identification",sameGoods);
       row.classList.toggle("iata-repeat-packaging",sameGoods && row.dataset.iataPack === previous.dataset.iataPack);
       body.append(row);
+      wrapPackaging(row);
     }
   }
 
