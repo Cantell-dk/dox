@@ -40,8 +40,13 @@ button:disabled {opacity:.55;cursor:wait}
 .issuer .columns,.issuer p {margin-top:10px}
 .image-slot {margin-top:5px}
 .image-slot img {height:35px;max-width:115px;vertical-align:middle;object-fit:contain;margin-right:8px}
-.goods-card {background:#f4f6f9;border:1px solid #e0e5ed;border-radius:10px;padding:12px;margin-top:9px;display:grid;gap:8px}
-.goods-card .section-head {margin:0}
+.goods-card {background:#f4f6f9;border:1px solid #b7c3d1;border-radius:10px;padding:12px;margin-top:9px;display:grid;gap:8px}
+.goods-card + .goods-card {margin-top:22px}
+.goods-card > .section-head {
+  min-height:46px;margin:-12px -12px 4px;padding:8px 12px;
+  background:#e2e8ef;border-top:3px solid var(--blue);border-bottom:1px solid #c5cfda;border-radius:9px 9px 0 0
+}
+.goods-card > .section-head h3 {font-size:1.2rem;font-weight:750;color:#26384d}
 .lookup {position:relative;display:grid;grid-template-columns:minmax(130px,1fr) minmax(0,2fr);gap:8px}
 .lookup .suggestions {top:100%}
 .multimodal-details summary {font-weight:700;cursor:pointer;color:var(--blue)}
