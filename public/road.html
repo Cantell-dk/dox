@@ -223,6 +223,15 @@
         <div class="columns">
           <label class="iata-net-total" hidden>Nettomængde pr. kolli (kg)<input data-air="net" type="number" min="0" step="any"></label>
           <label>Godkendelse (Authorization)<input data-air="authorization" maxlength="200" lang="en"></label>
+          <div class="rad-fields columns" hidden>
+            <label>Kollikategori<select data-air="category"><option value="">Vælg kategori</option><option>I-WHITE</option><option>II-YELLOW</option><option>III-YELLOW</option></select></label>
+            <label>Præcisering af godsbetegnelse efter A78, hvis relevant (engelsk)<input data-air="radDescription" maxlength="160"></label>
+            <label>Radionuklid og fysisk/kemisk form (engelsk)<input data-air="radContent" maxlength="240"></label>
+            <label>Aktivitet pr. kolli med enhed<input data-air="radActivity" maxlength="80" placeholder="Bq, kBq, MBq …"></label>
+            <label class="rad-yellow">Transportindeks (TI)<input data-air="ti" type="number" min="0" step="any"></label>
+            <label class="rad-yellow">Kolliets dimensioner med enhed (L × B × H)<input data-air="dimensions" maxlength="100"></label>
+            <label>CSI eller Fissile Excepted, hvis relevant<input data-air="radFissile" maxlength="140"></label>
+          </div>
           <label>Supplerende kollioplysninger (engelsk)<input data-air="notes" maxlength="240" lang="en"></label>
         </div>
         <div class="iata-packing-details"></div>
@@ -249,6 +258,15 @@
       <div class="columns package-air" hidden>
           <label class="package-air-net" hidden>Nettomængde pr. kolli (kg)<input data-package="airNet" type="number" min="0" step="any"></label>
           <label>Godkendelse (Authorization)<input data-package="authorization" maxlength="200"></label>
+          <div class="rad-fields columns" hidden>
+            <label>Kollikategori<select data-package="category"><option value="">Vælg kategori</option><option>I-WHITE</option><option>II-YELLOW</option><option>III-YELLOW</option></select></label>
+            <label>Præcisering af godsbetegnelse efter A78, hvis relevant (engelsk)<input data-package="radDescription" maxlength="160"></label>
+            <label>Radionuklid og fysisk/kemisk form (engelsk)<input data-package="radContent" maxlength="240"></label>
+            <label>Aktivitet pr. kolli med enhed<input data-package="radActivity" maxlength="80" placeholder="Bq, kBq, MBq …"></label>
+            <label class="rad-yellow">Transportindeks (TI)<input data-package="ti" type="number" min="0" step="any"></label>
+            <label class="rad-yellow">Kolliets dimensioner med enhed (L × B × H)<input data-package="dimensions" maxlength="100"></label>
+            <label>CSI eller Fissile Excepted, hvis relevant<input data-package="radFissile" maxlength="140"></label>
+          </div>
           <label>Supplerende kollioplysninger (engelsk)<input data-package="notes" maxlength="240"></label>
       </div>
     </div>

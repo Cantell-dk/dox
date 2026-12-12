@@ -76,6 +76,8 @@ class PortalTest(unittest.TestCase):
                 catalog["entries"].append({"number": "UN " + number, "id": "test-" + pi[-3:], "name": name,
                                            "qualifier": name + ", (including other types)", "hazard": "9",
                                            "group": "", "options": [option]})
+            catalog["entries"].append({"number": "UN 2915", "id": "test-2915", "name": "Radioactive material, Type A package",
+                                       "hazard": "7", "group": "", "options": [["pax", "See Part 2;7 and Part 4;9", None, ""]]})
             path = server.DATA / "test-air.json"
             path.write_text(json.dumps(catalog), encoding="utf-8")
             cls.enterClassContext(patch.dict(os.environ, {"CANTELL_IATA_CATALOG": str(path)}))
@@ -541,6 +543,49 @@ class PortalTest(unittest.TestCase):
                 expect(page.locator("dialog[open] [download]")).to_be_visible(timeout=20000)
                 page.keyboard.press("Escape")
             self.assertEqual(errors, [])
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_radioactive_declaration_per_package(self):
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            account = {"email": "rad-test@example.com", "password": secrets.token_urlsafe(24)}
+            for endpoint, body in [("register", {**account, "name": "Test"}), ("login", account)]:
+                self.assertTrue(page.request.post("/api/" + endpoint, headers={"Origin": self.origin}, data=body).ok)
+            page.add_init_script('addEventListener("message",e=>{if(e.data?.type==="cantell:render")window.render=e.data.html})')
+            page.goto("/dokument?version=iata")
+            editor = page.frame_locator("#editor")
+            editor.locator("#issuer-details summary").click()
+            editor.locator("#issuerName").fill("Test")
+            editor.locator(".search").fill("2915")
+            editor.locator(".suggestions button").first.click()
+            expect(editor.locator(".iata-pi")).to_contain_text("10.3")
+            editor.locator('[data-field=count]').fill("1")
+            editor.locator('[data-field=pack]').fill("Type A package")
+            editor.locator("[data-add-package]").click()
+            editor.locator('[data-package=count]').fill("2")
+            editor.locator('[data-package=pack]').fill("Type A package")
+            editor.locator(".iata-row-details summary").click()
+            for field,category,activity in [("air","II-YELLOW","50 MBq"),("package","I-WHITE","2 MBq")]:
+                editor.locator(f'[data-{field}=category]').select_option(category)
+                editor.locator(f'[data-{field}=radContent]').fill("Tc-99m, liquid solution")
+                editor.locator(f'[data-{field}=radActivity]').fill(activity)
+            preview = page.locator('[data-editor-action=pdf]')
+            preview.click()
+            expect(editor.locator("#editor-message")).to_contain_text("transportindeks")
+            editor.locator('[data-air=ti]').fill("0.3")
+            editor.locator('[data-air=dimensions]').fill("20 × 20 × 25 cm")
+            preview.click()
+            expect(page.locator("#modal header button").first).to_be_visible(timeout=15000)
+            html = page.evaluate("window.render")
+            for value in ["II-YELLOW", "TI 0.3", "20 × 20 × 25 cm", "I-WHITE", "Tc-99m", "50 MBq", "2 MBq"]:
+                self.assertIn(value, html)
+            self.assertIn('<td class="lines">Tc-99m, liquid solution<br>1', html)
+            self.assertNotIn("See Part", html)
+            page.reload()
+            expect(editor.locator('[data-package=category]')).to_have_value("I-WHITE")
             browser.close()
 
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
