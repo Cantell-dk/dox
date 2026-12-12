@@ -103,7 +103,8 @@ function adrIataMatches(row,index,model) {
   const name = row.names[index];
   if (row.cl === "7") {
     const matches = currentIataEntries().filter(entry => entry.number === "UN " + row.un && entry.hazard.startsWith("7"));
-    if (matches.length === 1 && name) return matches;
+    if (matches.length === 1 && row.names.length === 1 && name &&
+        (matches[0].radioactive || matches[0].note)) return matches;
   }
   if (!name) return [];
   if (row.seaOnly) return iataReferenceOptions()
