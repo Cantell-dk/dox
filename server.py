@@ -266,6 +266,18 @@ IATA_OPTION_COLUMNS = (("lq", "limitedQuantity"), ("pax", "passengerCargo"), ("c
 IATA_QUANTITY = re.compile(r"(\d+(?:\.\d+)?)\s*(kg G|kg|L|mL|g)")
 
 
+def battery_instructions(edition, number, instruction):
+    # IATA 2026 Battery Guidance, classification flowcharts. Only Section IB
+    # appends its letters to the number on the declaration (ICAO 5;4.1.5.8.1).
+    limits = {"UN 3480": ("965", 10), "UN 3090": ("968", 2.5)}
+    if str(edition) != "67" or number not in limits or not isinstance(instruction, str):
+        return []
+    pi, ib_limit = limits[number]
+    if not re.fullmatch(r"See\s+" + pi, instruction.strip(), re.IGNORECASE):
+        return []
+    return [["cao-ia", pi, 35, "kg"], ["cao-ib", pi + " IB", ib_limit, "kg"]]
+
+
 def working_iata_option(record, kind, column):
     instruction = (record.get(column + "PackingInstruction") or "").strip()
     if not re.fullmatch(r"Y\d{3}" if kind == "lq" else r"\d{3}", instruction):
@@ -312,6 +324,8 @@ def normalize_working_iata_catalog(source):
         hazard = primary + (f" ({subsidiary})" if subsidiary else "")
         options = [option for kind, column in IATA_OPTION_COLUMNS
                    if (option := working_iata_option(record, kind, column))]
+        options.extend(battery_instructions(edition[1], formatted_number,
+                                             record.get("cargoOnlyPackingInstruction") or ""))
         marker = re.compile(re.escape(name.rstrip("*∗★").strip()) + r"\s*[*∗★]", re.IGNORECASE)
         historical = record.get("icao2023_2024Baseline") or {}
         # The current working export sometimes drops the star from the name.
@@ -371,6 +385,11 @@ def iata_catalog():
     entries = []
     found = set()
     for entry in source["entries"]:
+        # Already normalized catalogues can still contain the original cross-reference.
+        if not entry.get("allForbidden") and len(entry["options"]) == 1 and entry["options"][0][0] == "cao":
+            sections = battery_instructions(source["edition"], entry["number"], entry["options"][0][1])
+            if sections:
+                entry = {**entry, "options": sections}
         if entry["number"] == "UN 1327" and entry["name"].title() in translations:
             name = entry["name"].title()
             entry = {**entry, "nameDa": translations[name], "qualifier": ""}

@@ -54,6 +54,18 @@ class IataCatalogTest(unittest.TestCase):
         ))["entries"]
         self.assertEqual(row["options"], [["cao", "364", None, "", "50 mL or 50 g", {"L": .05, "kg": .05}]])
 
+    def test_battery_references_require_the_right_number_and_section(self):
+        for number, name, pi, limit in (("3480", "Lithium ion batteries", "965", 10),
+                                        ("3090", "Lithium metal batteries", "968", 2.5)):
+            source = {"unId": "UN" + number, "iataProperShippingName": name, "classDivision": "9",
+                      "includeInRegulatoryList": True, "passengerCargoPackingInstruction": "Forbidden",
+                      "cargoOnlyPackingInstruction": "See " + pi}
+            entry, = working_catalog(source)["entries"]
+            self.assertEqual(entry["options"], [["cao-ia", pi, 35, "kg"], ["cao-ib", pi + " IB", limit, "kg"]])
+            for invalid in ({"unId": "UN3481"}, {"cargoOnlyPackingInstruction": "Forbidden"},
+                            {"cargoOnlyPackingInstruction": "See Part 1;6"}):
+                self.assertEqual(working_catalog({**source, **invalid})["entries"][0]["options"], [])
+
     def test_excludes_operator_only_rows_and_requires_consistent_edition(self):
         self.assertEqual(working_catalog(acetal(includeInRegulatoryList=False))["entries"], [])
         with self.assertRaises(ValueError):

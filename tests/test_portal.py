@@ -63,6 +63,22 @@ class PortalTest(unittest.TestCase):
         cls.enterClassContext(patch.dict(os.environ, {"CANTELL_POLICE_PRODUCTS": json.dumps([
             {"name": "Eksempel til Politi-profil", "classification": "1203-1", "packaging": "Papkasse(r)"}
         ])}))
+        if os.environ.get("CANTELL_BROWSER_TESTS") and not os.environ.get("CANTELL_IATA_CATALOG"):
+            # Match the normalized DGR 67 format used on the server without a licensed file.
+            catalog = server.configured_iata_catalog()
+            for number, name, pi in (
+                ("3480", "Lithium ion batteries", "See 965"),
+                ("3090", "Lithium metal batteries", "See 968"),
+                ("3481", "Lithium ion batteries packed with equipment", "966"),
+                ("3481", "Lithium ion batteries contained in equipment", "967"),
+            ):
+                option = ["cao", pi, None, "", ""] if pi.startswith("See") else ["cao", pi, 35, "kg"]
+                catalog["entries"].append({"number": "UN " + number, "id": "test-" + pi[-3:], "name": name,
+                                           "qualifier": name + ", (including other types)", "hazard": "9",
+                                           "group": "", "options": [option]})
+            path = server.DATA / "test-air.json"
+            path.write_text(json.dumps(catalog), encoding="utf-8")
+            cls.enterClassContext(patch.dict(os.environ, {"CANTELL_IATA_CATALOG": str(path)}))
         cls.addClassCleanup(env.stop)
         server.init_db()
         cls.admin_password = secrets.token_urlsafe(24)
@@ -514,6 +530,105 @@ class PortalTest(unittest.TestCase):
                     expect(editor.locator('[data-package="amount"]')).to_have_value("1")
                 expect(page.locator("dialog[open] [download]")).to_be_visible(timeout=20000)
                 page.keyboard.press("Escape")
+            self.assertEqual(errors, [])
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_iata_danish_selection_and_lithium_sections(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            account = {"email": "battery@example.com", "password": secrets.token_urlsafe(24)}
+            self.assertTrue(page.request.post("/api/register", headers={"Origin": self.origin},
+                                              data={**account, "name": "IATA-test"}).ok)
+            self.assertTrue(page.request.post("/api/login", headers={"Origin": self.origin}, data=account).ok)
+            page.add_init_script("""
+                window.renders = [];
+                addEventListener("message", e => {
+                    if (e.data?.type === "cantell:render") renders.push(e.data);
+                });
+            """)
+            page.goto("/dokument?version=iata")
+            editor = page.frame_locator("#editor")
+            editor.locator("#issuer-details summary").click()
+            editor.locator("#issuerName").fill("Test")
+            editor.locator("#iata-details summary").click()
+            editor.locator("#iataEdition").select_option("67")
+            search = editor.locator(".search")
+            matches = editor.locator(".suggestions button")
+            pi = editor.locator(".iata-pi")
+            preview = page.locator('[data-editor-action="pdf"]')
+
+            def select_un(number, name, size=1):
+                search.fill(number)
+                expect(matches).to_have_count(size)
+                self.assertTrue(all("batteries" not in label.lower() for label in matches.all_text_contents()))
+                matches.filter(has_text=name).click()
+                self.assertIn(name, search.input_value())
+                expect(editor.locator(".iata-entry")).to_be_hidden()
+
+            for name, instruction in (("PAKKET MED UDSTYR", "966"), ("INDEHOLDT I UDSTYR", "967")):
+                select_un("3481", name, 2)
+                expect(pi).to_contain_text(instruction)
+                pi.select_option("cao")
+                page.locator('#document-mode label:has(input[value="adr"])').click()
+                expect(search).to_have_value("UN 3481 LITHIUMIONBATTERIER " + name)
+                page.locator('#document-mode label:has(input[value="iata"])').click()
+                expect(pi).to_have_value("cao")
+
+            select_un("3090", "LITHIUMMETALBATTERIER")
+            expect(pi).to_contain_text("968 IB")
+            select_un("3480", "LITHIUMIONBATTERIER")
+            expect(pi).not_to_contain_text("See")
+            expect(pi).to_have_value("")
+            expect(editor.locator(".selection")).to_contain_text("UN 3480 LITHIUM ION BATTERIES")
+            editor.locator('[data-field="count"]').fill("1")
+            editor.locator('[data-field="pack"]').fill("Papkasse")
+            editor.locator('[data-air="quantity"]').fill("11")
+            editor.locator("#iataAircraft").select_option("pax")
+            pi.select_option("cao-ib")
+            expect(editor.locator("#iataAircraft")).to_have_value("cao")
+            preview.click()
+            expect(editor.locator("#editor-message")).to_contain_text("10 kg")
+            pi.select_option("cao-ia")
+            editor.locator("[data-add-package]").click()
+            editor.locator('[data-package="count"]').fill("1")
+            editor.locator('[data-package="pack"]').fill("Papkasse")
+            editor.locator('[data-package="amount"]').fill("2")
+            editor.locator('[data-package="option"]').select_option("cao-ib")
+            preview.click()
+            expect(page.locator("#modal header button").first).to_be_visible(timeout=15000)
+            html = page.evaluate("renders.at(-1).html")
+            self.assertIn("Lithium ion batteries", html)
+            self.assertIn(">965</td>", html)
+            self.assertIn(">965 IB</td>", html)
+            self.assertNotIn("See 965", html)
+            page.locator("#modal header button").first.click()
+            page.reload()
+            expect(pi).to_have_value("cao-ia")
+            expect(editor.locator('[data-package="option"]')).to_have_value("cao-ib")
+            # A pre-migration draft with just the English ID and "See 965" did
+            # not record a section. Restore the ADR name without guessing it.
+            legacy = editor.locator("body").evaluate("() => JSON.parse(JSON.stringify(draft))")
+            row = legacy["rows"][0]
+            row["id"] = ""
+            row["air"].update({"option": "cao", "classification": "", "label": "UN 3480 Lithium ion batteries"})
+            row["packages"][0]["option"] = "cao"
+            self.assertTrue(page.request.post("/api/draft", headers={"Origin": self.origin}, data={
+                "slot": "adr", "changes": [["roadDocument", json.dumps(legacy)]],
+            }).ok)
+            page.reload()
+            expect(pi).to_have_value("")
+            expect(editor.locator('[data-package="option"]')).to_have_value("")
+            self.assertIn("LITHIUMIONBATTERIER", search.input_value())
+            page.goto("/dokument?version=iata&pick=3481-1")
+            expect(matches).to_have_count(2)
+            matches.filter(has_text="PAKKET MED UDSTYR").click()
+            expect(pi.last).to_contain_text("966")
             self.assertEqual(errors, [])
             browser.close()
 

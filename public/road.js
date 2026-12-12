@@ -800,7 +800,7 @@ function paintPackageControls(card,model) {
       if (key === "pack") paintPack();
       if (!air || !["option","unit"].includes(key)) return;
       if (key === "unit") line.airAmount = "";
-      if (key === "option" && line.option === "cao") selectCargoAircraft();
+      if (key === "option" && cargoInstruction(line.option)) selectCargoAircraft();
       paintPackageControls(card,model);
       fieldFocus(area,packageIndex,key);
       save();
@@ -891,12 +891,7 @@ function paintMode() {
     card.querySelector(air ? ".iata-pack-slot" : ".road-pack-slot").after(count.closest("label"),pack.closest("label"));
     if (air) {
       setPackagingDisabled(card,model,false);
-      const row = documentRow(model.id);
-      if (!model.air.number && !model.air.source && row?.names[model.name]) {
-        selectIataGoods(model,row,model.name,model.productName ?
-          {name:model.productName,packaging:model.pack} : undefined);
-        seeded = true;
-      }
+      if (restoreIataSelection(card,model)) seeded = true;
       paintIataLine(card,model);
     }
     paintSelection(card,model,true);
@@ -951,7 +946,7 @@ function applyRoadSelection(card,model,row,nameIndex,product) {
     model.flashpoint = "";
     model.techDa = product?.techDa || "";
     const resolvedAirVariant = !productChanged && !card.dataset.selectedId && iataRecord(model.air);
-    if (!resolvedAirVariant || !matchesIataRow(resolvedAirVariant,row,nameIndex,model)) {
+    if (!resolvedAirVariant || !adrIataMatches(row,nameIndex,model).includes(resolvedAirVariant)) {
       model.techEn = product?.techEn || "";
     }
     if (row.un === "0478") syncPyrotechnicName(model);
@@ -1003,30 +998,9 @@ function searchGoods(input, card, model, selectedId) {
     return row?.names[index] ? [{product,row,index,label:productLabel(product.name,row.un),
       text:searchFold(product.name + " UN " + row.un)}] : [];
   }) : mode === "multimodal" ? [...seaOptions, ...options, ...seaReferences] :
-    mode === "adr" ? [...roadReferences, ...options] : options;
-  const candidates = selectedId ? available.filter(option => option.row.id === selectedId) : available;
-  let found = catalogMatches(candidates, words);
-  if (mode === "iata" && !productSearch && !selectedId) {
-    const air = currentIataEntries().map(record => {
-      const road = referenceByNumber.get(record.number);
-      const text = searchFold([record.number, iataLabel(record), record.name,
-        !record.nameDa && road?.da, !record.nameDa && road?.en].filter(Boolean).join(" "));
-      return {record, text, label:record.number + " " + iataLabel(record)};
-    });
-    const direct = catalogMatches(air, words);
-    const airNumbers = new Set(direct.map(item => item.record.number));
-    const remaining = roadReferences.filter(item => !airNumbers.has("UN " + item.row.un))
-      .map(item => ({...item, note:"Ingen IATA-post i det tilsluttede opslag for den valgte DGR-udgave."}));
-    const matchesByNumber = new Map();
-    for (const item of found) {
-      const number = "UN " + item.row.un;
-      if (!matchesByNumber.has(number)) matchesByNumber.set(number, []);
-      matchesByNumber.get(number).push(item);
-    }
-    const additional = direct.filter(({record}) => !matchesByNumber.get(record.number)?.some(
-      ({row,index}) => matchesIataRow(record,row,index,model)));
-    found = catalogMatches([...additional, ...found, ...remaining], words);
-  }
+    mode === "adr" ? [...roadReferences, ...options] : [...options, ...iataReferenceOptions()];
+  const candidates = selectedId ? available.filter(option => option.row?.id === selectedId) : available;
+  const found = catalogMatches(candidates, words);
   const matches = found.slice(0, productSearch && boot.police ? 60 : 30);
   for (const option of matches) {
     if (option.reference) {
@@ -1040,7 +1014,7 @@ function searchGoods(input, card, model, selectedId) {
     button.type = "button";
     button.textContent = option.label;
     button.addEventListener("click", () => {
-      if (option.record) chooseIataRecord(card,model,option.record);
+      if (option.record) chooseIataReference(card,model,option);
       else select(card,option.row,option.index,option.product);
       input.focus();
     });
@@ -1062,7 +1036,8 @@ rowArea.addEventListener("input", event => {
   const model = cards.get(card);
   if (input.matches(".search") && mode === "iata") {
     model.air.search = input.value.slice(0,300);
-    paintIataLookup(card,model,false);
+    if (!model.air.search) clearIataSelection(model);
+    paintIataLine(card,model);
     searchGoods(input,card,model);
   } else if (input.matches(".search")) {
     model.id = "";
@@ -1138,8 +1113,9 @@ rowArea.addEventListener("change", event => {
   if (input.matches(".goods-source")) {
     if (mode === "iata") {
       model.air.source = input.value;
-      model.air.search = "";
-      paintIataLookup(card,model,false);
+      clearIataSelection(model);
+      paintIataLine(card,model);
+      paintPackageControls(card,model);
       const search = card.querySelector(".search");
       search.value = "";
       search.focus();
@@ -1772,13 +1748,28 @@ function applyLinkedSelection() {
   if (air) {
     draft.iataEdition = String(boot.iata.edition);
     document.querySelector("#iataEdition").value = draft.iataEdition;
-    chooseIataRecord(card,cards.get(card),air);
+    const model = cards.get(card);
+    const references = iataReferenceOptions().filter(item => item.record?.number === air.number);
+    const choices = options.filter(item => "UN " + item.row.un === air.number);
+    if (references.length === 1) chooseIataReference(card,model,references[0]);
+    else if (choices.length === 1) select(card,choices[0].row,choices[0].index);
+    else {
+      model.air.source = "catalog";
+      model.air.search = air.number;
+      paintIataLookup(card,model,true);
+      searchGoods(card.querySelector(".search"),card,model);
+    }
   } else if (product || row.names.length === 1) {
     select(card,row,nameIndex,product);
   } else {
     const input = card.querySelector(".search");
     const model = cards.get(card);
     model.search = "UN " + row.un;
+    if (mode === "iata") {
+      model.air.source = "catalog";
+      model.air.search = model.search;
+      paintIataLookup(card,model,true);
+    }
     input.value = model.search;
     searchGoods(input,card,model,row.id);
   }
