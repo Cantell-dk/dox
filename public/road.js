@@ -1593,20 +1593,21 @@ function segregationResult() {
       }
     }
   }
-  return {count:active.length,findings};
+  return findings;
 }
 
 function paintSegregation() {
   const box = document.querySelector("#segregation");
-  const {count,findings} = segregationResult();
-  box.hidden = count < 2;
-  if (box.hidden) return;
-  const html = '<h3>Sammenlæsning</h3>' + (findings.length ? '<ul>' + findings.map(item =>
-    '<li><strong>' + escapeHtml(item.label) + '</strong> · ' + escapeHtml(item.text) + '</li>').join("") + '</ul>' :
-    '<p>Ingen konflikter fundet i de kontrollerede regler.</p>') +
-    '<p class="muted">' + (mode === "multimodal" ? 'Kontrollen omfatter vejstrækning og søtransport. Kontrollér også N.O.S.-stoffers segregationsgruppe, særlige tabelposter og placering i lasttransportenheden.' :
-      mode === "iata" ? 'Kontrollér også stoffernes kemiske forenelighed, flyselskabets vilkår og den faktiske lastning.' :
-      'Kontrollen vedrører sammenlæsning af kolli. Sammenpakning i én yderemballage kræver særskilt vurdering.') + '</p>';
+  const findings = segregationResult();
+  box.hidden = !findings.length;
+  if (box.hidden) {
+    box.replaceChildren();
+    delete box.dataset.last;
+    box.removeAttribute("aria-invalid");
+    return;
+  }
+  const html = '<h3>Sammenlæsning</h3><ul>' + findings.map(item =>
+    '<li><strong>' + escapeHtml(item.label) + '</strong> · ' + escapeHtml(item.text) + '</li>').join("") + '</ul>';
   if (box.dataset.last !== html) {
     box.innerHTML = html;
     box.dataset.last = html;
@@ -1621,7 +1622,7 @@ function validatePackageIdentity(count,pack,prefix,report) {
 }
 
 function validate(report) {
-  for (const item of segregationResult().findings) {
+  for (const item of segregationResult()) {
     if (item.block) report(item.label + " · " + item.text,"#segregation");
   }
   if (!documentLines().length) report("Vælg gods til mindst én godslinje.",".search");
@@ -1732,6 +1733,10 @@ function pdfImage(value, cls, alt) {
   return imageData(value) ? `<img class="${cls}" src="${value}" alt="${alt}">` : "";
 }
 
+function hyphenatePackaging(text) {
+  return text.replace(/\b(aluminium|blik|bulk|gas|glas|krydsfiner|metal|papir|pap|plast|stor|stål|træ|wrap)(?=dunk|kasse|tromle|emballage|container|flaske|beholder|spand|sæk|palle|balle)/gi,"$1\u00ad");
+}
+
 function makePdfNode() {
   const node = document.createElement("div");
   node.className = "pdf-paper";
@@ -1745,7 +1750,7 @@ function makePdfNode() {
     const quantity = !model.empty && row.un !== "3509" && model.amount.trim() ? model.amount + " " + model.unit : "";
     const nem = row.cl === "1" && model.nem && escapeHtml(model.nem) + " kg NEM / <i>NEQ</i>";
     return `<tr><td>${escapeHtml(count)}</td>
-      <td>${escapeHtml(packaging)}${packagingEn !== packaging ? `<span class="pdf-en">${escapeHtml(packagingEn)}</span>` : ""}</td>
+      <td><span class="pdf-pack-da" lang="da">${escapeHtml(hyphenatePackaging(packaging))}</span>${packagingEn !== packaging ? `<span class="pdf-en">${escapeHtml(packagingEn)}</span>` : ""}</td>
       <td><strong>${escapeHtml(goodsText(row,model,"da"))}</strong><span class="pdf-en">${escapeHtml(goodsText(row,model,"en"))}</span>
       ${model.battery376 ? `<span>Transport i overensstemmelse med særlig bestemmelse 376${model.batteryCategory === "0" ? " · Transportkategori 0" : ""}</span>
         <span class="pdf-en">Carriage in accordance with special provision 376${model.batteryCategory === "0" ? " · Transport category 0" : ""}</span>` : ""}</td>

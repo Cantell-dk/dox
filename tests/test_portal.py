@@ -660,7 +660,10 @@ class PortalTest(unittest.TestCase):
                 card.locator(".suggestions button").first.click()
 
             expect(box).to_be_hidden()
+            pick(cards.first,"1203")
             pick(cards.last,"1203")
+            expect(box).to_be_hidden()
+            pick(cards.first,"0007")
             expect(box).to_contain_text("7.5.2.1")
             page.locator("[data-editor-action=pdf]").click()
             expect(box).to_have_attribute("aria-invalid","true")
