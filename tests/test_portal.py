@@ -236,7 +236,7 @@ class PortalTest(unittest.TestCase):
             expect(home.locator("#documents tbody tr")).to_have_count(0)
             grant("read")
             home.reload()
-            shared_row = home.locator("#documents tbody tr").filter(has_text="Ejer · Teamowner")
+            shared_row = home.locator("#documents tbody tr").filter(has=home.get_by_role("cell",name="A",exact=True))
             expect(shared_row.get_by_role("button",name="Se PDF")).to_be_visible()
             expect(shared_row.get_by_role("link",name="Genåbn og ret")).to_have_count(0)
             expect(shared_row.get_by_role("button",name="Slet")).to_have_count(0)
@@ -249,7 +249,8 @@ class PortalTest(unittest.TestCase):
             with home.expect_response(lambda r:r.url.endswith("/api/documents/copy")) as copied:
                 shared_row.get_by_role("button",name="Opret tilsvarende").click()
             self.assertTrue(copied.value.ok)
-            copy_id = copied.value.json()["id"]
+            home.wait_for_url("**/dokument?copy=*")
+            copy_id = home.evaluate("new URLSearchParams(location.search).get('copy')")
             self.assertNotEqual(copy_id,doc_id)
             expect(home.frame_locator("#editor").locator("#reference")).to_have_value("A")
             self.assertTrue(post(member,"/api/documents",{**doc,"id":copy_id,"copyId":copy_id,

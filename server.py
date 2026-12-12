@@ -542,7 +542,7 @@ def team_details(db, actor):
 
 
 SHARED_DOCUMENT_OWNERS = (
-    "SELECT g.owner_id, u.name AS owner_name, g.access FROM team_grants g "
+    "SELECT g.owner_id, g.access FROM team_grants g "
     "JOIN team_members a ON a.user_id=g.owner_id "
     "JOIN team_members b ON b.user_id=g.member_id AND b.team_id=a.team_id "
     "JOIN users u ON u.id=a.user_id AND u.active=1 WHERE g.member_id=?"
@@ -1099,8 +1099,8 @@ class Handler(BaseHTTPRequestHandler):
         params = (user_id,)
         if overview:
             sources = ("FROM documents d JOIN (" + SHARED_DOCUMENT_OWNERS +
-                       " UNION ALL SELECT id,name,'owner' FROM users WHERE id=?) owners ON owners.owner_id=d.user_id")
-            owner_fields = "owners.owner_id, owners.owner_name, owners.access, "
+                       " UNION ALL SELECT id,'owner' FROM users WHERE id=?) owners ON owners.owner_id=d.user_id")
+            owner_fields = "owners.owner_id, owners.access, "
             params = (user_id,user_id)
         rows = db.execute(
             f"SELECT {owner_fields}d.id, d.name, d.mode, d.created, {snapshot} ->> 'sender' AS sender, "
