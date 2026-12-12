@@ -185,7 +185,7 @@ class PortalTest(unittest.TestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
             def account(name):
-                page = browser.new_page(base_url=self.origin)
+                page = browser.new_context(base_url=self.origin).new_page()
                 password = secrets.token_urlsafe(24)
                 credentials = {"email":name+"@example.com","password":password}
                 for action, data in [("register",{**credentials,"name":name}),("login",credentials)]:
