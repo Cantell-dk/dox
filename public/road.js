@@ -1568,8 +1568,8 @@ function pointsEnglish() {
   const result = pointsResult();
   if (!result.eligible) return "";
   const format = value => value.toLocaleString("en-GB",{maximumFractionDigits:8});
-  return ["ADR 1.1.3.6", ...[...result.totals].sort().map(([tc,{quantities,points}]) =>
-    `Transport category ${tc}: ${quantityText(quantities,format)} · ${format(points)} points`),
+  return [...[...result.totals].sort().map(([tc,{quantities,points}]) =>
+    `ADR transport category ${tc}: ${quantityText(quantities,format)} · ${format(points)} points`),
     `Total: ${format(result.sum)} points`].join("\n");
 }
 function fireworkNotes() {
@@ -1768,7 +1768,7 @@ function makePdfNode() {
   }).join("");
   const points = pointsResult();
   const pointDetails = points.eligible ? [...points.totals].sort().map(([tc,value]) =>
-    `<p>Transportkategori / <i>Transport category</i> ${tc} · ${quantityText(value.quantities,formatPoint)} · ${formatPoint(value.points)} point</p>`).join("") : "";
+    `<p>ADR-transportkategori ${tc} / <i>ADR transport category ${tc}</i> · ${quantityText(value.quantities,formatPoint)} · ${formatPoint(value.points)} point</p>`).join("") : "";
   const fireworksNotes = fireworkNotes();
   node.innerHTML = `<header class="pdf-top"><h1>Transportdokument / <i>Transport document</i></h1>
     <span class="pdf-page-number"></span></header>
@@ -1787,7 +1787,7 @@ function makePdfNode() {
         <div class="pdf-goods-space" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
       </div>
       <section class="pdf-notes"><h2>Yderligere informationer / <i>Additional information</i></h2>
-        ${points.eligible ? `<p><strong>ADR 1.1.3.6</strong></p>${pointDetails}<p><strong>I alt / <i>Total</i> · ${formatPoint(points.sum)} point</strong></p>` : ""}
+        ${points.eligible ? `${pointDetails}<p><strong>I alt / <i>Total</i> · ${formatPoint(points.sum)} point</strong></p>` : ""}
         ${fireworksNotes.map(({da,en}) => `<p>${escapeHtml(da)}<span class="pdf-en">${escapeHtml(en)}</span></p>`).join("")}
         <p class="lines">${escapeHtml(draft.additional)}</p>
       </section>

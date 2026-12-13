@@ -837,6 +837,8 @@ class PortalTest(unittest.TestCase):
                 result = page.evaluate("renders.at(-1)")
                 self.assertIn("1088", result["html"])
                 self.assertIn("II", result["html"])
+                self.assertNotIn("ADR 1.1.3.6", result["html"])
+                self.assertIn("ADR transport category 2", result["html"])
                 if name in ("iata","multimodal"):
                     self.assertIn("Total: 27 points", result["html"])
                     self.assertEqual("Carriage in accordance with ADR 1.1.4.2.1" in result["html"],name == "iata")
