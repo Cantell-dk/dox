@@ -302,6 +302,7 @@ function paintSelection(card, model, restoreInput) {
   const is274 = valid && special(row,274);
   const is318 = valid && special(row,318);
   technical.hidden = !is274 && !is318;
+  technical.querySelector(".technical-english").hidden = domesticAdr();
   for (const label of technical.querySelectorAll(".term-label")) {
     label.textContent = is274 ? "Teknisk betegnelse" : "Smitstof (SP 318)";
   }
@@ -1329,6 +1330,9 @@ rowArea.addEventListener("click", event => {
 for (const key of common) document.getElementById(key).addEventListener("input", event => {
   const input = event.target;
   draft[key] = input.type === "checkbox" ? input.checked : input.value;
+  if (mode === "adr" && (key === "sender" || key === "recipient")) {
+    for (const field of rowArea.querySelectorAll(".technical-english")) field.hidden = domesticAdr();
+  }
   save();
 });
 for (const [id,plural] of [["packaging-single",false],["packaging-many",true]]) {
@@ -1696,7 +1700,7 @@ function validate(report) {
     if (special(row,274) || special(row,318)) {
       const missing = [];
       if (mode === "adr" && !model.techDa.trim()) missing.push(["dansk","[data-field=techDa]"]);
-      if (!model.techEn.trim()) missing.push(["engelsk","[data-field=techEn]"]);
+      if (!domesticAdr() && !model.techEn.trim()) missing.push(["engelsk","[data-field=techEn]"]);
       if (missing.length) {
         const term = special(row,274) ? "teknisk betegnelse" : "oplysninger om smitstoffet (SP 318)";
         report(prefix + "Indtast " + term + " på " + missing.map(([language]) => language).join(" og ") + ".",
@@ -1753,9 +1757,22 @@ function hyphenatePackaging(text) {
   return text.replace(/\b(aluminium|blik|bulk|gas|glas|krydsfiner|metal|papir|pap|plast|stor|stål|træ|wrap)(?=dunk|kasse|tromle|emballage|container|flaske|beholder|spand|sæk|palle|balle)/gi,"$1\u00ad");
 }
 
+function domesticAdr() {
+  const denmark = /(?<![\p{L}\p{N}])(?:danmark|denmark)(?![\p{L}\p{N}])/iu;
+  return mode === "adr" && denmark.test(draft.sender) && denmark.test(draft.recipient);
+}
+
+function printedDate(iso,format) {
+  if (!iso) return "";
+  const [year,month,day] = iso.split("-");
+  const months = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
+  return [day,format === "multimodal" ? months[Number(month)-1] : month,year].join("-");
+}
+
 function makePdfNode() {
   const node = document.createElement("div");
   node.className = "pdf-paper";
+  const domestic = domesticAdr();
   const contents = documentLines().map(model => {
     const row = documentRow(model.id);
     const pack = packageText(model);
@@ -1764,7 +1781,7 @@ function makePdfNode() {
     const packaging = model.bulk ? "Tank/bulk" : model.together ? "Sammenpakket" : pack;
     const packagingEn = model.bulk ? "Tank/bulk" : model.together ? "Packed together" : englishPack;
     const quantity = !model.empty && row.un !== "3509" && model.amount.trim() ? model.amount + " " + model.unit : "";
-    const nem = row.cl === "1" && model.nem && escapeHtml(model.nem) + " kg NEM / <i>NEQ</i>";
+    const nem = row.cl === "1" && model.nem && escapeHtml(model.nem) + (domestic ? " kg NEM" : " kg NEM / <i>NEQ</i>");
     return `<tr><td>${escapeHtml(count)}</td>
       <td><span class="pdf-pack-da" lang="da">${escapeHtml(hyphenatePackaging(packaging))}</span>${packagingEn !== packaging ? `<span class="pdf-en">${escapeHtml(packagingEn)}</span>` : ""}</td>
       <td><strong>${escapeHtml(goodsText(row,model,"da"))}</strong><span class="pdf-en">${escapeHtml(goodsText(row,model,"en"))}</span>
@@ -1774,7 +1791,7 @@ function makePdfNode() {
   }).join("");
   const points = pointsResult();
   const pointDetails = points.eligible ? [...points.totals].sort().map(([tc,value]) =>
-    `<p>ADR-transportkategori ${tc} / <i>ADR transport category ${tc}</i> · ${quantityText(value.quantities,formatPoint)} · ${formatPoint(value.points)} point</p>`).join("") : "";
+    `<p>ADR-transportkategori ${tc}${domestic ? "" : ` / <i>ADR transport category ${tc}</i>`} · ${quantityText(value.quantities,formatPoint)} · ${formatPoint(value.points)} point</p>`).join("") : "";
   const fireworksNotes = fireworkNotes();
   node.innerHTML = `<header class="pdf-top"><h1>Transportdokument / <i>Transport document</i></h1>
     <span class="pdf-page-number"></span></header>
@@ -1793,7 +1810,7 @@ function makePdfNode() {
         <div class="pdf-goods-space" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
       </div>
       <section class="pdf-notes"><h2>Yderligere informationer / <i>Additional information</i></h2>
-        ${points.eligible ? `${pointDetails}<p><strong>I alt / <i>Total</i> · ${formatPoint(points.sum)} point</strong></p>` : ""}
+        ${points.eligible ? `${pointDetails}<p><strong>I alt${domestic ? "" : " / <i>Total</i>"} · ${formatPoint(points.sum)} point</strong></p>` : ""}
         ${fireworksNotes.map(({da,en}) => `<p>${escapeHtml(da)}<span class="pdf-en">${escapeHtml(en)}</span></p>`).join("")}
         <p class="lines">${escapeHtml(draft.additional)}</p>
       </section>
@@ -1802,11 +1819,12 @@ function makePdfNode() {
           <div><p>Virksomhed / <i>Company:</i> ${escapeHtml(draft.issuer)}</p>
             <p>Navn / <i>Name:</i> ${escapeHtml(draft.issuerName)}</p>
             ${draft.reference ? `<p>Reference: ${escapeHtml(draft.reference)}</p>` : ""}</div>
-          <div><p>Dato / <i>Date:</i> ${escapeHtml(draft.date)}</p>
+          <div><p>Dato / <i>Date:</i> ${escapeHtml(printedDate(draft.date,"adr"))}</p>
             <p class="pdf-signature">Underskrift / <i>Signature:</i> ${pdfImage(draft.signature,"signature","Signatur")}</p></div>
         </div>
       </footer>
     </div>`;
+  if (domestic) node.querySelectorAll(".pdf-en").forEach(translation => translation.remove());
   return node;
 }
 function makeMultimodalPdf() {
@@ -1877,7 +1895,7 @@ function makeMultimodalPdf() {
     <div class="imdg-field imdg-receipt"><strong>21. RECEIVING ORGANISATION RECEIPT</strong><p>Received the above number of packages/containers/trailers in apparent good order and condition unless stated hereon.</p></div>
     ${field("20. Name of company")}${field("Haulier’s name")}${field("22. Name of company (of shipper preparing this note)",draft.issuer)}
     ${field("Name / Status of declarant")}${field("Vehicle reg. no.")}${field("Name / Status of declarant",[draft.issuerName,draft.issuerRole].filter(Boolean).join(" · "))}
-    ${field("Place and date")}${field("Signature and date")}${field("Place and date",[draft.issuerPlace,draft.date].filter(Boolean).join(" · "))}
+    ${field("Place and date")}${field("Signature and date")}${field("Place and date",[draft.issuerPlace,printedDate(draft.date,"multimodal")].filter(Boolean).join(" · "))}
     ${field("Signature of declarant")}${field("Driver’s signature")}<div class="imdg-field"><span>Signature of declarant</span>${pdfImage(draft.signature,"signature","Signature")}</div></div>`;
   documentPages.innerHTML = `<div class="pdf-paper pdf-multimodal">${header(false)}
     <div class="pdf-form">${top}${details}${goods}${footer}</div></div>
