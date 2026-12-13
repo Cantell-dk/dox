@@ -213,7 +213,7 @@ function shell(content, editor = false) {
 
 function previewPdf(blob, name, previewUrl, onDownload, pages = [], allowHide = false) {
   openModal("Gennemse transportdokument", `
-    <div class="modal-actions preview-actions"><a class="button secondary" id="open-pdf" target="_blank" rel="noopener">Åbn PDF i ny fane</a>
+    <div class="modal-actions preview-actions">
     ${onDownload ? '<button type="button" class="button" id="save-preview">Download og gem</button>' :
       `<a class="button" download="${clean(name)}">Download kopi</a>`}</div>
     ${allowHide ? '<label><input type="checkbox" id="hide-from-team"> Skjul dokumentet for teamet</label>' : ""}
@@ -231,25 +231,30 @@ function previewPdf(blob, name, previewUrl, onDownload, pages = [], allowHide = 
       preview.append(image);
     });
   } else modal.querySelector("iframe").src = previewUrl || displayUrl;
-  modal.querySelector("#open-pdf").href = previewUrl || displayUrl;
   if (onDownload) {
     const button = modal.querySelector("#save-preview");
     const status = modal.querySelector("#preview-save-status");
     button.addEventListener("click", async () => {
       button.disabled = true;
+      const tab = window.open("about:blank","_blank");
+      if (tab) tab.opener = null;
       try {
         status.hidden = false;
         status.textContent = "Gemmer dokumentet…";
-        const savedName = await onDownload(Boolean(modal.querySelector("#hide-from-team")?.checked));
+        const pdfUrl = await onDownload(Boolean(modal.querySelector("#hide-from-team")?.checked));
         status.textContent = "Gemt i dokumenthistorikken.";
-        const link = document.createElement("a");
-        link.download = savedName;
-        link.href = URL.createObjectURL(blob);
-        document.body.append(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+        if (tab && !tab.closed) {
+          tab.location.replace(pdfUrl);
+        } else {
+          const link = document.createElement("a");
+          link.href = pdfUrl;
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.textContent = "Åbn det gemte dokument";
+          status.append(" ",link);
+        }
       } catch (error) {
+        if (tab && !tab.closed) tab.close();
         status.textContent = "Dokumentet kunne ikke gemmes. " + error.message;
       } finally {
         button.disabled = false;
@@ -741,7 +746,8 @@ function editor() {
       const queued = (historySave || Promise.resolve()).then(async () => {
         if (copyId) await persist();
         if (message.blob.size > 9_000_000) throw new Error("PDF-filen er for stor til historikken.");
-        const result = await api("/api/documents", {id:historyId || copyId || job.transportId,historyId,copyId,owner,revision,hideFromTeam,generationId:job.id,name:job.name,mode:job.mode,
+        const id = historyId || copyId || job.transportId;
+        const result = await api("/api/documents", {id,historyId,copyId,owner,revision,hideFromTeam,generationId:job.id,name:job.name,mode:job.mode,
           snapshot:job.snapshot,pdf:await readPdf(message.blob)});
         if (copyId) {
           historyId = copyId;
@@ -752,7 +758,8 @@ function editor() {
         }
         if (historyId) revision = result.revision;
         notify("Transportdokumentet er gemt i historikken.");
-        return result.name;
+        const base = owner ? `/api/team/${owner}/documents` : "/api/documents";
+        return `${base}/${encodeURIComponent(id)}/pdf`;
       })
         .finally(() => {if (historySave === queued) historySave = undefined;});
       historySave = queued;
