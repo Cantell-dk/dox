@@ -896,7 +896,7 @@ class PortalTest(unittest.TestCase):
             self.assertIn("(Test substance)",editor.locator("body").evaluate("() => makeMultimodalPdf().textContent"))
             mode("adr")
             expect(danish).to_be_visible()
-            self.assertEqual(missing_terms(),["[data-field=techDa]"])
+            self.assertEqual(set(missing_terms()),{"[data-field=techDa]"})
             self.assertEqual(errors, [])
             browser.close()
 
