@@ -31,9 +31,9 @@ REGISTRATION_DOMAINS = {"politi": "politi.dk", "admin": "cantell.dk"}
 REGISTRATION_TOKEN_SECONDS = 30 * 60
 
 ADR_DRAFT_SLOT = "2027"
-DOCUMENT_SLOTS = {"adr": ADR_DRAFT_SLOT, "2027": ADR_DRAFT_SLOT, "multimodal": "multimodal", "iata": "iata"}
-DOCUMENT_MODES = ("adr", "multimodal", "iata")
-DOCUMENT_MODE_CHECK = "CHECK(mode IN ('adr', 'multimodal', 'iata'))"
+DOCUMENT_SLOTS = {"adr": ADR_DRAFT_SLOT, "rid": ADR_DRAFT_SLOT, "2027": ADR_DRAFT_SLOT, "multimodal": "multimodal", "iata": "iata"}
+DOCUMENT_MODES = ("adr", "rid", "multimodal", "iata")
+DOCUMENT_MODE_CHECK = "CHECK(mode IN ('adr', 'rid', 'multimodal', 'iata'))"
 ASSETS = {"segregation.js", "adr-display.js", "app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
           "html2pdf.js", "pdf-render.js", "purify.js", "logo.png", "logo-dark.webp", "favicon.png",
           "login-truck.webp", "uploads.css", "iata.js", "iata.css"}
@@ -208,17 +208,24 @@ def init_db():
             if statement.strip():
                 db.execute(statement)
 
+        restore_hidden = False
         if db.postgres:
-            old_mode = db.execute(
-                "SELECT 1 FROM pg_constraint WHERE conrelid='documents'::regclass "
-                "AND conname='documents_mode_check'"
-            ).fetchone()
-            if old_mode:
-                db.execute("ALTER TABLE documents DROP CONSTRAINT documents_mode_check, "
-                           "ADD CONSTRAINT documents_mode_allowed " + DOCUMENT_MODE_CHECK)
+            constraints = db.execute(
+                "SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint "
+                "WHERE conrelid='documents'::regclass AND conname IN ('documents_mode_check','documents_mode_allowed')"
+            ).fetchall()
+            for constraint in constraints:
+                if "'rid'" not in constraint["definition"]:
+                    db.execute("ALTER TABLE documents DROP CONSTRAINT " + constraint["conname"])
+            if not any("'rid'" in constraint["definition"] for constraint in constraints):
+                db.execute("ALTER TABLE documents ADD CONSTRAINT documents_mode_allowed " + DOCUMENT_MODE_CHECK)
         else:
             definition = db.execute("SELECT sql FROM sqlite_master WHERE name='documents'").fetchone()["sql"]
-            if "'iata'" not in definition:
+            if "'rid'" not in definition:
+                restore_hidden = db.execute("SELECT 1 FROM sqlite_master WHERE name='team_hidden_documents'").fetchone()
+                if restore_hidden:
+                    db.execute("CREATE TEMP TABLE saved_hidden AS SELECT user_id,id FROM team_hidden_documents")
+                    db.execute("DROP TABLE team_hidden_documents")
                 db.execute("ALTER TABLE documents RENAME TO documents_previous")
                 db.execute(documents)
                 db.execute("INSERT INTO documents SELECT user_id,id,name,mode,created,snapshot,pdf "
@@ -230,6 +237,9 @@ def init_db():
             user_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(user_id,id),
             FOREIGN KEY(user_id,id) REFERENCES documents(user_id,id) ON DELETE CASCADE
         )""")
+        if restore_hidden:
+            db.execute("INSERT INTO team_hidden_documents SELECT user_id,id FROM saved_hidden")
+            db.execute("DROP TABLE saved_hidden")
         sync_cantell_administrators(db)
 
 
@@ -695,7 +705,7 @@ def delete_user(db, target, data):
             # Personal drafts and history can refer to an ID even after a document was deleted.
             new_id = secrets.token_hex(16)
             snapshot = json.loads(doc["snapshot"])
-            snapshot["iataTransportId" if doc["mode"] == "iata" else "transportId"] = new_id
+            snapshot[{"iata":"iataTransportId","rid":"ridTransportId"}.get(doc["mode"],"transportId")] = new_id
             db.execute("UPDATE documents SET user_id=?,id=?,snapshot=? WHERE user_id=? AND id=?",
                        (recipient,new_id,export_json(snapshot),owner,doc["id"]))
     if plan["transferProducts"]:
@@ -983,7 +993,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(200, {"rows": catalog_rows(), "imdg": imdg_supplement(), "iata": iata_catalog(),
                                            "seaDefaults": json.loads((ROOT / "imdg-defaults.json").read_text()),
                                            "segregation": segregation_groups()})
-                if version in {"adr", "2027"}:
+                if version in {"adr", "rid", "2027"}:
                     return self.respond(200, catalog_json().encode())
         self.json(404, {"error": "Siden blev ikke fundet."})
 
@@ -1070,8 +1080,8 @@ class Handler(BaseHTTPRequestHandler):
                     defaults = self.read_draft(db,user["id"],USER_DEFAULT_SLOT)
                     for key in ("issuer","issuerName","issuerRole","issuerPlace","signature"):
                         details[key] = defaults.get(key,"")
-                details.update(transportId=secrets.token_hex(16),iataTransportId=secrets.token_hex(16))
-                copy_id = details["transportId"]
+                details.update(ridTransportId=secrets.token_hex(16),transportId=secrets.token_hex(16),iataTransportId=secrets.token_hex(16))
+                copy_id = details["ridTransportId" if mode == "rid" else "transportId"]
                 self.write_draft(db,user["id"],"copy:"+copy_id,{"roadDocument":export_json(details)})
                 result.update(id=copy_id,mode=mode)
             elif path == "/api/documents":

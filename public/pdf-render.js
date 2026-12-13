@@ -104,7 +104,7 @@ async function renderPages(source, template, continuation) {
 addEventListener("message", async event => {
   if (event.source !== parent || event.origin !== location.origin) return;
   const {type, html, design, id} = event.data || {};
-  if (type !== "cantell:render" || rendering || !["road","multimodal","iata"].includes(design)
+  if (type !== "cantell:render" || rendering || !["road","rid","multimodal","iata"].includes(design)
       || typeof html !== "string" || html.length > 4_500_000) return;
   rendering = true;
   const source = document.createElement("div");

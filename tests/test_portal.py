@@ -912,6 +912,23 @@ class PortalTest(unittest.TestCase):
             expect(english).to_be_visible()
             self.assertIn("Test substance",editor.locator("body").evaluate("() => makePdfNode().textContent"))
             editor.locator("#recipient").fill("Denmark")
+            mode("rid")
+            expect(danish).to_be_hidden()
+            expect(english).to_be_visible()
+            rail = editor.locator("body").evaluate("""() => {
+                const row = byId.get("1203-1");
+                const model = {...defaultRow(), id:row.id, bulk:true};
+                const tank = goodsText(row,model,"en");
+                model.bulk = false;
+                return [makePdfNode().textContent,tank,goodsText(row,model,"en")];
+            }""")
+            self.assertIn("Description of dangerous goods",rail[0])
+            self.assertIn("Test substance",rail[0])
+            self.assertNotIn("Godsidentifikation",rail[0])
+            self.assertNotIn("Dansk stofnavn",rail[0])
+            self.assertTrue(rail[1].startswith("33, UN 1203 "))
+            self.assertTrue(rail[2].startswith("UN 1203 "))
+            self.assertNotIn("(D/E)",rail[1])
             mode("multimodal")
             expect(english).to_be_visible()
             sea = editor.locator("body").evaluate("() => makeMultimodalPdf().textContent")

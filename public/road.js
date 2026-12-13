@@ -65,7 +65,7 @@ const multimodalFields = ["documentNumber","forwarder","emergencyPhone","vessel"
   "destination","container","seal","containerType","tare","totalGross","issuerPlace","issuerRole","carriageClause"];
 const common = ["sender","recipient","issuer","issuerName","date","reference","additional",...multimodalFields,...iataFields];
 const requestedMode = new URLSearchParams(location.search).get("mode");
-let mode = ["multimodal","iata"].includes(requestedMode) ? requestedMode : "adr";
+let mode = ["rid","multimodal","iata"].includes(requestedMode) ? requestedMode : "adr";
 const maxLines = 30;
 const seaFields = ["litres","net","gross"];
 const expandedBoxes = new WeakSet();
@@ -77,7 +77,7 @@ const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},innerPackages:[],packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
-const initialDoc = () => ({transportId:transportId(),iataTransportId:transportId(),iataOverpacks:[],sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
+const initialDoc = () => ({transportId:transportId(),iataTransportId:transportId(),ridTransportId:transportId(),iataOverpacks:[],sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
   additional:"", logo:"", signature:"",
   iataAircraft:"pax", iataWaybill:"", iataDeparture:"", iataDestination:"",
   iataEdition:String(Number(today.slice(0,4)) - 1959), iataHandling:"", iataCarriageClause:false,
@@ -119,7 +119,7 @@ function docName(extension) {
   const sender = draft.sender.trim().split("\n")[0].trim();
   const recipient = draft.recipient.trim().split("\n")[0].trim();
   if (!sender && !recipient) return null;
-  return [...[sender,recipient].filter(Boolean).map(s => s.slice(0,55)),draft.date || today, {adr:"ADR",multimodal:"Multimodal",iata:"IATA"}[mode]]
+  return [...[sender,recipient].filter(Boolean).map(s => s.slice(0,55)),draft.date || today, {adr:"ADR",rid:"RID",multimodal:"Multimodal",iata:"IATA"}[mode]]
     .join(" - ").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_") + "." + extension;
 }
 function labels(row, model) {
@@ -155,7 +155,7 @@ function listedEnvironmental(row) {
 const weightText = value => value > 0 && Number.isFinite(value) ? String(Number(value.toPrecision(14))) : "";
 function paintNetLocation(card, model) {
   const adrNet = card.querySelector(".adr-net");
-  const shared = mode === "adr" && Boolean(model.id && model.nemFactor);
+  const shared = landMode() && Boolean(model.id && model.nemFactor);
   adrNet.hidden = !shared;
   const destination = shared ? adrNet : card.querySelector(".multimodal-line");
   const label = card.querySelector(".net-weight");
@@ -254,6 +254,11 @@ for (const option of options) {
     if (variant) option.label += " · " + variant;
   }
 }
+function landMode() { return mode === "adr" || mode === "rid"; }
+function ridTank(row,model) {
+  const {tank,bulk} = transportOptions(row);
+  return model.bulk && tank && (!bulk || model.emptyTransport === "tank");
+}
 function paintTransport(card, model, row) {
   const {tank,bulk} = row ? transportOptions(row) : {};
   const input = card.querySelector('[data-field="bulk"]');
@@ -262,7 +267,10 @@ function paintTransport(card, model, row) {
   label.hidden = input.disabled;
   label.querySelector("span").textContent = tank && bulk ? "Tank eller bulk" : (tank ? "Tanktransport" : "Bulktransport");
   input.checked = model.bulk && !input.disabled;
-  card.querySelector('[data-field="emptyTransport"]').closest("label").hidden = !(mode === "adr" && model.empty && input.checked && tank && bulk);
+  const carriage = card.querySelector('[data-field="emptyTransport"]');
+  carriage.closest("label").firstChild.textContent = mode === "rid" ? "Transportform" : "Transportform for tom, urenset transport";
+  carriage.options[1].textContent = mode === "rid" ? "Tank" : "Tankvogn";
+  carriage.closest("label").hidden = !((mode === "rid" || mode === "adr" && model.empty) && input.checked && tank && bulk);
   setPackagingDisabled(card,model,input.checked);
   const lq = card.querySelector('[data-field="lq"]');
   lq.disabled = !allowsLq(row) || model.bulk;
@@ -278,8 +286,8 @@ function paintSelection(card, model, restoreInput) {
   const active = documentRow(model.id);
   const road = byId.get(model.id);
   rule.textContent = mode === "multimodal" && active?.seaOnly ? active.note :
-    mode === "adr" && road && !road.names.length ? road.note :
-    mode === "adr" && seaById.has(model.id) && !road ? "Posten findes ikke i ADR 2027." : "";
+    landMode() && road && !road.names.length ? road.note :
+    landMode() && seaById.has(model.id) && !road ? "Posten findes ikke i ADR 2027." : "";
   rule.hidden = !rule.textContent;
   if (mode === "iata") return paintIataLookup(card,model,restoreInput);
   card.querySelector(".goods-info-toggle").hidden = false;
@@ -307,12 +315,12 @@ function paintSelection(card, model, restoreInput) {
     label.textContent = is274 ? "Teknisk betegnelse" : "Smitstof (SP 318)";
   }
   const usePyrotechnicNames = Boolean(valid && row.un === "0478");
-  technical.querySelector(".copy-technical").hidden = usePyrotechnicNames || mode === "multimodal";
+  technical.querySelector(".copy-technical").hidden = usePyrotechnicNames || mode === "multimodal" || mode === "rid";
   const picker = technical.querySelector(".pyrotechnic-name");
   const danish = technical.querySelector('[data-field="techDa"]');
   const english = technical.querySelector('[data-field="techEn"]');
   picker.closest("label").hidden = picker.disabled = !usePyrotechnicNames;
-  danish.closest("label").hidden = danish.disabled = usePyrotechnicNames || mode === "multimodal";
+  danish.closest("label").hidden = danish.disabled = usePyrotechnicNames || mode === "multimodal" || mode === "rid";
   english.readOnly = usePyrotechnicNames;
   if (usePyrotechnicNames) {
     picker.value = pyrotechnicNames.has(model.techDa) ? model.techDa : "";
@@ -494,7 +502,7 @@ function hasPackingInput(packing, air) {
   const values = [packing.count,packing.pack,packing.amount,packing.net,packing.gross,packing.nem,
     packing.volume,packing.marks,...Object.values(packing.seaValues),
     air.quantity,air.airAmount,air.airNet,air.notes,air.authorization,air.radContent,air.radActivity,
-    air.category,air.ti,air.dimensions,air.radDescription,air.radCert,air.radExclusive,air.radA2,air.radAdr,air.radImdg,air.radFissile];
+    air.category,air.ti,air.dimensions,air.radDescription,air.radCert,air.radExclusive,air.radA2,air.radAdr,air.radRid,air.radImdg,air.radFissile];
   return values.some(value => String(value ?? "").trim()) ||
     packing.innerPackages.some(item => item.count || item.type || item.amount || item.custom);
 }
@@ -737,7 +745,7 @@ function paintRoadRadiation(card,model,row) {
     amount.oninput = update;
     unit.onchange = update;
     const remarks = box.querySelector("[data-rad-remarks]");
-    const key = mode === "adr" ? "radAdr" : "radImdg";
+    const key = mode === "rid" ? "radRid" : mode === "adr" ? "radAdr" : "radImdg";
     remarks.value = line[key];
     remarks.oninput = () => { line[key] = remarks.value; save(); };
     if (exempt) {
@@ -771,7 +779,7 @@ function roadRadiationText(row,line,lang) {
     en ? line.category : categoryDa[line.category], line.category !== "I-WHITE" && "TI " + line.ti, line.radFissile];
   values.push(line.radCert && (en ? "Certificate " : "Certifikat ") + line.radCert,line.radExclusive === "yes" && (en ? "EXCLUSIVE USE SHIPMENT" : "FORSENDELSE UNDER ENEANVENDELSE"),
     needsA2(row) && line.radA2 && (en ? "Total consignment activity: " : "Forsendelsens samlede aktivitet: ") + line.radA2 + " × A₂",
-    mode === "adr" ? line.radAdr : line.radImdg);
+    mode === "rid" ? line.radRid : mode === "adr" ? line.radAdr : line.radImdg);
   return values.filter(Boolean).join(" · ");
 }
 
@@ -782,7 +790,7 @@ function paintPackageControls(card,model) {
   const index = draft.rows.indexOf(model);
   const packedTogether = model.together || draft.rows[index + 1]?.together;
   const canAdd = air || (!model.bulk && !packedTogether);
-  const litresAllowed = mode !== "adr" || allowsAdrLitres(model);
+  const litresAllowed = !landMode() || allowsAdrLitres(model);
   const liquid = liquidClassification(model);
   const liquidChoice = card.querySelector(".sea-liquid-choice");
   liquidChoice.hidden = mode !== "multimodal" || liquid !== null;
@@ -1136,7 +1144,7 @@ function searchGoods(input, card, model, selectedId) {
     return row?.names[index] ? [{product,row,index,label:productLabel(product.name,row.un),
       text:searchFold(product.name + " UN " + row.un)}] : [];
   }) : mode === "multimodal" ? [...seaOptions, ...options, ...seaReferences] :
-    mode === "adr" ? [...roadReferences, ...options] : [...options, ...iataReferenceOptions()];
+    landMode() ? [...roadReferences, ...options] : [...options, ...iataReferenceOptions()];
   const candidates = selectedId ? available.filter(option => option.row?.id === selectedId) : available;
   const found = catalogMatches(candidates, words);
   const matches = found.slice(0, productSearch && boot.police ? 60 : 30);
@@ -1186,7 +1194,7 @@ rowArea.addEventListener("input", event => {
   } else if (input.dataset.field) {
     if (input.dataset.field === "unit") {
       const [unit,basis] = input.value.split(":");
-      switchRoadUnit(model,"unit",unit,mode !== "adr" || allowsAdrLitres(model));
+      switchRoadUnit(model,"unit",unit,!landMode() || allowsAdrLitres(model));
       setAmountBasis(model,basis === "per");
       paintNem(card,model);
       card.querySelector('[data-field="amount"]').value = model.amount;
@@ -1443,7 +1451,7 @@ for (const key of ["logo","signature"]) document.querySelector("#" + key + "-inp
 
 function sanitizeDraft(source) {
   const result = initialDoc();
-  for (const key of ["transportId","iataTransportId"]) {
+  for (const key of ["transportId","iataTransportId","ridTransportId"]) {
     if (/^[a-f0-9]{32}$/.test(source[key])) result[key] = source[key];
   }
   result.iataOverpacks = readIataOverpacks(source.iataOverpacks);
@@ -1529,7 +1537,7 @@ function pointsResult() {
     const tc = model.battery376 ? model.batteryCategory : category(row);
     let amount = Number(row.cl === "1" ? model.nem : model.amount);
     let unit = row.cl === "1" ? "kg" : model.unit;
-    if (mode !== "adr" && row.cl !== "1" && row.cl !== "2") {
+    if (!landMode() && row.cl !== "1" && row.cl !== "2") {
       const liquid = liquidClassification(model);
       unit = liquid === true ? "L" : liquid === false ? "kg" : model.unit;
       if (mode === "iata" && model.air.unit === unit) {
@@ -1661,11 +1669,11 @@ function validate(report) {
         "Angiv godsets tilstand for UN 1327.";
       report(prefix + message,"[data-field=hayCondition]");
     }
-    if (model.battery376 && (mode === "adr" || draft.carriageClause) && !["0","2"].includes(model.batteryCategory)) {
+    if (model.battery376 && (landMode() || draft.carriageClause) && !["0","2"].includes(model.batteryCategory)) {
       report(prefix + "Angiv transportkategori efter vurdering af det beskadigede eller defekte batteri.","[data-field=batteryCategory]");
     }
     const {tank,bulk} = transportOptions(row);
-    if (mode === "adr" && model.bulk && model.empty && tank && bulk && !["tank","bulk"].includes(model.emptyTransport)) {
+    if ((mode === "rid" || mode === "adr" && model.empty) && model.bulk && tank && bulk && !["tank","bulk"].includes(model.emptyTransport)) {
       report(prefix + "Vælg tankvogn eller bulktransport.","[data-field=emptyTransport]");
     }
     if (model.bulk && !tank && !bulk) {
@@ -1678,7 +1686,7 @@ function validate(report) {
     if (mode === "multimodal" && Object.values(model.sea).some(value => Number(value) < 0)) {
       report(prefix + "Mængde og vægt må ikke være negative.","[data-sea]");
     }
-    if (mode === "adr" && model.unit === "L" && positive(model.amount) && !allowsAdrLitres(draft.rows[model.goodsIndex])) {
+    if (landMode() && model.unit === "L" && positive(model.amount) && !allowsAdrLitres(draft.rows[model.goodsIndex])) {
       report(prefix + "Angiv mængden i kg for den valgte stofpost.","[data-field=unit],[data-package=unit]");
     }
     const quantities = mode === "multimodal" ? [model.sea.litres,model.sea.net] : [model.amount];
@@ -1729,10 +1737,12 @@ function goodsText(row, model, lang, multimodal = false) {
     !row.names[model.name][en ? 1 : 0].includes(en ? "WASTE" : "AFFALD");
   const residue = row.un === "3509" ? " (" + (en ? "WITH RESIDUES OF " : "MED RESTER AF ") +
     [...new Set(model.residue.split(",").map(value => value.trim()))].sort((a,b) => Number(a)-Number(b)).join(", ") + ")" : "";
-  const description = "UN " + row.un + " " + (waste ? (en ? "WASTE, " : "AFFALD, ") : "") + name +
+  const marked = model.bulk || ["3536","3563","3564"].includes(row.un);
+  const hazard = mode === "rid" && marked && row.c["20"] ? row.c["20"] + ", " : "";
+  const description = hazard + "UN " + row.un + " " + (waste ? (en ? "WASTE, " : "AFFALD, ") : "") + name +
     (tech && (special(row,274) || special(row,318)) ? " (" + tech + ")" : "") + residue;
   const group = row.c["4"];
-  const restrictions = [[labels(row,model),group].filter(Boolean).join(", "),multimodal ? "" : tunnel(row)].filter(Boolean).join(" ");
+  const restrictions = [[labels(row,model),group].filter(Boolean).join(", "),multimodal || mode === "rid" ? "" : tunnel(row)].filter(Boolean).join(" ");
 
   const environment = (model.env || listedEnvironmental(row)) && (multimodal ? "MARINE POLLUTANT" :
     !["3077","3082"].includes(row.un) && (en ? "ENVIRONMENTALLY HAZARDOUS" : "MILJØFARLIGT"));
@@ -1743,7 +1753,7 @@ function goodsText(row, model, lang, multimodal = false) {
   if (!multimodal && model.bulk) {
     const {tank,bulk} = transportOptions(row);
     if (tank && (!bulk || model.emptyTransport === "tank")) {
-      return (en ? "EMPTY TANK-VEHICLE, LAST LOAD: " : "TOM TANKVOGN, HAR SIDST INDEHOLDT: ") + goods;
+      return (mode === "rid" ? "EMPTY TANK-WAGON, LAST LOAD: " : en ? "EMPTY TANK-VEHICLE, LAST LOAD: " : "TOM TANKVOGN, HAR SIDST INDEHOLDT: ") + goods;
     }
   }
   return (en ? "EMPTY, UNCLEANED, " : "TOM, URENSET, ") + goods;
@@ -1773,19 +1783,21 @@ function makePdfNode() {
   const node = document.createElement("div");
   node.className = "pdf-paper";
   const domestic = domesticAdr();
+  const rail = mode === "rid";
+  const caption = (da,en,separator = " / ") => rail ? en : da + separator + "<i>" + en + "</i>";
   const contents = documentLines().map(model => {
     const row = documentRow(model.id);
     const pack = packageText(model);
     const englishPack = packageText(model,true);
     const count = model.together || model.bulk ? "" : model.count;
     const packaging = model.bulk ? "Tank/bulk" : model.together ? "Sammenpakket" : pack;
-    const packagingEn = model.bulk ? "Tank/bulk" : model.together ? "Packed together" : englishPack;
+    const packagingEn = model.bulk ? (rail ? (ridTank(row,model) ? "Tank" : "Bulk") : "Tank/bulk") : model.together ? "Packed together" : englishPack;
     const quantity = !model.empty && row.un !== "3509" && model.amount.trim() ? model.amount + " " + model.unit : "";
-    const nem = row.cl === "1" && model.nem && escapeHtml(model.nem) + (domestic ? " kg NEM" : " kg NEM / <i>NEQ</i>");
+    const nem = row.cl === "1" && model.nem && escapeHtml(model.nem) + (rail ? " kg NEQ" : domestic ? " kg NEM" : " kg NEM / <i>NEQ</i>");
     return `<tr><td>${escapeHtml(count)}</td>
-      <td><span class="pdf-pack-da" lang="da">${escapeHtml(hyphenatePackaging(packaging))}</span>${packagingEn !== packaging ? `<span class="pdf-en">${escapeHtml(packagingEn)}</span>` : ""}</td>
-      <td><strong>${escapeHtml(goodsText(row,model,"da"))}</strong><span class="pdf-en">${escapeHtml(goodsText(row,model,"en"))}</span>
-      ${model.battery376 ? `<span>Transport i overensstemmelse med særlig bestemmelse 376${model.batteryCategory === "0" ? " · Transportkategori 0" : ""}</span>
+      <td>${rail ? escapeHtml(packagingEn) : `<span class="pdf-pack-da" lang="da">${escapeHtml(hyphenatePackaging(packaging))}</span>${packagingEn !== packaging ? `<span class="pdf-en">${escapeHtml(packagingEn)}</span>` : ""}`}</td>
+      <td><strong>${escapeHtml(goodsText(row,model,rail ? "en" : "da"))}</strong>${rail ? "" : `<span class="pdf-en">${escapeHtml(goodsText(row,model,"en"))}</span>`}
+      ${model.battery376 ? `${rail ? "" : `<span>Transport i overensstemmelse med særlig bestemmelse 376${model.batteryCategory === "0" ? " · Transportkategori 0" : ""}</span>`}
         <span class="pdf-en">Carriage in accordance with special provision 376${model.batteryCategory === "0" ? " · Transport category 0" : ""}</span>` : ""}</td>
       <td>${escapeHtml(quantity)}${nem ? "<br>" + nem : ""}</td></tr>`;
   }).join("");
@@ -1793,34 +1805,34 @@ function makePdfNode() {
   const pointDetails = points.eligible ? [...points.totals].sort().map(([tc,value]) =>
     `<p>ADR-transportkategori ${tc}${domestic ? "" : ` / <i>ADR transport category ${tc}</i>`} · ${quantityText(value.quantities,formatPoint)} · ${formatPoint(value.points)} point</p>`).join("") : "";
   const fireworksNotes = fireworkNotes();
-  node.innerHTML = `<header class="pdf-top"><h1>Transportdokument / <i>Transport document</i></h1>
+  node.innerHTML = `<header class="pdf-top"><h1>${caption("Transportdokument","Transport document")}</h1>
     <span class="pdf-page-number"></span></header>
     <div class="pdf-form">
       <div class="pdf-addresses">
-        <div class="pdf-box"><p class="pdf-label">Afsender <i>Shipper</i></p><p class="lines">${escapeHtml(draft.sender)}</p></div>
-        <div class="pdf-adr"><span class="pdf-adr-mark" role="img" aria-label="ADR"></span></div>
-        <div class="pdf-box"><p class="pdf-label">Modtager <i>Consignee</i></p><p class="lines">${escapeHtml(draft.recipient)}</p></div>
+        <div class="pdf-box"><p class="pdf-label">${caption("Afsender","Shipper"," ")}</p><p class="lines">${escapeHtml(draft.sender)}</p></div>
+        <div class="pdf-adr">${rail ? "<strong>RID</strong>" : '<span class="pdf-adr-mark" role="img" aria-label="ADR"></span>'}</div>
+        <div class="pdf-box"><p class="pdf-label">${caption("Modtager","Consignee"," ")}</p><p class="lines">${escapeHtml(draft.recipient)}</p></div>
         <div class="pdf-brand">${pdfImage(draft.logo,"logo","Logo")}</div>
       </div>
       <div class="pdf-goods-box">
         <table class="pdf-goods"><thead><tr>
-          <th>Antal <i>Number</i></th><th>Emballage <i>Packaging</i></th>
-          <th>Godsidentifikation <i>Description of dangerous goods</i></th><th>Mængde <i>Quantity</i></th>
+          <th>${caption("Antal","Number"," ")}</th><th>${caption("Emballage","Packaging"," ")}</th>
+          <th>${caption("Godsidentifikation","Description of dangerous goods"," ")}</th><th>${caption("Mængde","Quantity"," ")}</th>
         </tr></thead><tbody>${contents}</tbody></table>
         <div class="pdf-goods-space" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
       </div>
-      <section class="pdf-notes"><h2>Yderligere informationer / <i>Additional information</i></h2>
-        ${points.eligible ? `${pointDetails}<p><strong>I alt${domestic ? "" : " / <i>Total</i>"} · ${formatPoint(points.sum)} point</strong></p>` : ""}
-        ${fireworksNotes.map(({da,en}) => `<p>${escapeHtml(da)}<span class="pdf-en">${escapeHtml(en)}</span></p>`).join("")}
+      <section class="pdf-notes"><h2>${caption("Yderligere informationer","Additional information")}</h2>
+        ${!rail && points.eligible ? `${pointDetails}<p><strong>I alt${domestic ? "" : " / <i>Total</i>"} · ${formatPoint(points.sum)} point</strong></p>` : ""}
+        ${fireworksNotes.map(({da,en}) => `<p>${escapeHtml(rail ? en : da)}${rail ? "" : `<span class="pdf-en">${escapeHtml(en)}</span>`}</p>`).join("")}
         <p class="lines">${escapeHtml(draft.additional)}</p>
       </section>
-      <footer class="pdf-footer"><h2>Udstedt af / <i>Issued by</i></h2>
+      <footer class="pdf-footer"><h2>${caption("Udstedt af","Issued by")}</h2>
         <div class="pdf-footer-fields">
-          <div><p>Virksomhed / <i>Company:</i> ${escapeHtml(draft.issuer)}</p>
-            <p>Navn / <i>Name:</i> ${escapeHtml(draft.issuerName)}</p>
+          <div><p>${caption("Virksomhed","Company:")} ${escapeHtml(draft.issuer)}</p>
+            <p>${caption("Navn","Name:")} ${escapeHtml(draft.issuerName)}</p>
             ${draft.reference ? `<p>Reference: ${escapeHtml(draft.reference)}</p>` : ""}</div>
-          <div><p>Dato / <i>Date:</i> ${escapeHtml(printedDate(draft.date,"adr"))}</p>
-            <p class="pdf-signature">Underskrift / <i>Signature:</i> ${pdfImage(draft.signature,"signature","Signatur")}</p></div>
+          <div><p>${caption("Dato","Date:")} ${escapeHtml(printedDate(draft.date,"adr"))}</p>
+            <p class="pdf-signature">${caption("Underskrift","Signature:")} ${pdfImage(draft.signature,"signature","Signatur")}</p></div>
         </div>
       </footer>
     </div>`;
@@ -1952,9 +1964,9 @@ pdfButton.addEventListener("click", () => {
     post("actions",{canAdd:lineCount() < maxLines,canPreview:false});
     status("Klargør PDF…");
     const design = mode === "adr" ? "road" : mode;
-    const node = {road:makePdfNode,multimodal:makeMultimodalPdf,iata:makeIataPdf}[design]();
+    const node = {road:makePdfNode,rid:makePdfNode,multimodal:makeMultimodalPdf,iata:makeIataPdf}[design]();
     save();
-    post("render",{transportId:mode === "iata" ? draft.iataTransportId : draft.transportId,design,html:node.outerHTML,name:docName("pdf"),snapshot:JSON.stringify(draft)});
+    post("render",{transportId:mode === "iata" ? draft.iataTransportId : mode === "rid" ? draft.ridTransportId : draft.transportId,design,html:node.outerHTML,name:docName("pdf"),snapshot:JSON.stringify(draft)});
   } catch (error) {
     if (mode === "iata") {
       if (error.message?.includes("Vælg flytype") || error.message?.includes("Cargo Aircraft Only")) {
@@ -1989,7 +2001,7 @@ addEventListener("message", event => {
     if (event.data.action === "reset") resetDocument();
     else document.getElementById(event.data.action).click();
   }
-  if (event.data?.type === "cantell:mode" && ["adr","multimodal","iata"].includes(event.data.mode)) {
+  if (event.data?.type === "cantell:mode" && ["adr","rid","multimodal","iata"].includes(event.data.mode)) {
     if (mode !== event.data.mode) {
       mode = event.data.mode;
       paintMode();

@@ -1,7 +1,7 @@
 "use strict";
 
 const iataFields = ["iataAircraft","iataWaybill","iataDeparture","iataDestination","iataEdition","iataHandling","iataCarriageClause"];
-const radFields = () => ({category:"",ti:"",dimensions:"",radDescription:"",radContent:"",radActivity:"",radFissile:"",radNuclide:"",radForm:"",radActivityUnit:"",radExclusive:"",radA2:"",radCert:"",radAdr:"",radImdg:""});
+const radFields = () => ({category:"",ti:"",dimensions:"",radDescription:"",radContent:"",radActivity:"",radFissile:"",radNuclide:"",radForm:"",radActivityUnit:"",radExclusive:"",radA2:"",radCert:"",radAdr:"",radRid:"",radImdg:""});
 const iataLine = () => ({number:"",entry:"",option:"",
   ...radFields(),authorization:"",quantity:"",unit:"",net:"",notes:"",overpack:"",
   classification:"",label:"",source:"",search:""});
