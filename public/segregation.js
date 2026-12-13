@@ -21,22 +21,23 @@ function checkGoodsPair(a,b,mode,edition) {
   const note = (text,block=false) => issues.push({text,block});
   const explosive = line => line.labels.some(label => label.startsWith("1"));
   if (mode !== "iata") {
+    const regulation = mode === "rid" ? "RID" : "ADR";
     const [ex,other] = explosive(a) ? [a,b] : [b,a];
     if (!a.empty && !b.empty && !a.bulk && !b.bulk && a.labels.length && b.labels.length && explosive(ex)) {
       if (ex.lq || other.lq) {
         if (other.lq && /^1\.[12356]/.test(ex.labels[0]) && !["UN 0161","UN 0499"].includes(ex.number)) {
-          note("ADR · Sammenlæsning med begrænsede mængder er forbudt efter 7.5.2.4.",mode === "adr");
+          note(regulation + " · Sammenlæsning med begrænsede mængder er forbudt efter 7.5.2.4.",mode === "adr" || mode === "rid");
         }
       }
       else if (explosive(other) && /^1\.\d[A-Z]$/.test(ex.labels[0]) && /^1\.\d[A-Z]$/.test(other.labels[0])) {
         const groups = [ex.labels[0].at(-1),other.labels[0].at(-1)];
         const restricted = groups[0] !== groups[1] && (groups.includes("A") || groups.includes("L") ||
           (groups.some(group => ["F","H","J"].includes(group)) && !groups.includes("S")));
-        if (restricted) note("ADR · Forenelighedsgrupperne må ikke sammenlæsses efter 7.5.2.2.",mode === "adr");
+        if (restricted) note(regulation + " · Forenelighedsgrupperne må ikke sammenlæsses efter 7.5.2.2.",mode === "adr" || mode === "rid");
       }
       else if (ex.labels[0].startsWith("1.") && ex.labels[0] !== "1.4S" && !explosive(other) &&
           ["2.1","2.2","2.3","3","4.1","4.2","4.3","5.2","6.1","6.2","7","8"].includes(other.labels[0])) {
-        note("ADR · Sammenlæsning af disse kolli er forbudt efter 7.5.2.1. Brug særskilte transportdokumenter efter 5.4.1.4.2.",mode === "adr");
+        note(regulation + " · Sammenlæsning af disse kolli er forbudt efter 7.5.2.1. Brug særskilte transportdokumenter efter 5.4.1.4.2.",mode === "adr" || mode === "rid");
       }
     }
   }

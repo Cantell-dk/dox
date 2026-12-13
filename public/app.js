@@ -447,7 +447,7 @@ function documentHistory(adminUserId, member) {
       list.innerHTML = documents.map((doc,index) => {
         const sharedOwner = member?.id || (doc.access && doc.access !== "owner" ? doc.owner_id : null);
         const access = member?.received || doc.access;
-        const mode = {adr:"ADR",multimodal:"Multimodal",iata:"IATA"}[doc.mode];
+        const mode = {adr:"ADR",rid:"RID",multimodal:"Multimodal",iata:"IATA"}[doc.mode];
         const id = encodeURIComponent(doc.id);
         const parties = [doc.sender,doc.recipient].map(address => String(address || "").trim().split(/\r?\n/,1)[0].trim()).filter(Boolean);
         const title = parties.join(" - ") || doc.name.replace(/\.pdf$/i,"").replace(/(?:^| - )\d{4}-\d{2}-\d{2} - (?:ADR|Multimodal|IATA)$/i,"") || "Transportdokument";
@@ -535,12 +535,13 @@ function editor() {
   let historyId = query.get("history"), copyId = query.get("copy");
   const owner = query.has("owner") ? Number(query.get("owner")) : null;
   let revision, historySave, productTimer;
-  let mode = ["multimodal","iata"].includes(query.get("version")) ? query.get("version") : "adr";
+  let mode = ["rid","multimodal","iata"].includes(query.get("version")) ? query.get("version") : "adr";
   shell(`<header class="intro"><h1>Transportdokument</h1>
     <p class="muted">${historyId ? "Klik på »Download og gem« for at opdatere dokumentet i historikken." : "Transportdokumentet gemmes i historikken, når du vælger »Download og gem«."}</p></header>
     <div class="toolbar"><fieldset class="segment" id="document-mode">
       <legend class="sr-only">Dokumenttype</legend>
       <label><input type="radio" name="document-mode" value="adr" aria-label="ADR" title="ADR"> <span aria-hidden="true">🚛 ADR</span></label>
+      <label><input type="radio" name="document-mode" value="rid" aria-label="RID" title="RID"> <span aria-hidden="true">🚆 RID</span></label>
       <label><input type="radio" name="document-mode" value="multimodal" aria-label="Multimodalt transportdokument" title="Multimodalt transportdokument"> <span aria-hidden="true">🚢 Multimodal</span></label>
       <label><input type="radio" name="document-mode" value="iata" aria-label="IATA Shipper’s Declaration" title="IATA Shipper’s Declaration"> <span aria-hidden="true">✈️ IATA</span></label>
     </fieldset><a class="button secondary" id="adr-lookup" href="/stoffer">Slå stof op</a></div>
@@ -700,7 +701,7 @@ function editor() {
       clearTimeout(timer);
       timer = setTimeout(() => persist().catch(() => {}), reset ? 0 : 240);
     } else if (message.type === "cantell:render" && !renderRequest) {
-      if (!["road","multimodal","iata"].includes(message.design) ||
+      if (!["road","rid","multimodal","iata"].includes(message.design) ||
           typeof message.html !== "string" || message.html.length > 4_500_000 ||
           typeof message.snapshot !== "string" || message.snapshot.length > 3_000_000 ||
           !/^[a-f0-9]{32}$/.test(message.transportId)) {
@@ -1190,9 +1191,9 @@ async function catalog() {
       <div class="lookup-body">${content}${action ? '<div class="lookup-action">' + action + '</div>' : ''}</div></section>`;
     const fact = (label,value) => value ? `<div><dt>${label}</dt><dd>${clean(value)}</dd></div>` : "";
     const link = (href,label) => `<a class="button secondary small" href="${href}">${label}</a>`;
-    const adrInfo = !row.lookupMode ? panel("ADR · Vejtransport",
+    const adrInfo = !row.lookupMode ? panel("ADR · Vejtransport og RID · Jernbanetransport",
       (note ? '<p class="note">' + clean(note) + '</p>' : '') + (detail ? '<dl class="detail-grid">' + detail + '</dl>' : ''),
-      row.names.length ? link("/dokument?pick=" + encodeURIComponent(row.id),"Brug i ADR-dokument") : "") : "";
+      row.names.length ? link("/dokument?pick=" + encodeURIComponent(row.id),"Brug i ADR-dokument") + link("/dokument?version=rid&amp;pick=" + encodeURIComponent(row.id),"Brug i RID-dokument") : "") : "";
     const seaFacts = [
       fact("Klasse og sekundærfarer",signature?.filter(code => /^\d/.test(code)).join(" + ") || sea?.c["5"]),
       fact("Emballagegruppe",sea?.c["4"]),fact("EmS",defaults?.ems),
