@@ -206,7 +206,7 @@ class PortalTest(unittest.TestCase):
                     db.execute("INSERT INTO user_products VALUES(?,?,'Test','test','1203-1','','{}')",
                                (secrets.token_hex(16),user))
                 db.execute("INSERT INTO drafts VALUES(?,'test','{}')",(owner,))
-                db.execute("INSERT INTO sessions VALUES('delete-session',?,9999999999)",(owner,))
+                db.execute("INSERT INTO sessions VALUES('delete-session',?,2000000000)",(owner,))
                 plan = server.deletion_plan(db,owner)
                 self.assertEqual((plan["transferDocuments"],plan["deleteDocuments"],plan["transferProducts"]),(1,1,1))
                 data = {"action":"delete","id":owner,"recipient":member,"email":"delete-owner@example.com","plan":plan}
