@@ -1,6 +1,6 @@
 "use strict";
 
-const iataFields = ["iataAircraft","iataWaybill","iataDeparture","iataDestination","iataEdition","iataHandling"];
+const iataFields = ["iataAircraft","iataWaybill","iataDeparture","iataDestination","iataEdition","iataHandling","iataCarriageClause"];
 const radFields = () => ({category:"",ti:"",dimensions:"",radDescription:"",radContent:"",radActivity:"",radFissile:"",radNuclide:"",radForm:"",radActivityUnit:"",radExclusive:"",radA2:"",radCert:"",radAdr:"",radImdg:""});
 const iataLine = () => ({number:"",entry:"",option:"",
   ...radFields(),authorization:"",quantity:"",unit:"",net:"",notes:"",overpack:"",
@@ -667,7 +667,8 @@ function makeIataPdf() {
         </div>
       </div>
       ${goods}
-      <div class="iata-handling">Additional Handling Information<div class="lines">${h([draft.emergencyPhone && "24-hour number / emergency contact: " + draft.emergencyPhone,draft.iataHandling].filter(Boolean).join("\n"))}</div></div>
+      <div class="iata-handling">Additional Handling Information<div class="lines">${h([draft.emergencyPhone && "24-hour number / emergency contact: " + draft.emergencyPhone,
+        draft.iataCarriageClause && adrCarriageStatement,pointsEnglish(),draft.iataHandling].filter(Boolean).join("\n"))}</div></div>
       <div class="iata-declaration">
         <div>I hereby declare that the contents of this consignment are fully and accurately described above by the proper shipping name, and are classified, packaged, marked and labelled/placarded, and are in all respects in proper condition for transport according to applicable international and national governmental regulations. I declare that all of the applicable air transport requirements have been met.</div>
         <div><div>Name of Signatory</div><b class="iata-signatory-value">${h(draft.issuerName)}</b><div>Date</div><b class="iata-signatory-value">${h(draft.date)}</b>

@@ -185,6 +185,70 @@ class PortalTest(unittest.TestCase):
             finally:
                 db.connection.rollback()
 
+    def test_delete_user_transfers_shared_data_and_preserves_team(self):
+        with server.database() as db:
+            db.lock_for_write()
+            try:
+                def account(name):
+                    return db.execute("INSERT INTO users(email,name,password,role) VALUES(?,?,?,'admin') RETURNING id",
+                                      (name+"@example.com",name,"unused")).fetchone()["id"]
+                owner,member,other = [account(name) for name in ("delete-owner","successor","outside")]
+                server.manage_team(db,owner,{"action":"create","name":"Overdragelse"})
+                key = server.team_details(db,owner)["team"]["key"]
+                server.manage_team(db,member,{"action":"join","key":key})
+                server.manage_team(db,owner,{"action":"grant","member":member,"access":"read"})
+                for name in ("shared","hidden"):
+                    doc_id = secrets.token_hex(16)
+                    db.execute("INSERT INTO documents VALUES(?,?,?,'adr',0,'{}',?)",(owner,doc_id,name,b"%PDF"))
+                    if name=="hidden":
+                        db.execute("INSERT INTO team_hidden_documents VALUES(?,?)",(owner,doc_id))
+                for user in (owner,member):
+                    db.execute("INSERT INTO user_products VALUES(?,?,'Test','test','1203-1','','{}')",
+                               (secrets.token_hex(16),user))
+                db.execute("INSERT INTO drafts VALUES(?,'test','{}')",(owner,))
+                db.execute("INSERT INTO sessions VALUES('delete-session',?,9999999999)",(owner,))
+                plan = server.deletion_plan(db,owner)
+                self.assertEqual((plan["transferDocuments"],plan["deleteDocuments"],plan["transferProducts"]),(1,1,1))
+                data = {"action":"delete","id":owner,"recipient":member,"email":"delete-owner@example.com","plan":plan}
+                for actor,info in [(owner,data),(other,{**data,"recipient":other}),(other,{**data,"plan":{}})]:
+                    with self.assertRaises(ValueError):
+                        server.Handler.manage_user(db,{"id":actor},info)
+                server.Handler.manage_user(db,{"id":other},data)
+                self.assertIsNone(db.execute("SELECT id FROM users WHERE id=?",(owner,)).fetchone())
+                docs = db.execute("SELECT name,id,snapshot FROM documents WHERE user_id=?",(member,)).fetchall()
+                self.assertEqual([d["name"] for d in docs],["shared"])
+                self.assertEqual(json.loads(docs[0]["snapshot"])["transportId"],docs[0]["id"])
+                self.assertEqual(len(db.execute("SELECT id FROM user_products WHERE user_id=?",(member,)).fetchall()),2)
+                self.assertEqual(server.team_details(db,member)["team"]["key"],key)
+                self.assertIsNone(db.execute("SELECT 1 FROM sessions WHERE user_id=?",(owner,)).fetchone())
+            finally:
+                db.connection.rollback()
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_admin_delete_confirmation(self):
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            headers = {"Origin":self.origin}
+            account = {"email":"delete-ui@example.com","password":secrets.token_urlsafe(24)}
+            self.assertTrue(page.request.post("/api/register",headers=headers,data={**account,"name":"Slettetest"}).ok)
+            self.assertTrue(page.request.post("/api/login",headers=headers,data=account).ok)
+            self.assertEqual(page.request.get("/api/admin/users/1/deletion").status,403)
+            self.assertEqual(page.request.post("/api/users",headers=headers,data={"action":"delete","id":1}).status,403)
+            self.assertTrue(page.request.post("/api/login",headers=headers,data={
+                "email":"admin@example.com","password":self.admin_password}).ok)
+            page.goto("/administration")
+            row = page.get_by_role("row").filter(has_text=account["email"])
+            row.get_by_role("button",name="Slet bruger").click()
+            expect(page.get_by_role("dialog")).to_contain_text(account["email"])
+            page.keyboard.press("Escape")
+            expect(row).to_be_visible()
+            row.get_by_role("button",name="Slet bruger").click()
+            page.get_by_role("button",name="Slet bruger permanent").click()
+            expect(row).to_have_count(0)
+            browser.close()
+
     def test_team_access_is_directional(self):
         with server.database() as db:
             ids = []
@@ -760,6 +824,7 @@ class PortalTest(unittest.TestCase):
             editor.locator('[data-field="pack"]').fill("4G Papkasser")
             editor.locator('[data-package="pack"]').fill("1A2 Ståltromler")
 
+            editor.locator("#iataCarriageClause").check()
             for name in ("iata", "multimodal", "adr"):
                 mode(name)
                 expect(editor.locator('[data-field="pack"]')).to_have_value("4G Papkasser")
@@ -772,6 +837,9 @@ class PortalTest(unittest.TestCase):
                 result = page.evaluate("renders.at(-1)")
                 self.assertIn("1088", result["html"])
                 self.assertIn("II", result["html"])
+                if name in ("iata","multimodal"):
+                    self.assertIn("Total: 27 points", result["html"])
+                    self.assertEqual("Carriage in accordance with ADR 1.1.4.2.1" in result["html"],name == "iata")
                 if name == "iata":
                     self.assertIn("364", result["html"])
                     self.assertIn("Acetal", result["html"])
@@ -786,6 +854,25 @@ class PortalTest(unittest.TestCase):
                     expect(editor.locator('[data-package="amount"]')).to_have_value("1")
                 expect(page.locator("dialog[open] #save-preview")).to_be_visible(timeout=20000)
                 page.keyboard.press("Escape")
+            for transport in ("multimodal","iata"):
+                mode(transport)
+                checks = editor.locator("body").evaluate("""() => {
+                    const original = draft.rows;
+                    try {
+                        const row = {...defaultRow(),id:"3082-1",count:"2",pack:"Dunke",unit:"L",perPackage:true};
+                        row.air.unit = "L";
+                        draft.rows = [row];
+                        return ["500","500.01",""].map(value => {
+                            row.amount = value;
+                            row.air.quantity = value;
+                            return pointsEnglish();
+                        });
+                    } finally {
+                        draft.rows = original;
+                    }
+                }""")
+                self.assertIn("Total: 1,000 points",checks[0])
+                self.assertEqual(checks[1:],["",""])
             self.assertEqual(errors, [])
             browser.close()
 

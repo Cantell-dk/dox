@@ -634,6 +634,89 @@ def manage_team(db, actor, data):
         raise ValueError("Ukendt teamhandling.")
 
 
+def deletion_plan(db, user_id):
+    membership = db.execute("SELECT team_id FROM team_members WHERE user_id=?", (user_id,)).fetchone()
+    team_id = membership["team_id"] if membership else None
+    members = db.execute("SELECT u.id,u.name,u.email,u.active FROM team_members m JOIN users u ON u.id=m.user_id "
+                         "WHERE m.team_id=? AND u.id<>? ORDER BY u.name,u.email", (team_id,user_id)).fetchall()
+    # Membership can survive deactivation. Base retention on the configured sharing rights.
+    shared = bool(db.execute("SELECT 1 FROM effective_team_grants g JOIN team_members m ON m.user_id=g.member_id "
+                             "WHERE g.owner_id=? AND m.team_id=?", (user_id,team_id)).fetchone())
+    docs = db.execute("SELECT COUNT(*) AS total, COUNT(h.id) AS hidden FROM documents d LEFT JOIN "
+                      "team_hidden_documents h ON h.user_id=d.user_id AND h.id=d.id WHERE d.user_id=?", (user_id,)).fetchone()
+    products = db.execute("SELECT COUNT(*) AS n FROM user_products WHERE user_id=?", (user_id,)).fetchone()["n"]
+    transfer = docs["total"] - docs["hidden"] if shared else 0
+    return {"recipients":[dict(m) for m in members if m["active"]], "transferDocuments":transfer,
+            "deleteDocuments":docs["total"]-transfer, "transferProducts":products if members else 0,
+            "deleteProducts":0 if members else products,
+            "needsRecipient":bool(members and (transfer or products or team_id == user_id))}
+
+
+def transfer_team(db, owner, preferred):
+    team = db.execute("SELECT * FROM teams WHERE owner_id=?", (owner,)).fetchone()
+    if not team:
+        return
+    members = db.execute("SELECT m.user_id,t.owner_id,u.active FROM team_members m JOIN users u ON u.id=m.user_id "
+                         "LEFT JOIN teams t ON t.owner_id=m.user_id WHERE m.team_id=? AND m.user_id<>? "
+                         "ORDER BY u.active DESC,m.user_id", (owner,owner)).fetchall()
+    if members:
+        available = [m["user_id"] for m in members if m["owner_id"] is None]
+        if not available:
+            raise ValueError("Teamet skal have et medlem, der kan overtage ejerskabet.")
+        successor = preferred if preferred in available else available[0]
+        db.execute("UPDATE teams SET invite=? WHERE owner_id=?", (secrets.token_urlsafe(24),owner))
+        db.execute("INSERT INTO teams(owner_id,name,invite) VALUES(?,?,?)",(successor,team["name"],team["invite"]))
+        db.execute("UPDATE team_members SET team_id=? WHERE team_id=?",(successor,owner))
+        db.execute("UPDATE official_cantell_team SET team_id=? WHERE team_id=?",(successor,owner))
+    else:
+        db.execute("DELETE FROM team_members WHERE team_id=?", (owner,))
+        db.execute("DELETE FROM official_cantell_team WHERE team_id=?", (owner,))
+    db.execute("DELETE FROM teams WHERE owner_id=?", (owner,))
+
+
+def delete_user(db, target, data):
+    owner = target["id"]
+    if data.get("email") != target["email"]:
+        raise ValueError("Brugeroplysningerne er ændret. Genåbn sletningen.")
+    plan = deletion_plan(db,owner)
+    if data.get("plan") != plan:
+        raise ValueError("Brugerens data eller team er ændret. Luk vinduet, og vælg Slet bruger igen.")
+    recipient = data.get("recipient")
+    if plan["needsRecipient"]:
+        if type(recipient) is not int or recipient not in [m["id"] for m in plan["recipients"]]:
+            raise ValueError("Vælg et aktivt medlem af brugerens team som modtager.")
+    else:
+        recipient = None
+    if plan["transferDocuments"]:
+        documents = db.execute("SELECT id,mode,snapshot FROM documents d WHERE user_id=? AND NOT EXISTS "
+                               "(SELECT 1 FROM team_hidden_documents h WHERE h.user_id=d.user_id AND h.id=d.id)",
+                               (owner,)).fetchall()
+        for doc in documents:
+            # Personal drafts and history can refer to an ID even after a document was deleted.
+            new_id = secrets.token_hex(16)
+            snapshot = json.loads(doc["snapshot"])
+            snapshot["iataTransportId" if doc["mode"] == "iata" else "transportId"] = new_id
+            db.execute("UPDATE documents SET user_id=?,id=?,snapshot=? WHERE user_id=? AND id=?",
+                       (recipient,new_id,export_json(snapshot),owner,doc["id"]))
+    if plan["transferProducts"]:
+        for product in db.execute("SELECT id,name,name_key FROM user_products WHERE user_id=? ORDER BY id",(owner,)).fetchall():
+            name,key = product["name"],product["name_key"]
+            suffix = 1
+            while db.execute("SELECT 1 FROM user_products WHERE user_id=? AND name_key=?",(recipient,key)).fetchone():
+                suffix += 1
+                name = f"{product['name'][:100]} ({suffix})"
+                key = name.casefold()
+            db.execute("UPDATE user_products SET user_id=?,name=?,name_key=? WHERE id=?",(recipient,name,key,product["id"]))
+    transfer_team(db,owner,recipient)
+    for table in ("team_grants","team_denials"):
+        db.execute(f"DELETE FROM {table} WHERE owner_id=? OR member_id=?", (owner,owner))
+    db.execute("DELETE FROM registration_links WHERE email=?", (target["email"],))
+    db.execute("DELETE FROM drafts WHERE slot LIKE ?", (f"team:{owner}:%",))
+    for table in ("sessions","drafts","documents","team_members"):
+        db.execute(f"DELETE FROM {table} WHERE user_id=?", (owner,))
+    db.execute("DELETE FROM users WHERE id=?", (owner,))
+
+
 def product_listing(db, user):
     result = police_products(db) if user["police"] else []
     for row in db.execute(
@@ -824,6 +907,11 @@ class Handler(BaseHTTPRequestHandler):
                                        "environmentalClassifications": sorted(environmental_classifications())})
             if path == "/api/documents":
                 return self.document_history(db, user["id"], parsed.query, overview=parse_qs(parsed.query).get("scope") == ["team"])
+            deletion = re.fullmatch(r"/api/admin/users/([1-9][0-9]*)/deletion",path)
+            if deletion:
+                if user["role"] != "admin":
+                    return self.json(403, {"error":"Kræver administratoradgang."})
+                return self.json(200,deletion_plan(db,int(deletion[1])))
             admin_documents = re.fullmatch(
                 r"/api/admin/users/([1-9][0-9]{0,8})/documents(?:/([a-f0-9]{32})/pdf)?", path
             )
@@ -1460,6 +1548,11 @@ class Handler(BaseHTTPRequestHandler):
         target = db.execute("SELECT * FROM users WHERE id=?", (target_id,)).fetchone()
         if not target:
             raise ValueError("Brugeren blev ikke fundet.")
+        if action == "delete":
+            if target_id == actor["id"]:
+                raise ValueError("Du kan ikke slette din egen administratorkonto.")
+            delete_user(db,target,data)
+            return
         if action == "police":
             Handler.set_police_profile(db, target_id, data.get("police"))
             return
