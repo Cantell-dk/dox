@@ -434,9 +434,12 @@ class PortalTest(unittest.TestCase):
             expect(page.locator("#preview-save-status")).to_contain_text("Prøv igen")
             page.unroute("**/api/documents")
             def download():
-                with page.expect_download() as downloaded:
+                expect(page.get_by_text("Åbn PDF i ny fane",exact=True)).to_have_count(0)
+                with page.context.expect_event("request",predicate=lambda r:r.url.endswith("/pdf") and r.is_navigation_request()) as opened, page.expect_popup() as popup:
                     save.click()
-                self.assertTrue(downloaded.value.suggested_filename.endswith(".pdf"))
+                response = page.request.get(opened.value.url)
+                self.assertTrue(response.body().startswith(b"%PDF-"))
+                popup.value.close()
                 expect(page.locator("#preview-save-status")).to_contain_text("Gemt")
                 page.keyboard.press("Escape")
                 page.get_by_role("link",name="Oversigt",exact=True).click()
