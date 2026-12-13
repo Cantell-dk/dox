@@ -1265,7 +1265,8 @@ async function admin() {
        <a class="button secondary small" href="/administration?bruger=${user.id}" aria-label="Se brug for ${clean(user.name)}">Se brug</a>
        ${user.id === currentUser.id ? '<span class="muted">Din konto</span>' : `
        <button class="button secondary small" type="button" data-id="${user.id}" data-action="reset">Ny adgangskode</button>
-       <button class="button secondary small" type="button" data-id="${user.id}" data-action="active">${user.active ? "Deaktiver" : "Aktivér"}</button>`}</div></td></tr>`).join("");
+       <button class="button secondary small" type="button" data-id="${user.id}" data-action="active">${user.active ? "Deaktiver" : "Aktivér"}</button>
+       <button class="button secondary small" type="button" data-id="${user.id}" data-action="delete">Slet bruger</button>`}</div></td></tr>`).join("");
   }
   bindForm(document.querySelector("#create-user"), async data => {
     await api("/api/users", {...data, police: data.police === "on", action:"create"});
@@ -1273,7 +1274,7 @@ async function admin() {
     await refresh();
     notify("Brugeren er oprettet.");
   });
-  list.addEventListener("click", event => {
+  list.addEventListener("click", async event => {
     const button = event.target.closest("button");
     const user = users.find(candidate => candidate.id === Number(button?.dataset.id));
     if (!user) return;
@@ -1293,6 +1294,31 @@ async function admin() {
         await refresh();
         modal.close();
         notify(roleChange ? "Brugerens rolle er opdateret." : "Brugerens profil er opdateret.");
+      });
+      return;
+    }
+    if (action === "delete") {
+      let plan;
+      try {
+        plan = await api(`/api/admin/users/${user.id}/deletion`);
+      } catch (error) {
+        notify(error.message);
+        return;
+      }
+      openModal("Slet bruger", `<form class="stack">
+        <p>Slet <strong>${clean(user.name)}</strong> (${clean(user.email)}) permanent?</p>
+        <p>Brugerens kladder, ${plan.deleteDocuments} dokumenter og ${plan.deleteProducts} produkter slettes.</p>
+        ${plan.needsRecipient ? `<p>${plan.transferDocuments} teamdelte dokumenter og ${plan.transferProducts} produkter overføres.</p>
+          <label>Modtager i teamet<select name="recipient" required><option value="">Vælg medlem</option>
+          ${plan.recipients.map(m => `<option value="${m.id}">${clean(m.name)} (${clean(m.email)})</option>`).join("")}</select></label>
+          ${plan.recipients.length ? "" : "<p>Teamet skal have et andet aktivt medlem, før brugeren kan slettes.</p>"}` : ""}
+        <p class="error" hidden role="alert"></p><button class="button" type="submit"
+          ${plan.needsRecipient && !plan.recipients.length ? "disabled" : ""}>Slet bruger permanent</button></form>`);
+      bindForm(modal.querySelector("form"), async data => {
+        await api("/api/users",{action,id:user.id,email:user.email,plan,recipient:Number(data.recipient) || null});
+        modal.close();
+        await refresh();
+        notify("Brugeren er slettet.");
       });
       return;
     }

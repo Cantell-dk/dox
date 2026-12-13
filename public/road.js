@@ -80,7 +80,7 @@ const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
 const initialDoc = () => ({transportId:transportId(),iataTransportId:transportId(),iataOverpacks:[],sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
   additional:"", logo:"", signature:"",
   iataAircraft:"pax", iataWaybill:"", iataDeparture:"", iataDestination:"",
-  iataEdition:String(Number(today.slice(0,4)) - 1959), iataHandling:"",
+  iataEdition:String(Number(today.slice(0,4)) - 1959), iataHandling:"", iataCarriageClause:false,
   ...Object.fromEntries(multimodalFields.map(key => [key, key === "carriageClause" ? false : ""])), rows:[defaultRow()]});
 const userDefaults = boot.defaults || {};
 const newDocument = () => ({...initialDoc(),...userDefaults});
@@ -1519,12 +1519,21 @@ function pointsResult() {
   let sum = 0;
   let incomplete = false;
   for (const model of documentLines()) {
-    const row = documentRow(model.id);
+    const row = byId.get(model.id);
     if (!row?.names[model.name]) {incomplete = true; continue;}
     if (model.lq && allowsLq(row) && !model.bulk) continue;
     const tc = model.battery376 ? model.batteryCategory : category(row);
-    const amount = Number(row.cl === "1" ? model.nem : model.amount);
-    const unit = row.cl === "1" ? "kg" : model.unit;
+    let amount = Number(row.cl === "1" ? model.nem : model.amount);
+    let unit = row.cl === "1" ? "kg" : model.unit;
+    if (mode !== "adr" && row.cl !== "1" && row.cl !== "2") {
+      const liquid = liquidClassification(model);
+      unit = liquid === true ? "L" : liquid === false ? "kg" : model.unit;
+      if (mode === "iata" && model.air.unit === unit) {
+        amount = Number(model.air.quantity) * Number(model.count);
+      } else {
+        amount = Number(unit === "L" ? model.sea.litres : model.sea.net);
+      }
+    }
     const gasType = row.cl === "2" ? row.c["3b"]?.[0] : "";
     const expected = ["1","8","9"].includes(gasType) ? "L" : ["2","3","4","5","6"].includes(gasType) ? "kg" : "";
     if (expected && unit !== expected) {
@@ -1554,6 +1563,7 @@ function pointsResult() {
 function quantityText(quantities, format) {
   return [...quantities].map(([unit,amount]) => format(amount) + " " + unit).join(" + ");
 }
+const adrCarriageStatement = "Carriage in accordance with ADR 1.1.4.2.1";
 function pointsEnglish() {
   const result = pointsResult();
   if (!result.eligible) return "";
@@ -1811,10 +1821,10 @@ function makeMultimodalPdf() {
     ${field("4. Shipper’s reference",draft.reference,"imdg-reference")}
     ${field("5. Freight Forwarder’s reference",draft.forwarder,"imdg-forwarder")}
   </div>`;
-  const handling = [draft.carriageClause && "Carriage in accordance with ADR 1.1.4.2.1",
+  const handling = [draft.carriageClause && adrCarriageStatement,
     draft.emergencyPhone && "Emergency telephone: " + draft.emergencyPhone,
     ...fireworkNotes().map(note => note.en),
-    draft.carriageClause && pointsEnglish(),draft.additional].filter(Boolean).join("\n");
+    pointsEnglish(),draft.additional].filter(Boolean).join("\n");
   const details = `<div class="imdg-details">
     ${field("6. Consignee",draft.recipient,"imdg-consignee")}
     ${field("7. Carrier (to be completed by the carrier)")}
