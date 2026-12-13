@@ -1863,13 +1863,11 @@ function makePdfNode() {
       </section>
       <footer class="pdf-footer"><h2>${caption("Udstedt af","Issued by")}</h2>
         <div class="pdf-footer-fields">
-          <div><div class="pdf-issuer-names">
-            <span>${caption("Virksomhed","Company:")}</span><span>${escapeHtml(draft.issuer)}</span>
-            <span>${caption("Navn","Name:")}</span><span>${escapeHtml(draft.issuerName)}</span>
-          </div>
-            ${draft.reference ? `<p>Reference: ${escapeHtml(draft.reference)}</p>` : ""}</div>
-          <div><p>${caption("Dato","Date:")} ${escapeHtml(printedDate(draft.date,"adr"))}</p>
-            <p class="pdf-signature">${caption("Underskrift","Signature:")} ${pdfImage(draft.signature,"signature","Signatur")}</p></div>
+          <span>${caption("Virksomhed","Company:")}</span><span>${escapeHtml(draft.issuer)}</span>
+          <p>${caption("Dato","Date:")} ${escapeHtml(printedDate(draft.date,"adr"))}</p>
+          <span>${caption("Navn","Name:")}</span><span>${escapeHtml(draft.issuerName)}</span>
+          <p class="pdf-signature">${caption("Underskrift","Signature:")} ${pdfImage(draft.signature,"signature","Signatur")}</p>
+          ${draft.reference ? `<p class="pdf-reference">Reference: ${escapeHtml(draft.reference)}</p>` : ""}
         </div>
       </footer>
     </div>`;
