@@ -1085,6 +1085,52 @@ class PortalTest(unittest.TestCase):
             browser.close()
 
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_product_nem_factor(self):
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            headers = {"Origin":self.origin}
+            account = {"email":"nem-factor@example.com","password":secrets.token_urlsafe(24)}
+            for path,data in [("register",{**account,"name":"Test"}),("login",account)]:
+                self.assertTrue(page.request.post("/api/"+path,headers=headers,data=data).ok)
+            self.assertTrue(page.request.post("/api/products",headers=headers,data={
+                "action":"create","name":"Faktorprodukt","classification":"0014-1","nameIndex":2,
+                "nemFactor":"0.25","net":"10","packaging":"Papkasse(r)"
+            }).ok)
+            page.goto("/dokument")
+            card = page.frame_locator("#editor").locator(".goods-card").first
+            card.locator(".goods-source").select_option("products")
+            card.locator(".search").fill("Faktorprodukt")
+            card.locator(".suggestions button").first.click()
+            card.locator("[data-field=count]").fill("2")
+            amount = card.locator("[data-field=amount]")
+            nem = card.locator("[data-field=nem]")
+            expect(nem).to_have_value("5")
+            amount.fill("40")
+            expect(card.locator("[data-field=net]")).to_have_value("40")
+            expect(nem).to_have_value("10")
+            card.locator("[data-field=unit]").select_option("kg:per")
+            expect(nem).to_have_value("5")
+            nem.fill("4")
+            amount.fill("24")
+            expect(nem).to_have_value("4")
+            nem.fill("")
+            expect(nem).to_have_value("6")
+            card.locator("[data-add-package]").click()
+            card.locator("[data-package=count]").fill("3")
+            card.locator("[data-package=amount]").fill("8")
+            expect(card.locator("[data-package=nem]")).to_have_value("2")
+            for mode in ("rid","multimodal","iata"):
+                page.locator(f'#document-mode label:has(input[value="{mode}"])').click()
+                expect(nem).to_have_value("6")
+                expect(card.locator("[data-package=nem]")).to_have_value("2")
+            card.locator("[data-air=quantity]").fill("12")
+            expect(nem).to_have_value("3")
+            self.assertEqual(card.evaluate("() => documentLines().map(line => line.nem)"),["6","6"])
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
     def test_preview_empty_rows_product_defaults_and_air_nem(self):
         from playwright.sync_api import expect, sync_playwright
         with sync_playwright() as pw:
