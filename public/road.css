@@ -129,6 +129,7 @@ dialog::backdrop {background:#293547b5}
 .pdf-paper .pdf-en {display:block;margin-top:3px;font-style:italic}
 .pdf-paper .pdf-notes,.pdf-paper .pdf-footer {border-top:1px solid #000;padding:7px 8px;overflow-wrap:anywhere}
 .pdf-paper .pdf-notes {min-height:115px}
+.pdf-paper .pdf-notes :is(h2,p,.pdf-en) {margin:0;line-height:inherit}
 .pdf-paper .pdf-footer {min-height:88px}
 .pdf-paper .pdf-footer-fields {display:grid;grid-template-columns:63% 37%;gap:0;margin-top:13px}
 .pdf-paper .pdf-footer-fields p {margin:2px 0}
