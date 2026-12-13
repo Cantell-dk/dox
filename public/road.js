@@ -1810,7 +1810,7 @@ function makePdfNode() {
     <div class="pdf-form">
       <div class="pdf-addresses">
         <div class="pdf-box"><p class="pdf-label">${caption("Afsender","Shipper"," ")}</p><p class="lines">${escapeHtml(draft.sender)}</p></div>
-        <div class="pdf-adr">${rail ? "<strong>RID</strong>" : '<span class="pdf-adr-mark" role="img" aria-label="ADR"></span>'}</div>
+        <div class="pdf-adr"><span class="pdf-transport-mark pdf-${rail ? "rid" : "adr"}-mark" role="img" aria-label="${rail ? "RID" : "ADR"}"></span></div>
         <div class="pdf-box"><p class="pdf-label">${caption("Modtager","Consignee"," ")}</p><p class="lines">${escapeHtml(draft.recipient)}</p></div>
         <div class="pdf-brand">${pdfImage(draft.logo,"logo","Logo")}</div>
       </div>
