@@ -174,6 +174,37 @@ function nemForBasis(packing,perPackage) {
   return count > 0 ? weightText(Number(packing.nem) * (perPackage ? 1 / count : count)) : "";
 }
 
+function productNem(model,packing,perPackage) {
+  const primary = model === packing;
+  if (!model.nemFactor || !model.id || (primary ? model.nemManual : packing.nem)) {
+    return nemForBasis(packing,perPackage);
+  }
+  const count = Number(packing.count);
+  const roadUnit = primary ? model.unit : packing.roadUnit;
+  let per = packing.perPackage && !model.bulk && !model.together;
+  let net = roadUnit === "kg" ? packing.amount : "";
+  if (mode === "multimodal" && !model.bulk && Object.hasOwn(packing.seaValues,"net")) {
+    net = packing.seaValues.net;
+  } else if (mode === "iata") {
+    const unit = primary ? model.air.unit : packing.unit;
+    if (unit === "kg") {
+      const amount = iataPackageAmount(model,packing,primary ? model.air.quantity : packing.airAmount,unit);
+      if (amount) { net = amount; per = true; }
+    } else if (unit === "kg G" && (primary ? model.air.net : packing.airNet)) {
+      net = primary ? model.air.net : packing.airNet;
+      per = true;
+    }
+  }
+  if (!net && packing.net && roadUnit !== "kg") { net = packing.net; per = false; }
+  if (!net && model.standardNet && (primary ? model.amountFromNet : !packing.amount)) {
+    net = model.standardNet;
+    per = true;
+  }
+  if (per !== perPackage && !positive(count)) return "";
+  const quantity = Number(net) * Number(model.nemFactor);
+  return weightText(per === perPackage ? quantity : perPackage ? quantity / count : quantity * count);
+}
+
 const nemLabel = perPackage => perPackage ? "NEM (kg pr. kolli)" : "NEM (kg i alt)";
 function paintNem(card,model) {
   const basis = mode === "iata" || (model.perPackage && !model.bulk && !model.together);
@@ -181,7 +212,7 @@ function paintNem(card,model) {
   card.classList.toggle("mixed-nem",mixed);
   card.querySelector(".package-nem-heading").textContent = mixed ? "NEM (kg)" : nemLabel(basis);
   card.querySelector(".nem .package-field-label").textContent = nemLabel(basis);
-  card.querySelector('[data-field="nem"]').value = nemForBasis(model,basis);
+  card.querySelector('[data-field="nem"]').value = productNem(model,model,basis);
 }
 
 function applyProductWeights(card, model) {
@@ -189,13 +220,12 @@ function applyProductWeights(card, model) {
   const hasCount = Number.isSafeInteger(count) && count > 0;
   const totals = {};
   if (model.standardNet) totals.net = hasCount ? weightText(Number(model.standardNet) * count) : "";
+  if (model.nemFactor && !model.amountFromNet && model.unit === "kg") {
+    const per = model.perPackage && !model.bulk && !model.together;
+    totals.net = per ? (hasCount ? weightText(Number(model.amount) * count) : "") : model.amount;
+  }
   if (model.standardGross) totals.gross = hasCount ? weightText(Number(model.standardGross) * count) : "";
   if (model.standardNem) totals.nem = hasCount ? weightText(Number(model.standardNem) * count) : "";
-  if (model.nemFactor && !model.nemManual) {
-    const net = mode === "multimodal" && Object.hasOwn(model.seaValues,"net") ?
-      seaQuantities(model,model,true).net : totals.net ?? model.net;
-    totals.nem = weightText(Number(net) * Number(model.nemFactor));
-  }
   if ("nem" in totals) model.nemPerPackage = false;
   if (model.amountFromNet) {
     const net = totals.net ?? model.net;
@@ -488,9 +518,9 @@ function bindSeaQuantities(grid,card,model,packing) {
       packing === model ? model.unit : packing.roadUnit,packing.perPackage,model.together);
     paintNem(card,model);
     if (packing !== model) {
-      grid.querySelector('[data-package="nem"]').value = nemForBasis(packing,packing.perPackage);
+      grid.querySelector('[data-package="nem"]').value = productNem(model,packing,packing.perPackage);
       grid.querySelector(".package-nem .package-field-label").textContent = nemLabel(packing.perPackage);
-    } else if (model.nemFactor && !model.nemManual) {
+    } else if (model.nemFactor) {
       applyProductWeights(card,model);
     }
     paintSeaQuantities(grid,model,packing,event.target);
@@ -519,10 +549,10 @@ function documentLines() {
         ![model.techDa,model.techEn,model.firework,model.residue,model.hazards,model.waste,model.empty,model.lq,model.env].some(Boolean)) return [];
     const first = {...model,lineLabel:label,goodsIndex:index,sea:seaQuantities(model,model,true),
       air:{...model.air,quantity:iataPackageAmount(model,model,model.air.quantity,model.air.unit)},
-      nem:nemForBasis(model,false),amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
+      nem:productNem(model,model,false),amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
     return [...(primary || !extras.length ? [first] : []),...extras.map(({line,packageIndex}) => ({
       ...model, goodsIndex:index, sea:seaQuantities(model,line,true), count:line.count, pack:line.pack, amount:line.perPackage ? total(line.amount,line.count) : line.amount,
-      unit:line.roadUnit, nem:nemForBasis(line,false), gross:line.gross, volume:line.volume, marks:line.marks, net:line.net, innerPackages:line.innerPackages,
+      unit:line.roadUnit, nem:productNem(model,line,false), gross:line.gross, volume:line.volume, marks:line.marks, net:line.net, innerPackages:line.innerPackages,
       bulk:false, together:false, lineLabel:label + " · Emballagelinje " + (packageIndex + 2),
       air:{...model.air,quantity:iataPackageAmount(model,line,line.airAmount,line.unit),
         unit:line.unit,option:line.option,overpack:line.overpack,
@@ -845,7 +875,7 @@ function paintPackageControls(card,model) {
     const field = name => group.querySelector(`[data-package="${name}"]`);
     const unit = field("unit");
     const paintLineNem = () => {
-      field("nem").value = nemForBasis(line,air || line.perPackage);
+      field("nem").value = productNem(model,line,air || line.perPackage);
       group.querySelector(".package-nem .package-field-label").textContent = nemLabel(air || line.perPackage);
     };
     if (air) {
@@ -919,6 +949,7 @@ function paintPackageControls(card,model) {
         paintLineNem();
         if (mode === "multimodal") paintSeaQuantities(grid,model,line);
       }
+      if (model.nemFactor) paintLineNem();
       save();
     };
     group.addEventListener("input",onInput);
@@ -1217,7 +1248,10 @@ rowArea.addEventListener("input", event => {
       syncSeaAmount(model,model.unit);
       clearIataQuantityOverride(model,model,model.unit);
     }
-    if (input.dataset.field === "net") model.standardNet = "";
+    if (input.dataset.field === "net") {
+      model.standardNet = "";
+      if (model.nemFactor && model.unit === "kg") model.amountFromNet = true;
+    }
     if (input.dataset.field === "gross") model.standardGross = "";
     if (input.dataset.field === "nem") {
       model.standardNem = "";
@@ -1231,7 +1265,7 @@ rowArea.addEventListener("input", event => {
       if (model.bulk) model.lq = false;
       paintTransport(card,model,documentRow(model.id));
     }
-    if (["count","net"].includes(input.dataset.field)) {
+    if (["count","net"].includes(input.dataset.field) || (model.nemFactor && ["amount","unit"].includes(input.dataset.field))) {
       applyProductWeights(card,model);
       if (mode === "multimodal" && !model.bulk) paintSeaQuantities(card.querySelector(".road-amounts"),model,model);
     }
@@ -1242,6 +1276,7 @@ rowArea.addEventListener("input", event => {
     card.querySelector('[data-field="amount"]').value = model.amount;
   }
   if (input.matches(".search") || ["bulk","together","seaLiquid"].includes(input.dataset.field)) paintPackageCards();
+  if (model.nemFactor && input.dataset.field) paintNem(card,model);
   if (input.matches(".search,[data-field]")) save();
 });
 rowArea.addEventListener("change", event => {

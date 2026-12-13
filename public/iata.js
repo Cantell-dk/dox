@@ -464,6 +464,8 @@ function bindIata() {
     } else {
       model.air[key] = event.target.value;
     }
+    if (model.nemFactor && key === "quantity") applyProductWeights(card,model);
+    else if (model.nemFactor) paintNem(card,model);
     if (key === "category") showRadioactiveFields(card,iataRecord(model.air),model.air);
     if (key === "unit") {
       model.air.quantity = "";
