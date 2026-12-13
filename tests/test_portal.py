@@ -878,6 +878,25 @@ class PortalTest(unittest.TestCase):
                 }""")
                 self.assertIn("Total: 1,000 points",checks[0])
                 self.assertEqual(checks[1:],["",""])
+            mode("multimodal")
+            editor.locator(".search").fill("3082")
+            editor.locator(".suggestions button").first.click()
+            danish = editor.locator("[data-field=techDa]")
+            english = editor.locator("[data-field=techEn]")
+            expect(danish).to_be_hidden()
+            expect(english).to_be_visible()
+            english.fill("Test substance")
+            def missing_terms():
+                return editor.locator("body").evaluate("""() => {
+                    const missing = [];
+                    validate((message,selector) => { if (selector.includes("tech")) missing.push(selector); });
+                    return missing;
+                }""")
+            self.assertEqual(missing_terms(),[])
+            self.assertIn("(Test substance)",editor.locator("body").evaluate("() => makeMultimodalPdf().textContent"))
+            mode("adr")
+            expect(danish).to_be_visible()
+            self.assertEqual(missing_terms(),["[data-field=techDa]"])
             self.assertEqual(errors, [])
             browser.close()
 

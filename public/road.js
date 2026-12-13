@@ -306,12 +306,12 @@ function paintSelection(card, model, restoreInput) {
     label.textContent = is274 ? "Teknisk betegnelse" : "Smitstof (SP 318)";
   }
   const usePyrotechnicNames = Boolean(valid && row.un === "0478");
-  technical.querySelector(".copy-technical").hidden = usePyrotechnicNames;
+  technical.querySelector(".copy-technical").hidden = usePyrotechnicNames || mode === "multimodal";
   const picker = technical.querySelector(".pyrotechnic-name");
   const danish = technical.querySelector('[data-field="techDa"]');
   const english = technical.querySelector('[data-field="techEn"]');
   picker.closest("label").hidden = picker.disabled = !usePyrotechnicNames;
-  danish.closest("label").hidden = danish.disabled = usePyrotechnicNames;
+  danish.closest("label").hidden = danish.disabled = usePyrotechnicNames || mode === "multimodal";
   english.readOnly = usePyrotechnicNames;
   if (usePyrotechnicNames) {
     picker.value = pyrotechnicNames.has(model.techDa) ? model.techDa : "";
@@ -1693,9 +1693,15 @@ function validate(report) {
     if (row.un === "0478" && !pyrotechnicNames.has(model.techDa)) {
       report(prefix + "Vælg en teknisk betegnelse i menuen.",".pyrotechnic-name");
     }
-    if ((special(row,274) || special(row,318)) && (!model.techDa.trim() || !model.techEn.trim())) {
-      report(prefix + (special(row,274) ? "Indtast teknisk betegnelse på dansk og engelsk." :
-        "Udfyld oplysningerne om smitstoffet på dansk og engelsk efter SP 318."),"[data-field=techDa],[data-field=techEn]");
+    if (special(row,274) || special(row,318)) {
+      const missing = [];
+      if (mode === "adr" && !model.techDa.trim()) missing.push(["dansk","[data-field=techDa]"]);
+      if (!model.techEn.trim()) missing.push(["engelsk","[data-field=techEn]"]);
+      if (missing.length) {
+        const term = special(row,274) ? "teknisk betegnelse" : "oplysninger om smitstoffet (SP 318)";
+        report(prefix + "Indtast " + term + " på " + missing.map(([language]) => language).join(" og ") + ".",
+          missing.map(([,selector]) => selector).join(","));
+      }
     }
     if (fireworks(row) && !/^[A-Z]{1,3}\/\S.+$/i.test(model.firework.trim())) {
       report(prefix + "Indtast fyrværkerireferencen med landekode, fx DK/…","[data-field=firework]");
