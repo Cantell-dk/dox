@@ -386,16 +386,43 @@ async function teamPage() {
     });
     return;
   }
-  shell(heading + `<section class="card"><h2>${clean(team.name)}</h2>
-    <p>Alle i teamet kan tilføje, redigere og slette produkter på den fælles <a href="/produkter">produktliste</a>.</p>
-    ${team.key ? `<label class="field">Teamnøgle<input class="control" readonly value="${clean(team.key)}"></label>` : ""}
-    <h3>Medlemmer</h3><div class="team-members">${team.members.map(m => `<div class="team-member">
-      <div><strong>${clean(m.name)}${m.id === currentUser.id ? " (dig)" : ""}</strong><br>${clean(m.email)}</div>
-      ${m.id === currentUser.id ? "" : `<label class="field">Adgang til mine dokumenter<select class="control" data-member="${m.id}" aria-label="Adgang til mine dokumenter for ${clean(m.name)}">
-      ${[["none","Ingen adgang"],["read","Læseadgang"],["write","Skriveadgang"]].map(([value,label]) =>
-        `<option value="${value}" ${value === (m.granted || "none") ? "selected" : ""}>${label}</option>`).join("")}</select></label>`}
-      ${m.received ? `<button class="button secondary small" data-documents="${m.id}">Vis dokumenter</button>` : ""}
-    </div>`).join("")}</div></section><div id="team-history"></div>`);
+  const members = team.members.map(member => {
+    const isCurrentUser = member.id === currentUser.id;
+    const initials = member.name.trim().split(/\s+/u).slice(0, 2)
+      .map(part => Array.from(part)[0] || "").join("").toLocaleUpperCase("da-DK");
+    return `<li class="team-member">
+      <div class="team-identity">
+        <span class="team-avatar" aria-hidden="true">${clean(initials)}</span>
+        <div>
+          <strong>${clean(member.name)}${isCurrentUser ? ' <span class="team-self">Dig</span>' : ""}</strong>
+          <span class="team-email">${clean(member.email)}</span>
+        </div>
+      </div>
+      ${isCurrentUser ? "" : `<label class="field team-access">
+        <span>Adgang til mine dokumenter</span>
+        <select class="control" data-member="${member.id}" aria-label="Adgang til mine dokumenter for ${clean(member.name)}">
+          ${[["none","Ingen adgang"],["read","Læseadgang"],["write","Skriveadgang"]].map(([value,label]) =>
+            `<option value="${value}" ${value === (member.granted || "none") ? "selected" : ""}>${label}</option>`).join("")}
+        </select>
+      </label>`}
+      ${member.received ? `<button class="button secondary team-documents" data-documents="${member.id}">Vis dokumenter</button>` : ""}
+    </li>`;
+  }).join("");
+  shell(heading + `<div class="team-page">
+    <section class="surface team-summary">
+      <div>
+        <h2>${clean(team.name)}</h2>
+        <p>Alle i teamet kan tilføje, redigere og slette produkter på den fælles <a href="/produkter">produktliste</a>.</p>
+      </div>
+      ${team.key ? `<label class="field team-key">Teamnøgle<input class="control" readonly value="${clean(team.key)}"></label>` : ""}
+    </section>
+    <section class="surface team-directory" aria-labelledby="team-members-heading">
+      <header class="team-directory-header"><h2 id="team-members-heading">Medlemmer <span class="team-count">(${team.members.length})</span></h2></header>
+      <div class="team-column-heading" aria-hidden="true"><span>Navn</span><span>Adgang til mine dokumenter</span></div>
+      <ul class="team-members" role="list">${members}</ul>
+    </section>
+    <div id="team-history"></div>
+  </div>`);
   for (const select of app.querySelectorAll("[data-member]")) select.addEventListener("change",async () => {
     const member = team.members.find(m => m.id === Number(select.dataset.member));
     select.disabled = true;

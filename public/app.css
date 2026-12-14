@@ -241,7 +241,43 @@ dialog.preview {width:min(94vw,920px)}
 @media(max-width:520px){.lookup-panel .detail-grid {grid-template-columns:1fr}}
 
 .team-forms {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
-.team-members {border-top:1px solid var(--line)}
-.team-member {display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:14px 0;border-bottom:1px solid var(--line)}
-.team-member > div {flex:1;min-width:min(100%,180px);overflow-wrap:anywhere}
-#team-history {margin-top:20px}
+.team-page {max-width:1080px;display:grid;gap:18px}
+.team-summary {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px 28px;padding:clamp(16px,3vw,26px);background:#f9fafc}
+.team-summary > div {flex:1 1 360px;min-width:0;overflow-wrap:anywhere}
+.team-summary p {max-width:58ch;margin-top:8px;color:var(--muted)}
+.team-key {width:min(100%,245px)}
+.team-key .control {font-weight:500}
+.team-directory {--team-padding:clamp(16px,3vw,26px)}
+.team-directory-header {padding:20px var(--team-padding)}
+.team-count {color:var(--muted);font-size:.875rem;font-weight:600;letter-spacing:normal}
+.team-members {list-style:none;padding:0;margin:0}
+.team-member,.team-column-heading {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(205px,.68fr) 145px;
+  align-items:center;
+  gap:12px clamp(14px,2.5vw,25px);
+  padding:12px var(--team-padding);
+}
+.team-column-heading {background:#f1f3f6;color:var(--muted);font-size:.875rem;font-weight:700}
+.team-member {border-top:1px solid var(--line);min-height:70px}
+.team-identity {display:grid;grid-template-columns:38px minmax(0,1fr);align-items:center;gap:12px;overflow-wrap:anywhere}
+.team-avatar {display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:#e8edf3;color:var(--blue-deep);font-weight:700;font-size:.81rem}
+.team-email {display:block;color:var(--muted);font-size:.875rem}
+.team-self {display:inline-block;margin-left:4px;padding:1px 7px;border-radius:10px;background:#edf0f5;font-weight:650;font-size:.75rem;vertical-align:middle}
+.team-access {grid-column:2}
+.team-access > span {display:none}
+.team-access select {font-weight:550}
+.team-documents {grid-column:3;justify-self:end;font-size:.875rem}
+#team-history:empty {display:none}
+@media (max-width:740px) {
+  .team-column-heading {display:none}
+  .team-member {grid-template-columns:minmax(0,1fr) auto;align-items:end;padding-block:16px}
+  .team-identity {grid-column:1 / -1}
+  .team-access {grid-column:1}
+  .team-access > span {display:block}
+  .team-documents {grid-column:2}
+}
+@media (max-width:430px) {
+  .team-member {grid-template-columns:minmax(0,1fr)}
+  .team-documents {grid-column:1;justify-self:start}
+}
