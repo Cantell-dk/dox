@@ -269,6 +269,34 @@ class PortalTest(unittest.TestCase):
             server.manage_team(db,owner,{"action":"grant","member":member,"access":"none"})
             self.assertFalse(server.team_access(db,owner,member))
 
+    def test_leaving_team_revokes_sharing_and_preserves_membership_choice(self):
+        with server.database() as db:
+            owner = db.execute("INSERT INTO users(email,name,password,role) VALUES(?,?,?,'admin') RETURNING id",
+                               ("leave-owner@example.com","Owner","unused")).fetchone()["id"]
+            member = db.execute("INSERT INTO users(email,name,password,role) VALUES(?,?,?,'admin') RETURNING id",
+                                ("leave-member@example.com","Member","unused")).fetchone()["id"]
+            server.manage_team(db,owner,{"action":"create","name":"Exit test"})
+            db.execute("INSERT INTO official_cantell_team VALUES(1,?)", (owner,))
+            server.sync_cantell_administrators(db)
+            key = server.team_details(db,owner)["team"]["key"]
+            server.manage_team(db,owner,{"action":"grant","member":member,"access":"read"})
+            server.manage_team(db,member,{"action":"leave"})
+            server.sync_cantell_administrators(db)
+            self.assertIsNone(server.team_details(db,member)["team"])
+            self.assertIsNone(server.team_access(db,owner,member))
+            self.assertIsNone(server.team_access(db,member,owner))
+            server.manage_team(db,member,{"action":"join","key":key})
+            self.assertEqual(server.team_access(db,owner,member),"write")
+            server.manage_team(db,owner,{"action":"leave"})
+            server.sync_cantell_administrators(db)
+            self.assertIsNone(server.team_details(db,owner)["team"])
+            successor_team = server.team_details(db,member)["team"]
+            self.assertEqual(successor_team["name"],"Exit test")
+            self.assertNotEqual(successor_team["key"],key)
+            server.manage_team(db,member,{"action":"leave"})
+            self.assertIsNone(server.team_details(db,member)["team"])
+            self.assertIsNone(db.execute("SELECT 1 FROM teams WHERE owner_id=?", (member,)).fetchone())
+
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
     def test_team_sharing(self):
         from playwright.sync_api import expect, sync_playwright

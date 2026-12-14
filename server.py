@@ -144,6 +144,9 @@ def init_db():
             user_id INTEGER PRIMARY KEY REFERENCES users(id), team_id INTEGER NOT NULL REFERENCES teams(owner_id)
         );
         CREATE INDEX IF NOT EXISTS team_members_team ON team_members(team_id);
+        CREATE TABLE IF NOT EXISTS team_auto_join_opt_out (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+        );
         CREATE TABLE IF NOT EXISTS team_grants (
             owner_id INTEGER NOT NULL REFERENCES users(id), member_id INTEGER NOT NULL REFERENCES users(id),
             access TEXT NOT NULL CHECK(access IN ('read','write')), PRIMARY KEY(owner_id,member_id)
@@ -565,7 +568,8 @@ def sync_cantell_administrators(db):
     if official:
         team_id = official["team_id"]
     else:
-        founder = db.execute("SELECT id FROM users WHERE email='mh@cantell.dk' AND role='admin' AND active=1").fetchone()
+        founder = db.execute("SELECT id FROM users WHERE email='mh@cantell.dk' AND role='admin' AND active=1 "
+                             "AND id NOT IN (SELECT user_id FROM team_auto_join_opt_out)").fetchone()
         if not founder:
             return
         team_id = founder["id"]
@@ -573,6 +577,7 @@ def sync_cantell_administrators(db):
                    (team_id,"Cantell",secrets.token_urlsafe(24)))
         db.execute("INSERT INTO official_cantell_team(singleton,team_id) VALUES(1,?)", (team_id,))
     db.execute("INSERT INTO team_members(user_id,team_id) SELECT id,? FROM users WHERE role='admin' AND active=1 "
+               "AND id NOT IN (SELECT user_id FROM team_auto_join_opt_out) "
                "ON CONFLICT(user_id) DO UPDATE SET team_id=excluded.team_id WHERE team_members.team_id<>excluded.team_id",
                (team_id,))
 
@@ -627,6 +632,16 @@ def manage_team(db, actor, data):
                 raise ValueError("Teamnøglen er ugyldig.")
             team_id = team["owner_id"]
         db.execute("INSERT INTO team_members(user_id,team_id) VALUES(?,?)", (actor,team_id))
+        db.execute("DELETE FROM team_auto_join_opt_out WHERE user_id=? "
+                   "AND EXISTS (SELECT 1 FROM official_cantell_team WHERE team_id=?)", (actor,team_id))
+    elif action == "leave":
+        if not membership:
+            return
+        db.execute("INSERT INTO team_auto_join_opt_out(user_id) VALUES(?) ON CONFLICT DO NOTHING", (actor,))
+        if membership["team_id"] == actor:
+            transfer_team(db, actor, None)
+        db.execute("DELETE FROM team_members WHERE user_id=?", (actor,))
+        db.execute("DELETE FROM team_grants WHERE owner_id=? OR member_id=?", (actor,actor))
     elif action == "grant" and membership:
         member, access = data.get("member"), data.get("access")
         if (type(member) is not int or member == actor or access not in ("none","read","write") or

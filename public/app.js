@@ -422,8 +422,26 @@ async function teamPage() {
       <div class="team-column-heading" aria-hidden="true"><span>Navn</span><span>Adgang til mine dokumenter</span></div>
       <ul class="team-members" role="list">${members}</ul>
     </section>
+    <div><button type="button" class="button secondary" id="leave-team">Forlad team</button></div>
     <div id="team-history"></div>
   </div>`);
+  const leaveButton = app.querySelector("#leave-team");
+  leaveButton.addEventListener("click", async () => {
+    const ownership = team.key
+      ? (team.members.length > 1 ? " Et andet medlem overtager teamet og får en ny teamnøgle." : " Teamet lukkes, hvis du er det sidste medlem.")
+      : "";
+    if (!confirm(`Vil du forlade ${team.name}? Deling af produkter og dokumenter mellem dig og teamet ophører. Dine egne produkter og dokumenter bliver på din konto.${ownership}`)) return;
+    leaveButton.disabled = true;
+    try {
+      await api("/api/team", {action:"leave"});
+      await teamPage();
+      notify("Du har forladt teamet.");
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      leaveButton.disabled = false;
+    }
+  });
   for (const select of app.querySelectorAll("[data-member]")) select.addEventListener("change",async () => {
     const member = team.members.find(m => m.id === Number(select.dataset.member));
     select.disabled = true;
