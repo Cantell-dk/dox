@@ -167,6 +167,7 @@ function showRegistration() {
 const icons = {
   file:'<path d="M7 3h7l4 4v14H7z M14 3v5h4 M9.5 12h6 M9.5 16h6"/>',
   search:'<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+  products:'<path d="M4 7l8-4 8 4v10l-8 4-8-4z M4 7l8 4 8-4 M12 11v10 M8 5l8 4"/>',
   ship:'<path d="M3 16l2 3h14l2-3-9-5z M7 14V7h10v7 M12 7V3 M3 22h18"/>'
 };
 function icon(name) {
@@ -549,6 +550,7 @@ function home() {
   const cards = [
     ["file","Transportdokument","Lav transportdokumenter til vej, sø og luft, og hent den færdige PDF.","/dokument","Opret dokument"],
     ["search","Opslag i stoflisten","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
+    ["products","Produktliste","Gem produkter med deres klassificering og emballage, så du kan genbruge dem i transportdokumenter.","/produkter","Åbn produktlisten"],
   ];
   shell(`<section class="dash-hero"><div><h1>Cantell Dox</h1>
     <p>${tagline}</p></div></section>

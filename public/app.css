@@ -70,7 +70,6 @@ select.control {appearance:none; padding-right:34px; background:linear-gradient(
 .intro p {max-width:74ch}
 .dash-hero {display:grid; position:relative; isolation:isolate; overflow:hidden; min-height:246px; padding:34px clamp(24px,4vw,57px); gap:26px; border-radius:20px; background:var(--blue); color:white; margin-bottom:23px}
 .dash-hero > div:first-child {align-self:center; display:grid; justify-items:start; gap:10px}
-.dash-hero::after {content:""; position:absolute; inset:auto 0 0; height:4px; background:var(--cantell-orange)}
 .dash-hero p {color:#e2e8ef}
 .dash-hero .eyebrow {color:#d1dae6}
 .dash-hero h1 {font-size:clamp(2.4rem,4.7vw,4.3rem); letter-spacing:-.055em}
@@ -78,6 +77,7 @@ select.control {appearance:none; padding-right:34px; background:linear-gradient(
 .card,.surface {background:#fff; border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow)}
 .card {padding:23px; display:grid; justify-items:start; align-content:start; gap:10px}
 .card .button {margin-top:7px}
+.cards .card {grid-template-rows:auto auto 1fr auto;align-items:start}
 .card-icon {height:43px; width:43px; border-radius:11px; display:grid; place-items:center; background:var(--cantell-orange-soft); color:var(--cantell-orange-text)}
 .card-icon svg {width:23px; height:23px}
 .note {padding:13px 15px; border:1px solid #d0d7e1; border-left:4px solid var(--blue); border-radius:9px; background:#edf0f5; color:var(--blue-deep); font-size:.93rem; margin-bottom:16px}
@@ -142,7 +142,6 @@ dialog.preview {width:min(94vw,920px)}
   .topbar-inner {gap:12px}
   .nav a {padding:0 7px}
   .account-name {display:none}
-  .cards {grid-template-columns:repeat(2,minmax(0,1fr))}
   .admin-grid {grid-template-columns:1fr}
 }
 @media(max-width:620px) {
