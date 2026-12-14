@@ -415,7 +415,7 @@ async function teamPage() {
         <h2>${clean(team.name)}</h2>
         <p>Alle i teamet kan tilføje, redigere og slette produkter på den fælles <a href="/produkter">produktliste</a>.</p>
       </div>
-      ${team.key ? `<label class="field team-key">Teamnøgle<input class="control" readonly value="${clean(team.key)}"></label>` : ""}
+      <label class="field team-key">Teamnøgle<textarea class="control" rows="2" readonly spellcheck="false">${clean(team.key)}</textarea></label>
     </section>
     <section class="surface team-directory" aria-labelledby="team-members-heading">
       <header class="team-directory-header"><h2 id="team-members-heading">Medlemmer <span class="team-count">(${team.members.length})</span></h2></header>
@@ -427,7 +427,7 @@ async function teamPage() {
   </div>`);
   const leaveButton = app.querySelector("#leave-team");
   leaveButton.addEventListener("click", async () => {
-    const ownership = team.key
+    const ownership = team.isOwner
       ? (team.members.length > 1 ? " Et andet medlem overtager teamet og får en ny teamnøgle." : " Teamet lukkes, hvis du er det sidste medlem.")
       : "";
     if (!confirm(`Vil du forlade ${team.name}? Deling af produkter og dokumenter mellem dig og teamet ophører. Dine egne produkter og dokumenter bliver på din konto.${ownership}`)) return;

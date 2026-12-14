@@ -260,6 +260,10 @@ class PortalTest(unittest.TestCase):
             server.manage_team(db,owner,{"action":"create","name":"Adgangstest"})
             key = server.team_details(db,owner)["team"]["key"]
             server.manage_team(db,member,{"action":"join","key":key})
+            self.assertEqual(server.team_details(db,member)["team"]["key"],key)
+            self.assertFalse(server.team_details(db,member)["team"]["isOwner"])
+            self.assertTrue(server.team_details(db,owner)["team"]["isOwner"])
+            self.assertIsNone(server.team_details(db,other)["team"])
             for outsider in (owner,member):
                 with self.assertRaises(ValueError):
                     server.manage_team(db,outsider,{"action":"grant","member":other,"access":"write"})
@@ -285,6 +289,9 @@ class PortalTest(unittest.TestCase):
             self.assertIsNone(server.team_details(db,member)["team"])
             self.assertIsNone(server.team_access(db,owner,member))
             self.assertIsNone(server.team_access(db,member,owner))
+            with self.assertRaisesRegex(ValueError,"Teamnøglen er ugyldig"):
+                server.manage_team(db,member,{"action":"join","key":key})
+            key = server.team_details(db,owner)["team"]["key"]
             server.manage_team(db,member,{"action":"join","key":key})
             self.assertEqual(server.team_access(db,owner,member),"write")
             server.manage_team(db,owner,{"action":"leave"})
@@ -327,7 +334,9 @@ class PortalTest(unittest.TestCase):
             member.get_by_label("Teamnøgle").fill(key)
             member.get_by_role("button",name="Tilslut team").click()
             expect(member.get_by_text("Teamowner",exact=True)).to_be_visible()
-            self.assertIsNone(member.request.get("/api/team").json()["team"]["key"])
+            expect(member.get_by_label("Teamnøgle")).to_have_value(key)
+            self.assertEqual(member.request.get("/api/team").json()["team"]["key"],key)
+            self.assertIsNone(outsider.request.get("/api/team").json()["team"])
             owner.reload()
             saved = owner.request.get("/api/products").json()["products"][0]
             updated = {**saved,"action":"update","name":"Ændret produkt"}

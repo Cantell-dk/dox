@@ -247,8 +247,8 @@ dialog.preview {width:min(94vw,920px)}
 .team-summary {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px 28px;padding:clamp(16px,3vw,26px);background:#f9fafc}
 .team-summary > div {flex:1 1 360px;min-width:0;overflow-wrap:anywhere}
 .team-summary p {max-width:58ch;margin-top:8px;color:var(--muted)}
-.team-key {width:min(100%,245px)}
-.team-key .control {font-weight:500}
+.team-key {width:min(100%,360px)}
+.team-key .control {font:500 .9rem/1.5 ui-monospace,monospace;overflow-wrap:anywhere;resize:vertical}
 .team-directory {--team-padding:clamp(16px,3vw,26px)}
 .team-directory-header {padding:20px var(--team-padding)}
 .team-count {color:var(--muted);font-size:.875rem;font-weight:600;letter-spacing:normal}

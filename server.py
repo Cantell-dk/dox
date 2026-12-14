@@ -592,7 +592,7 @@ def team_details(db, actor):
         "JOIN users u ON u.id=m.user_id LEFT JOIN effective_team_grants g ON g.owner_id=? AND g.member_id=u.id "
         "LEFT JOIN effective_team_grants r ON r.owner_id=u.id AND r.member_id=? WHERE m.team_id=? AND u.active=1 "
         "ORDER BY u.name,u.email", (actor,actor,team["owner_id"])).fetchall()
-    return {"team": {"name": team["name"], "key": team["invite"] if team["owner_id"] == actor else None,
+    return {"team": {"name": team["name"], "key": team["invite"], "isOwner": team["owner_id"] == actor,
                      "members": [dict(m) for m in members]}}
 
 
@@ -638,6 +638,8 @@ def manage_team(db, actor, data):
         if not membership:
             return
         db.execute("INSERT INTO team_auto_join_opt_out(user_id) VALUES(?) ON CONFLICT DO NOTHING", (actor,))
+        db.execute("UPDATE teams SET invite=? WHERE owner_id=?",
+                   (secrets.token_urlsafe(24),membership["team_id"]))
         if membership["team_id"] == actor:
             transfer_team(db, actor, None)
         db.execute("DELETE FROM team_members WHERE user_id=?", (actor,))
