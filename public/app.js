@@ -99,6 +99,10 @@ function showLogin() {
             </div>
           </div>
           <p class="error" hidden role="alert"></p>
+          <div class="remember-login">
+            <label class="check"><input type="checkbox" name="remember" aria-describedby="remember-hint"> Forbliv logget ind på denne enhed</label>
+            <small id="remember-hint">Fornyes ved brug. Vælg kun dette på din egen enhed.</small>
+          </div>
           <button type="submit" class="button">Log ind</button>
         </form>
         <p><a href="/opret">Opret bruger</a></p>`);
@@ -110,7 +114,7 @@ function showLogin() {
     event.currentTarget.setAttribute("aria-pressed", String(visible));
   });
   bindForm(document.querySelector("#login"), async data => {
-    await api("/api/login", data);
+    await api("/api/login", {...data, remember:data.remember === "on"});
     location.reload();
   });
 }
@@ -184,17 +188,21 @@ function shell(content, editor = false) {
     <details class="account"><summary aria-label="Min konto"><span class="avatar">${clean(initials)}</span><span class="account-name">${clean(currentUser.name)}</span></summary>
       <div class="account-menu"><p>${clean(currentUser.email)}</p><a class="button secondary small" href="/indstillinger">Indstillinger</a>
       <button class="button secondary small" id="account-password">Skift adgangskode</button>
-      <button class="button secondary small" id="logout">Log ud</button></div></details>
+      <button class="button secondary small" id="logout">Log ud</button>
+      <button class="button secondary small" id="logout-all">Log ud på alle enheder</button></div></details>
     </div></header><main class="shell ${editor ? "edit-shell" : ""}">${content}</main>`;
-  document.querySelector("#logout").addEventListener("click", async event => {
-    event.currentTarget.disabled = true;
+  const logoutButtons = document.querySelectorAll("#logout,#logout-all");
+  for (const button of logoutButtons) button.addEventListener("click", async () => {
+    const allDevices = button.id === "logout-all";
+    if (allDevices && !confirm("Log ud af Cantell Dox på alle enheder, inklusive denne?")) return;
+    for (const item of logoutButtons) item.disabled = true;
     try {
       await flushEditor();
-      await api("/api/logout", {});
+      await api("/api/logout", {allDevices});
       location.replace("/");
     } catch (error) {
       notify(error.message);
-      document.querySelector("#logout").disabled = false;
+      for (const item of logoutButtons) item.disabled = false;
     }
   });
   document.querySelector("#account-password").addEventListener("click", () => {
