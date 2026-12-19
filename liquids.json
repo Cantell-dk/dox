@@ -1,0 +1,1351 @@
+{
+  "1051-1:0": {
+    "cc": -18,
+    "name": "HYDROGEN CYANIDE, STABILIZED"
+  },
+  "1088-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "ACETAL"
+  },
+  "1089-1:0": {
+    "cc": -27,
+    "name": "ACETALDEHYDE"
+  },
+  "1090-1:0": {
+    "cc": -20,
+    "kgL": 0.79,
+    "max": -18,
+    "name": "ACETONE"
+  },
+  "1091-1:0": {
+    "cc": -4,
+    "max": 8,
+    "name": "ACETONE OILS"
+  },
+  "1092-1:0": {
+    "cc": -26,
+    "name": "ACROLEIN, STABILIZED"
+  },
+  "1093-1:0": {
+    "cc": -5,
+    "name": "ACRYLONITRILE, STABILIZED"
+  },
+  "1098-1:0": {
+    "cc": 21,
+    "name": "ALLYL ALCOHOL"
+  },
+  "1099-1:0": {
+    "cc": -1,
+    "name": "ALLYL BROMIDE"
+  },
+  "1100-1:0": {
+    "cc": -29,
+    "name": "ALLYL CHLORIDE"
+  },
+  "1108-1:0": {
+    "cc": -20,
+    "name": "1-PENTENE (n-AMYLENE)"
+  },
+  "1110-1:0": {
+    "cc": 49,
+    "name": "n-AMYL METHYL KETONE"
+  },
+  "1114-1:0": {
+    "cc": -11,
+    "name": "BENZENE"
+  },
+  "1125-1:0": {
+    "cc": -9,
+    "name": "n-BUTYLAMINE"
+  },
+  "1126-1:0": {
+    "cc": 13,
+    "name": "1-BROMOBUTANE"
+  },
+  "1128-1:0": {
+    "cc": 18,
+    "name": "n-BUTYL FORMATE"
+  },
+  "1129-1:0": {
+    "cc": -7,
+    "name": "BUTYRALDEHYDE"
+  },
+  "1130-1:0": {
+    "cc": 47,
+    "name": "CAMPHOR OIL"
+  },
+  "1131-1:0": {
+    "cc": -30,
+    "name": "CARBON DISULPHIDE"
+  },
+  "1134-1:0": {
+    "cc": 29,
+    "kgL": 1.1058,
+    "name": "CHLOROBENZENE"
+  },
+  "1143-1:0": {
+    "cc": 13,
+    "name": "CROTONALDEHYDE"
+  },
+  "1143-1:1": {
+    "cc": 13,
+    "name": "CROTONALDEHYDE, STABILIZED"
+  },
+  "1144-1:0": {
+    "cc": -53,
+    "name": "CROTONYLENE"
+  },
+  "1145-1:0": {
+    "cc": -18,
+    "kgL": 0.7785,
+    "name": "CYCLOHEXANE"
+  },
+  "1146-1:0": {
+    "below": true,
+    "cc": -18,
+    "kgL": 0.7454,
+    "name": "CYCLOPENTANE"
+  },
+  "1147-1:0": {
+    "cc": 52,
+    "max": 57,
+    "name": "DECAHYDRO-NAPHTHALENE"
+  },
+  "1150-1:0": {
+    "cc": 6,
+    "name": "1,2-DICHLOROETHYLENE"
+  },
+  "1153-1:0": {
+    "cc": 35,
+    "name": "ETHYLENE GLYCOL DIETHYL ETHER"
+  },
+  "1153-2:0": {
+    "cc": 35,
+    "name": "ETHYLENE GLYCOL DIETHYL ETHER"
+  },
+  "1154-1:0": {
+    "cc": -39,
+    "name": "DIETHYLAMINE"
+  },
+  "1155-1:0": {
+    "cc": -40,
+    "kgL": 0.7133,
+    "name": "DIETHYL ETHER (ETHYL ETHER)"
+  },
+  "1156-1:0": {
+    "cc": 13,
+    "name": "DIETHYL KETONE"
+  },
+  "1157-1:0": {
+    "cc": 49,
+    "name": "DIISOBUTYL KETONE"
+  },
+  "1158-1:0": {
+    "cc": -7,
+    "name": "DIISOPROPYLAMINE"
+  },
+  "1159-1:0": {
+    "cc": -29,
+    "name": "DIISOPROPYL ETHER"
+  },
+  "1161-1:0": {
+    "cc": 18,
+    "name": "DIMETHYL CARBONATE"
+  },
+  "1162-1:0": {
+    "cc": -9,
+    "name": "DIMETHYLDICHLORO-SILANE"
+  },
+  "1163-1:0": {
+    "cc": -18,
+    "name": "DIMETHYLHYDRAZINE, UNSYMMETRICAL"
+  },
+  "1164-1:0": {
+    "cc": -37,
+    "name": "DIMETHYL SULPHIDE"
+  },
+  "1165-1:0": {
+    "cc": 12,
+    "name": "DIOXANE"
+  },
+  "1166-1:0": {
+    "cc": 2,
+    "name": "DIOXOLANE"
+  },
+  "1167-1:0": {
+    "cc": -30,
+    "name": "DIVINYL ETHER, STABILIZED"
+  },
+  "1170-1:0": {
+    "cc": 13,
+    "kgL": 0.7892,
+    "name": "ETHANOL (ETHYL ALCOHOL)"
+  },
+  "1171-1:0": {
+    "cc": 40,
+    "name": "ETHYLENE GLYCOL MONOETHYL ETHER"
+  },
+  "1172-1:0": {
+    "cc": 51,
+    "name": "ETHYLENE GLYCOL MONOETHYL ETHER ACETATE"
+  },
+  "1173-1:0": {
+    "cc": -4,
+    "kgL": 0.9006,
+    "name": "ETHYL ACETATE"
+  },
+  "1175-1:0": {
+    "cc": 22,
+    "name": "ETHYLBENZENE"
+  },
+  "1176-1:0": {
+    "cc": 11,
+    "name": "ETHYL BORATE"
+  },
+  "1178-1:0": {
+    "cc": 11,
+    "name": "2-ETHYLBUTYRALDEHYDE"
+  },
+  "1179-1:0": {
+    "cc": -1,
+    "name": "ETHYL BUTYL ETHER"
+  },
+  "1180-1:0": {
+    "cc": 26,
+    "name": "ETHYL BUTYRATE"
+  },
+  "1181-1:0": {
+    "cc": 54,
+    "name": "ETHYL CHLOROACETATE"
+  },
+  "1182-1:0": {
+    "cc": 16,
+    "name": "ETHYL CHLOROFORMATE"
+  },
+  "1183-1:0": {
+    "cc": -1,
+    "name": "ETHYLDICHLOROSILANE"
+  },
+  "1184-1:0": {
+    "cc": 13,
+    "kgL": 1.253,
+    "name": "ETHYLENE DICHLORIDE"
+  },
+  "1185-1:0": {
+    "cc": -13,
+    "name": "ETHYLENEIMINE, STABILIZED"
+  },
+  "1188-1:0": {
+    "cc": 38,
+    "name": "ETHYLENE GLYCOL MONOMETHYL ETHER"
+  },
+  "1189-1:0": {
+    "cc": 44,
+    "name": "ETHYLENE GLYCOL MONOMETHYL ETHER ACETATE"
+  },
+  "1190-1:0": {
+    "cc": -20,
+    "name": "ETHYL FORMATE"
+  },
+  "1191-1:0": {
+    "cc": 44,
+    "max": 52,
+    "name": "OCTYL ALDEHYDES"
+  },
+  "1192-1:0": {
+    "cc": 46,
+    "name": "ETHYL LACTATE"
+  },
+  "1193-1:0": {
+    "cc": -1,
+    "kgL": 0.8049,
+    "name": "ETHYL METHYL KETONE (METHYL ETHYL KETONE)"
+  },
+  "1195-1:0": {
+    "cc": 12,
+    "name": "ETHYL PROPIONATE"
+  },
+  "1196-1:0": {
+    "cc": 14,
+    "name": "ETHYLTRICHLOROSILANE"
+  },
+  "1207-1:0": {
+    "cc": 32,
+    "name": "HEXALDEHYDE"
+  },
+  "1212-1:0": {
+    "cc": 28,
+    "kgL": 0.8016,
+    "name": "ISOBUTANOL (ISOBUTYL ALCOHOL)"
+  },
+  "1213-1:0": {
+    "cc": 18,
+    "name": "ISOBUTYL ACETATE"
+  },
+  "1214-1:0": {
+    "cc": -9,
+    "name": "ISOBUTYLAMINE"
+  },
+  "1218-1:0": {
+    "cc": -48,
+    "name": "ISOPRENE, STABILIZED"
+  },
+  "1219-1:0": {
+    "cc": 12,
+    "kgL": 0.7854,
+    "name": "ISOPROPANOL (ISOPROPYL ALCOHOL)"
+  },
+  "1220-1:0": {
+    "cc": 11,
+    "name": "ISOPROPYL ACETATE"
+  },
+  "1221-1:0": {
+    "cc": -37,
+    "name": "ISOPROPYLAMINE"
+  },
+  "1222-1:0": {
+    "cc": 12,
+    "name": "ISOPROPYL NITRATE"
+  },
+  "1229-1:0": {
+    "cc": 32,
+    "name": "MESITYL OXIDE"
+  },
+  "1230-1:0": {
+    "cc": 12,
+    "kgL": 0.7913,
+    "name": "METHANOL"
+  },
+  "1231-1:0": {
+    "cc": -10,
+    "name": "METHYL ACETATE"
+  },
+  "1234-1:0": {
+    "cc": -28,
+    "name": "METHYLAL"
+  },
+  "1237-1:0": {
+    "cc": 14,
+    "name": "METHYL BUTYRATE"
+  },
+  "1238-1:0": {
+    "cc": 5,
+    "name": "METHYL CHLOROFORMATE"
+  },
+  "1239-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "METHYL CHLORO-METHYL ETHER"
+  },
+  "1242-1:0": {
+    "cc": -26,
+    "name": "METHYLDICHLOROSILANE"
+  },
+  "1243-1:0": {
+    "cc": -32,
+    "name": "METHYL FORMATE"
+  },
+  "1244-1:0": {
+    "cc": 20,
+    "name": "METHYLHYDRAZINE"
+  },
+  "1245-1:0": {
+    "cc": 14,
+    "kgL": 0.8008,
+    "name": "METHYL ISOBUTYL KETONE"
+  },
+  "1247-1:0": {
+    "cc": 8,
+    "name": "METHYL METHACRYLATE MONOMER, STABILIZED"
+  },
+  "1248-1:0": {
+    "cc": -2,
+    "name": "METHYL PROPIONATE"
+  },
+  "1249-1:0": {
+    "cc": 7,
+    "name": "METHYL PROPYL KETONE"
+  },
+  "1251-1:0": {
+    "cc": -7,
+    "name": "METHYL VINYL KETONE, STABILIZED"
+  },
+  "1259-1:0": {
+    "below": true,
+    "cc": -20,
+    "name": "NICKEL CARBONYL"
+  },
+  "1261-1:0": {
+    "cc": 35,
+    "name": "NITROMETHANE"
+  },
+  "1264-1:0": {
+    "cc": 27,
+    "name": "PARALDEHYDE"
+  },
+  "1272-1:0": {
+    "cc": 57,
+    "max": 60,
+    "name": "PINE OIL"
+  },
+  "1274-1:0": {
+    "cc": 15,
+    "kgL": 0.8037,
+    "max": 23,
+    "name": "n-PROPANOL (PROPYL ALCOHOL, NORMAL)"
+  },
+  "1274-2:0": {
+    "cc": 23,
+    "max": 26,
+    "name": "n-PROPANOL (PROPYL ALCOHOL, NORMAL)"
+  },
+  "1275-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "PROPIONALDEHYDE"
+  },
+  "1276-1:0": {
+    "cc": 10,
+    "name": "n-PROPYL ACETATE"
+  },
+  "1277-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "PROPYLAMINE"
+  },
+  "1278-1:0": {
+    "cc": -18,
+    "name": "1-CHLOROPROPANE"
+  },
+  "1279-1:0": {
+    "cc": 15,
+    "name": "1,2-DICHLOROPROPANE"
+  },
+  "1280-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "PROPYLENE OXIDE"
+  },
+  "1282-1:0": {
+    "cc": 17,
+    "kgL": 0.9832,
+    "name": "PYRIDINE"
+  },
+  "1292-1:0": {
+    "cc": 37,
+    "name": "TETRAETHYL SILICATE"
+  },
+  "1294-1:0": {
+    "cc": 7,
+    "kgL": 0.8669,
+    "name": "TOLUENE"
+  },
+  "1296-1:0": {
+    "cc": -11,
+    "kgL": 0.7276,
+    "name": "TRIETHYLAMINE"
+  },
+  "1298-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "TRIMETHYLCHLORO-SILANE"
+  },
+  "1299-1:0": {
+    "cc": 35,
+    "name": "TURPENTINE"
+  },
+  "1301-1:0": {
+    "cc": -8,
+    "name": "VINYL ACETATE, STABILIZED"
+  },
+  "1302-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "VINYL ETHYL ETHER, STABILIZED"
+  },
+  "1303-1:0": {
+    "cc": -28,
+    "name": "VINYLIDENE CHLORIDE, STABILIZED"
+  },
+  "1305-1:0": {
+    "cc": 11,
+    "name": "VINYLTRICHLOROSILANE"
+  },
+  "1307-1:0": {
+    "cc": 17,
+    "max": 23,
+    "name": "XYLENES"
+  },
+  "1307-2:0": {
+    "cc": 23,
+    "max": 30,
+    "name": "XYLENES"
+  },
+  "1545-1:0": {
+    "cc": 46,
+    "name": "ALLYL ISOTHIOCYANATE, STABILIZED"
+  },
+  "1593-1:0": {
+    "kgL": 1.326,
+    "name": "DICHLOROMETHANE"
+  },
+  "1603-1:0": {
+    "cc": 58,
+    "name": "ETHYL BROMOACETATE"
+  },
+  "1604-1:0": {
+    "cc": 34,
+    "name": "ETHYLENEDIAMINE"
+  },
+  "1648-1:0": {
+    "cc": 2,
+    "kgL": 0.7822,
+    "name": "ACETONITRILE"
+  },
+  "1695-1:0": {
+    "cc": 25,
+    "name": "CHLOROACETONE, STABILIZED"
+  },
+  "1715-1:0": {
+    "cc": 54,
+    "name": "ACETIC ANHYDRIDE"
+  },
+  "1717-1:0": {
+    "cc": 5,
+    "name": "ACETYL CHLORIDE"
+  },
+  "1722-1:0": {
+    "cc": 31,
+    "name": "ALLYL CHLOROFORMATE"
+  },
+  "1723-1:0": {
+    "cc": 5,
+    "name": "ALLYL IODIDE"
+  },
+  "1724-1:0": {
+    "cc": 35,
+    "name": "ALLYLTRICHLOROSILANE, STABILIZED"
+  },
+  "1747-1:0": {
+    "cc": 52,
+    "name": "BUTYLTRICHLOROSILANE"
+  },
+  "1767-1:0": {
+    "cc": 25,
+    "name": "DIETHYLDICHLORO-SILANE"
+  },
+  "1815-1:0": {
+    "cc": 12,
+    "name": "PROPIONYL CHLORIDE"
+  },
+  "1816-1:0": {
+    "cc": 38,
+    "name": "PROPYLTRICHLORO-SILANE"
+  },
+  "1862-1:0": {
+    "cc": 2,
+    "name": "ETHYL CROTONATE"
+  },
+  "1865-1:0": {
+    "cc": 20,
+    "name": "n-PROPYL NITRATE"
+  },
+  "1888-1:0": {
+    "kgL": 1.4892,
+    "name": "CHLOROFORM"
+  },
+  "1891-1:0": {
+    "cc": -20,
+    "name": "ETHYL BROMIDE"
+  },
+  "1914-1:0": {
+    "cc": 32,
+    "name": "BUTYL PROPIONATES"
+  },
+  "1915-1:0": {
+    "cc": 38,
+    "max": 44,
+    "name": "CYCLOHEXANONE"
+  },
+  "1916-1:0": {
+    "cc": 55,
+    "name": "2,2'-DICHLORODIETHYL ETHER"
+  },
+  "1917-1:0": {
+    "cc": 16,
+    "name": "ETHYL ACRYLATE, STABILIZED"
+  },
+  "1918-1:0": {
+    "cc": 31,
+    "name": "ISOPROPYLBENZENE"
+  },
+  "1919-1:0": {
+    "cc": -3,
+    "name": "METHYL ACRYLATE, STABILIZED"
+  },
+  "1922-1:0": {
+    "cc": 3,
+    "name": "PYRROLIDINE"
+  },
+  "1991-1:0": {
+    "cc": -20,
+    "name": "CHLOROPRENE, STABILIZED"
+  },
+  "1994-1:0": {
+    "cc": -15,
+    "name": "IRON PENTACARBONYL"
+  },
+  "2029-1:0": {
+    "cc": 52,
+    "name": "HYDRAZINE, ANHYDROUS"
+  },
+  "2045-1:0": {
+    "cc": -24,
+    "name": "ISOBUTYRALDEHYDE (ISOBUTYL ALDEHYDE)"
+  },
+  "2049-1:0": {
+    "cc": 49,
+    "max": 56,
+    "name": "DIETHYLBENZENE"
+  },
+  "2050-1:0": {
+    "cc": -18,
+    "max": 21,
+    "name": "DIISOBUTYLENE, ISOMERIC COMPOUNDS"
+  },
+  "2052-1:0": {
+    "cc": 43,
+    "name": "DIPENTENE"
+  },
+  "2053-1:0": {
+    "cc": 41,
+    "name": "METHYL ISOBUTYL CARBINOL"
+  },
+  "2055-1:0": {
+    "cc": 32,
+    "name": "STYRENE MONOMER, STABILIZED"
+  },
+  "2056-1:0": {
+    "below": true,
+    "cc": -18,
+    "kgL": 0.888,
+    "name": "TETRAHYDROFURAN"
+  },
+  "2058-1:0": {
+    "cc": 12,
+    "name": "VALERALDEHYDE"
+  },
+  "2219-1:0": {
+    "cc": 48,
+    "name": "ALLYL GLYCIDYL ETHER"
+  },
+  "2222-1:0": {
+    "cc": 41,
+    "name": "ANISOLE"
+  },
+  "2227-1:0": {
+    "cc": 41,
+    "name": "n-BUTYL METHACRYLATE, STABILIZED"
+  },
+  "2234-1:0": {
+    "cc": 36,
+    "max": 59,
+    "name": "CHLOROBENZOTRI-FLUORIDES"
+  },
+  "2238-1:0": {
+    "cc": 43,
+    "max": 47,
+    "name": "CHLOROTOLUENES"
+  },
+  "2243-1:0": {
+    "cc": 56,
+    "name": "CYCLOHEXYL ACETATE"
+  },
+  "2244-1:0": {
+    "cc": 51,
+    "name": "CYCLOPENTANOL"
+  },
+  "2245-1:0": {
+    "cc": 31,
+    "name": "CYCLOPENTANONE"
+  },
+  "2246-1:0": {
+    "cc": -30,
+    "name": "CYCLOPENTENE"
+  },
+  "2247-1:0": {
+    "cc": 47,
+    "name": "n-DECANE"
+  },
+  "2248-1:0": {
+    "cc": 39,
+    "name": "DI-n-BUTYLAMINE"
+  },
+  "2251-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "BICYCLO[2.2.1]HEPTA-2,5-DIENE, STABILIZED (2,5- NORBORNADIENE, STABILIZED)"
+  },
+  "2252-1:0": {
+    "cc": 1,
+    "name": "1,2-DIMETHOXYETHANE"
+  },
+  "2260-1:0": {
+    "cc": 35,
+    "name": "TRIPROPYLAMINE"
+  },
+  "2263-1:0": {
+    "cc": 5,
+    "max": 16,
+    "name": "DIMETHYL-CYCLOHEXANES"
+  },
+  "2264-1:0": {
+    "cc": 43,
+    "name": "N,N-DIMETHYLCYCLOHEXYLAMINE"
+  },
+  "2265-1:0": {
+    "cc": 58,
+    "name": "N,N-DIMETHYL-FORMAMIDE"
+  },
+  "2266-1:0": {
+    "cc": -11,
+    "name": "DIMETHYL-N-PROPYLAMINE"
+  },
+  "2276-1:0": {
+    "cc": 50,
+    "name": "2-ETHYLHEXYLAMINE"
+  },
+  "2278-1:0": {
+    "cc": -3,
+    "name": "n-HEPTENE"
+  },
+  "2283-1:0": {
+    "cc": 49,
+    "name": "ISOBUTYL METHACRYLATE, STABILIZED"
+  },
+  "2284-1:0": {
+    "cc": 8,
+    "name": "ISOBUTYRONITRILE"
+  },
+  "2286-1:0": {
+    "cc": 43,
+    "name": "PENTAMETHYLHEPTANE"
+  },
+  "2293-1:0": {
+    "cc": 49,
+    "name": "4-METHOXY-4-METHYLPENTAN- 2-ONE"
+  },
+  "2295-1:0": {
+    "cc": 47,
+    "name": "METHYL CHLOROACETATE"
+  },
+  "2296-1:0": {
+    "cc": -4,
+    "name": "METHYLCYCLOHEXANE"
+  },
+  "2298-1:0": {
+    "below": true,
+    "cc": -10,
+    "name": "METHYLCYCLOPENTANE"
+  },
+  "2301-1:0": {
+    "cc": -30,
+    "name": "2-METHYLFURAN"
+  },
+  "2302-1:0": {
+    "cc": 43,
+    "name": "5-METHYLHEXAN-2-ONE"
+  },
+  "2303-1:0": {
+    "cc": 38,
+    "max": 54,
+    "name": "ISOPROPENYLBENZENE"
+  },
+  "2309-1:0": {
+    "cc": 9,
+    "max": 15,
+    "name": "OCTADIENES"
+  },
+  "2310-1:0": {
+    "cc": 34,
+    "name": "PENTANE-2,4-DIONE"
+  },
+  "2323-1:0": {
+    "cc": 44,
+    "name": "TRIETHYL PHOSPHITE"
+  },
+  "2325-1:0": {
+    "cc": 44,
+    "name": "1,3,5-TRIMETHYLBENZENE"
+  },
+  "2329-1:0": {
+    "cc": 23,
+    "name": "TRIMETHYL PHOSPHITE"
+  },
+  "2330-1:0": {
+    "cc": 60,
+    "name": "UNDECANE"
+  },
+  "2332-1:0": {
+    "cc": 40,
+    "name": "ACETALDEHYDE OXIME"
+  },
+  "2333-1:0": {
+    "cc": 7,
+    "name": "ALLYL ACETATE"
+  },
+  "2334-1:0": {
+    "cc": -29,
+    "name": "ALLYLAMINE"
+  },
+  "2335-1:0": {
+    "cc": -11,
+    "name": "ALLYL ETHYL ETHER"
+  },
+  "2337-1:0": {
+    "cc": 50,
+    "name": "PHENYL MERCAPTAN"
+  },
+  "2338-1:0": {
+    "cc": 12,
+    "name": "BENZOTRIFLUORIDE"
+  },
+  "2339-1:0": {
+    "cc": 21,
+    "name": "2-BROMOBUTANE"
+  },
+  "2341-1:0": {
+    "cc": 23,
+    "max": 32,
+    "name": "1-BROMO-3-METHYLBUTANE"
+  },
+  "2343-1:0": {
+    "cc": 21,
+    "name": "2-BROMOPENTANE"
+  },
+  "2345-1:0": {
+    "cc": 10,
+    "name": "3-BROMOPROPYNE"
+  },
+  "2346-1:0": {
+    "cc": 6,
+    "name": "BUTANEDIONE"
+  },
+  "2348-1:0": {
+    "cc": 36,
+    "max": 41,
+    "name": "BUTYL ACRYLATES, STABILIZED"
+  },
+  "2352-1:0": {
+    "cc": -9,
+    "name": "BUTYL VINYL ETHER, STABILIZED"
+  },
+  "2356-1:0": {
+    "cc": -32,
+    "name": "2-CHLOROPROPANE"
+  },
+  "2357-1:0": {
+    "cc": 27,
+    "name": "CYCLOHEXYLAMINE"
+  },
+  "2359-1:0": {
+    "cc": 7,
+    "name": "DIALLYLAMINE"
+  },
+  "2360-1:0": {
+    "cc": -11,
+    "name": "DIALLYL ETHER"
+  },
+  "2361-1:0": {
+    "cc": 29,
+    "name": "DIISOBUTYLAMINE"
+  },
+  "2362-1:0": {
+    "cc": -10,
+    "name": "1,1-DICHLOROETHANE"
+  },
+  "2363-1:0": {
+    "cc": -45,
+    "name": "ETHYL MERCAPTAN"
+  },
+  "2364-1:0": {
+    "cc": 39,
+    "name": "n-PROPYLBENZENE"
+  },
+  "2366-1:0": {
+    "cc": 25,
+    "max": 31,
+    "name": "DIETHYL CARBONATE"
+  },
+  "2367-1:0": {
+    "cc": 13,
+    "name": "alpha-METHYLVALERALDEHYDE"
+  },
+  "2368-1:0": {
+    "cc": 33,
+    "name": "alpha-PINENE"
+  },
+  "2371-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "ISOPENTENES"
+  },
+  "2372-1:0": {
+    "cc": 21,
+    "name": "1,2-DI-(DIMETHYLAMINO) ETHANE"
+  },
+  "2373-1:0": {
+    "below": true,
+    "cc": -5,
+    "name": "DIETHOXYMETHANE"
+  },
+  "2374-1:0": {
+    "cc": 15,
+    "name": "3,3-DIETHOXYPROPENE"
+  },
+  "2375-1:0": {
+    "cc": -10,
+    "name": "DIETHYL SULPHIDE"
+  },
+  "2376-1:0": {
+    "cc": -16,
+    "name": "2,3-DIHYDROPYRAN"
+  },
+  "2378-1:0": {
+    "cc": 35,
+    "name": "2-DIMETHYLAMINOACETONITRILE"
+  },
+  "2379-1:0": {
+    "cc": 9,
+    "max": 13,
+    "name": "1,3-DIMETHYLBUTYLAMINE"
+  },
+  "2380-1:0": {
+    "cc": 13,
+    "name": "DIMETHYLDIETHOXY-SILANE"
+  },
+  "2381-1:0": {
+    "cc": 15,
+    "name": "DIMETHYL DISULPHIDE"
+  },
+  "2382-1:0": {
+    "cc": -17,
+    "name": "DIMETHYLHYDRAZINE, SYMMETRICAL"
+  },
+  "2383-1:0": {
+    "cc": 7,
+    "name": "DIPROPYLAMINE"
+  },
+  "2385-1:0": {
+    "cc": 21,
+    "name": "ETHYL ISOBUTYRATE"
+  },
+  "2386-1:0": {
+    "cc": 19,
+    "name": "1-ETHYLPIPERIDINE"
+  },
+  "2387-1:0": {
+    "cc": -15,
+    "name": "FLUOROBENZENE"
+  },
+  "2389-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "FURAN"
+  },
+  "2390-1:0": {
+    "cc": 21,
+    "name": "2-IODOBUTANE"
+  },
+  "2393-1:0": {
+    "cc": 5,
+    "name": "ISOBUTYL FORMATE"
+  },
+  "2394-1:0": {
+    "cc": 31,
+    "name": "ISOBUTYL PROPIONATE"
+  },
+  "2396-1:0": {
+    "cc": 2,
+    "name": "METHACRYLALDEHYDE, STABILIZED"
+  },
+  "2397-1:0": {
+    "cc": -3,
+    "name": "3-METHYLBUTAN-2-ONE"
+  },
+  "2398-1:0": {
+    "below": true,
+    "cc": -18,
+    "kgL": 0.7405,
+    "name": "METHYL tert-BUTYL ETHER"
+  },
+  "2399-1:0": {
+    "cc": 3,
+    "name": "1-METHYLPIPERIDINE"
+  },
+  "2402-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "PROPANETHIOLS"
+  },
+  "2403-1:0": {
+    "cc": 10,
+    "name": "ISOPROPENYL ACETATE"
+  },
+  "2404-1:0": {
+    "cc": 2,
+    "name": "PROPIONITRILE"
+  },
+  "2405-1:0": {
+    "cc": 25,
+    "name": "ISOPROPYL BUTYRATE"
+  },
+  "2406-1:0": {
+    "cc": 20,
+    "name": "ISOPROPYL ISOBUTYRATE"
+  },
+  "2407-1:0": {
+    "cc": 16,
+    "name": "ISOPROPYL CHLOROFORMATE"
+  },
+  "2409-1:0": {
+    "cc": 21,
+    "name": "ISOPROPYL PROPIONATE"
+  },
+  "2410-1:0": {
+    "cc": 16,
+    "name": "1,2,3,6-TETRAHYDROPYRIDINE"
+  },
+  "2411-1:0": {
+    "cc": 21,
+    "name": "BUTYRONITRILE"
+  },
+  "2412-1:0": {
+    "cc": 13,
+    "name": "TETRAHYDROTHIOPHENE"
+  },
+  "2413-1:0": {
+    "cc": 38,
+    "name": "TETRAPROPYL ORTHOTITANATE"
+  },
+  "2414-1:0": {
+    "cc": -9,
+    "name": "THIOPHENE"
+  },
+  "2438-1:0": {
+    "cc": 19,
+    "name": "TRIMETHYLACETYL CHLORIDE"
+  },
+  "2456-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "2-CHLOROPROPENE"
+  },
+  "2457-1:0": {
+    "cc": -29,
+    "name": "2,3-DIMETHYLBUTANE"
+  },
+  "2459-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "2-METHYL-1-BUTENE"
+  },
+  "2460-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "2-METHYL-2-BUTENE"
+  },
+  "2461-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "METHYLPENTADIENE"
+  },
+  "2480-1:0": {
+    "cc": -7,
+    "name": "METHYL ISOCYANATE"
+  },
+  "2481-1:0": {
+    "cc": -18,
+    "max": 0,
+    "name": "ETHYL ISOCYANATE"
+  },
+  "2482-1:0": {
+    "cc": -18,
+    "max": 23,
+    "name": "n-PROPYL ISOCYANATE"
+  },
+  "2483-1:0": {
+    "cc": -10,
+    "max": 0,
+    "name": "ISOPROPYL ISOCYANATE"
+  },
+  "2484-1:0": {
+    "cc": 11,
+    "name": "tert-BUTYL ISOCYANATE"
+  },
+  "2485-1:0": {
+    "cc": 19,
+    "name": "n-BUTYL ISOCYANATE"
+  },
+  "2487-1:0": {
+    "cc": 51,
+    "name": "PHENYL ISOCYANATE"
+  },
+  "2488-1:0": {
+    "cc": 53,
+    "name": "CYCLOHEXYL ISOCYANATE"
+  },
+  "2493-1:0": {
+    "cc": 18,
+    "name": "HEXAMETHYLENEIMINE"
+  },
+  "2502-1:0": {
+    "cc": 23,
+    "name": "VALERYL CHLORIDE"
+  },
+  "2514-1:0": {
+    "cc": 51,
+    "name": "BROMOBENZENE"
+  },
+  "2521-1:0": {
+    "cc": 44,
+    "name": "DIKETENE, STABILIZED"
+  },
+  "2524-1:0": {
+    "cc": 30,
+    "name": "ETHYL ORTHOFORMATE"
+  },
+  "2528-1:0": {
+    "cc": 37,
+    "name": "ISOBUTYL ISOBUTYRATE"
+  },
+  "2529-1:0": {
+    "cc": 55,
+    "name": "ISOBUTYRIC ACID"
+  },
+  "2535-1:0": {
+    "cc": 13,
+    "name": "4-METHYLMORPHOLINE (N-METHYLMORPHOLINE)"
+  },
+  "2541-1:0": {
+    "cc": 37,
+    "name": "TERPINOLENE"
+  },
+  "2554-1:0": {
+    "cc": -12,
+    "name": "METHYLALLYL CHLORIDE"
+  },
+  "2558-1:0": {
+    "cc": 56,
+    "name": "EPIBROMOHYDRIN"
+  },
+  "2560-1:0": {
+    "cc": 30,
+    "name": "2-METHYLPENTAN-2-OL"
+  },
+  "2561-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "3-METHYL-1-BUTENE"
+  },
+  "2589-1:0": {
+    "cc": 50,
+    "name": "VINYL CHLOROACETATE"
+  },
+  "2603-1:0": {
+    "cc": 0,
+    "max": 4,
+    "name": "CYCLOHEPTATRIENE"
+  },
+  "2605-1:0": {
+    "cc": 13,
+    "name": "METHOXYMETHYL ISOCYANATE"
+  },
+  "2606-1:0": {
+    "cc": -18,
+    "max": 19,
+    "name": "METHYL ORTHOSILICATE"
+  },
+  "2611-1:0": {
+    "cc": 51,
+    "name": "PROPYLENE CHLOROHYDRIN"
+  },
+  "2612-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "METHYL PROPYL ETHER"
+  },
+  "2614-1:0": {
+    "cc": 34,
+    "name": "METHALLYL ALCOHOL"
+  },
+  "2615-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "ETHYL PROPYL ETHER"
+  },
+  "2616-1:0": {
+    "cc": 17,
+    "max": 60,
+    "name": "TRIISOPROPYL BORATE"
+  },
+  "2616-2:0": {
+    "cc": 17,
+    "max": 60,
+    "name": "TRIISOPROPYL BORATE"
+  },
+  "2617-1:0": {
+    "cc": 58,
+    "name": "METHYLCYCLO-HEXANOLS"
+  },
+  "2618-1:0": {
+    "cc": 54,
+    "max": 60,
+    "name": "VINYLTOLUENES, STABILIZED"
+  },
+  "2619-1:0": {
+    "cc": 58,
+    "name": "BENZYLDIMETHYLAMINE"
+  },
+  "2620-1:0": {
+    "cc": 52,
+    "max": 58,
+    "name": "AMYL BUTYRATES"
+  },
+  "2621-1:0": {
+    "cc": 44,
+    "max": 52,
+    "name": "ACETYL METHYL CARBINOL"
+  },
+  "2668-1:0": {
+    "cc": 56,
+    "name": "CHLOROACETONITRILE"
+  },
+  "2686-1:0": {
+    "cc": 46,
+    "max": 60,
+    "name": "2-DIETHYLAMINO-ETHANOL"
+  },
+  "2699-1:0": {
+    "kgL": 1.489,
+    "name": "TRIFLUOROACETIC ACID"
+  },
+  "2709-1:0": {
+    "cc": 34,
+    "max": 60,
+    "name": "BUTYLBENZENES"
+  },
+  "2710-1:0": {
+    "cc": 49,
+    "name": "DIPROPYL KETONE"
+  },
+  "2740-1:0": {
+    "cc": 28,
+    "name": "n-PROPYL CHLOROFORMATE"
+  },
+  "2743-1:0": {
+    "cc": 32,
+    "name": "n-BUTYL CHLOROFORMATE"
+  },
+  "2744-1:0": {
+    "cc": 38,
+    "name": "CYCLOBUTYL CHLOROFORMATE"
+  },
+  "2749-1:0": {
+    "below": true,
+    "cc": -18,
+    "name": "TETRAMETHYLSILANE"
+  },
+  "2752-1:0": {
+    "cc": 47,
+    "name": "1,2-EPOXY-3-ETHOXYPROPANE"
+  },
+  "2789-1:0": {
+    "cc": 40,
+    "name": "ACETIC ACID, GLACIAL"
+  },
+  "2826-1:0": {
+    "cc": 29,
+    "name": "ETHYL CHLOROTHIOFORMATE"
+  },
+  "2838-1:0": {
+    "cc": 12,
+    "name": "VINYL BUTYRATE, STABILIZED"
+  },
+  "2840-1:0": {
+    "cc": 58,
+    "name": "BUTYRALDOXIME"
+  },
+  "2841-1:0": {
+    "cc": 52,
+    "name": "DI-n-AMYLAMINE"
+  },
+  "2842-1:0": {
+    "cc": 28,
+    "name": "NITROETHANE"
+  },
+  "2933-1:0": {
+    "cc": 32,
+    "name": "METHYL 2- CHLOROPROPIONATE"
+  },
+  "2934-1:0": {
+    "cc": 50,
+    "name": "ISOPROPYL 2- CHLOROPROPIONATE"
+  },
+  "2935-1:0": {
+    "cc": 38,
+    "name": "ETHYL 2-CHLOROPROPIONATE"
+  },
+  "2943-1:0": {
+    "cc": 45,
+    "name": "TETRAHYDROFURFURYLAMINE"
+  },
+  "2945-1:0": {
+    "cc": 0,
+    "name": "N-METHYLBUTYLAMINE"
+  },
+  "2947-1:0": {
+    "cc": 56,
+    "name": "ISOPROPYL CHLOROACETATE"
+  },
+  "2965-1:0": {
+    "cc": 20,
+    "name": "BORON TRIFLUORIDE DIMETHYL ETHERATE"
+  },
+  "3022-1:0": {
+    "cc": -15,
+    "name": "1,2-BUTYLENE OXIDE, STABILIZED"
+  },
+  "3023-1:0": {
+    "cc": 31,
+    "name": "2-METHYL-2-HEPTANETHIOL"
+  },
+  "3054-1:0": {
+    "cc": 49,
+    "name": "CYCLOHEXYL MERCAPTAN"
+  },
+  "3056-1:0": {
+    "cc": 35,
+    "max": 45,
+    "name": "n-HEPTALDEHYDE"
+  },
+  "3065-1:0": {
+    "cc": -13,
+    "name": "ALCOHOLIC BEVERAGES"
+  },
+  "3073-1:0": {
+    "cc": 42,
+    "max": 51,
+    "name": "VINYLPYRIDINES, STABILIZED"
+  },
+  "3079-1:0": {
+    "cc": 4,
+    "name": "METHACRYLONITRILE, STABILIZED"
+  },
+  "3092-1:0": {
+    "cc": 29,
+    "max": 35,
+    "name": "1-METHOXY-2-PROPANOL"
+  }
+}

@@ -154,3 +154,13 @@ IMDG-klassereglerne er baseret på ændring 42-24, 7.2.4. Filen
 sekundærfarer og SG-/SGG-koder fra IMO-resolution MSC.556(108), kapitel 3.2,
 kolonne 3, 4 og 16b. Koderne er et supplement til den konkrete tabelpost.
 Varianter uden entydig dækning samt klasse 1 kræver særskilt vurdering.
+
+### Væsker i dokumenteditoren
+
+Dox bruger ADR 2027, 1.1.3.6.3, til at beregne frimængden for væsker i liter. En godslinjes densitet gælder for alle dens emballagelinjer. Ved indtastning i kg divideres nettomassen med densiteten i kg/L. Ved skift fra L til kg ganges med densiteten. Uden densitet kan man stadig dokumentere kg, men en berørt godslinje udelukker en samlet pointangivelse. Ved skift af enhed uden omregningsgrundlag skal mængden indtastes igen. Bekræft væskestatus med ”Godset er flydende” ved tvetydige poster.
+
+`liquids.json` er en lokal opslagstabel. Nøglen består af postens id i ADR 2027 og godsbetegnelsens nulbaserede indeks, fx `1090-1:0`. Editor og test kontrollerer også den engelske betegnelse. Ved nye udgaver skal hver variant matches på ny mod UN-nummer, godsbetegnelse og emballagegruppe.
+
+- `kgL` er referencedensiteten i kg/L for det rene stof ved 20 °C. Kilde [Burdick & Jackson, Density, Louisiana State University](https://macro.lsu.edu/howto/solvents/Density%20.htm). Kontrollér temperatur, koncentration og densitet mod produktdata. Der er ingen temperaturkorrektion. Ved tvivl anvendes det faktiske volumen.
+- `cc` er flammepunktet i °C i lukket kop fra Cantells IMDG-dataark 42-24, feltet propertiesEn i imdg2025-card-data.json. Ved intervaller foreslås den laveste værdi og `max` viser den øverste. `below` bevarer en streng øvre grænse med tegnet <. Der udledes ingen lukket-kop-værdi af åben kop, emballagegruppe eller sammensætningsafhængige værdier. Kontrollér tabellen ved overgang til en ny IMDG-udgave.
+- Manuelle værdier har forrang og følger kladden. Affald og varer fra produktlisten får ingen automatisk referenceværdi. Ved skift af stof, variant, affaldsstatus eller produkt nulstilles de tidligere værdier. Kontrollér referenceværdierne mod sikkerhedsdatabladets punkt 9.

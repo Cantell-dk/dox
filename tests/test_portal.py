@@ -19,6 +19,104 @@ import server
 
 
 class PortalTest(unittest.TestCase):
+    def test_liquid_reference_data(self):
+        rows = {r["id"]:r for r in server.catalog_rows()}
+        data = server.liquid_data()
+        self.assertEqual(server.ADR_DRAFT_SLOT, "2027")
+        for key, entry in data.items():
+            row, index = key.split(":")
+            self.assertEqual(rows[row]["names"][int(index)][1],entry["name"])
+            if "kgL" in entry:
+                self.assertGreater(entry["kgL"],0)
+            if "max" in entry:
+                self.assertGreater(entry["max"],entry["cc"])
+        self.assertNotIn("1170-1:1",data)
+        self.assertNotIn("1993-1:0",data)
+        self.assertNotIn("1203-1:0",data)
+        self.assertEqual(data["1090-1:0"]["cc"],-20)
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_liquid_conversion_and_imdg_flashpoint(self):
+        from playwright.sync_api import sync_playwright, expect
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            page.set_default_timeout(5000)
+            account = {"email":"liquid-test@example.com","password":secrets.token_urlsafe(24)}
+            for endpoint in ("register","login"):
+                self.assertTrue(page.request.post("/api/"+endpoint,headers={"Origin":self.origin},
+                    data={**account,"name":"Væsketest"}).ok)
+            page.goto("/dokument")
+            ed = page.frame_locator("#editor")
+            card = ed.locator(".goods-card").first
+            def pick(un):
+                search = card.locator(".search")
+                search.click()
+                search.fill(un)
+                card.locator(".suggestions button").first.click()
+            def field(key):
+                return card.locator(f"[data-field={key}]")
+            def result():
+                return card.evaluate("() => pointsResult().sum")
+            pick("1090")
+            field("count").fill("2")
+            field("pack").fill("Tromler")
+            field("unit").select_option("kg")
+            field("amount").fill("300")
+            expect(field("density")).to_have_value("0.79")
+            self.assertFalse(card.evaluate("() => pointsResult().eligible"))
+            self.assertIn("333",card.evaluate("() => pointsResult().error"))
+            field("amount").fill("79")
+            self.assertEqual(result(),300)
+            self.assertIn("100 L",card.evaluate("() => makePdfNode().textContent"))
+            field("unit").select_option("L:per")
+            expect(field("amount")).to_have_value("50")
+            field("unit").select_option("kg")
+            expect(field("amount")).to_have_value("79")
+            field("density").fill("0,8")
+            self.assertEqual(result(),296.25)
+            field("density").fill("")
+            self.assertIsNone(result())
+            expect(card.locator(".liquid-info")).to_contain_text("Ingen frimængdeberegning")
+            pick("1203")
+            expect(field("density")).to_have_value("")
+            self.assertIsNone(result())
+            field("amount").fill("80")
+            field("density").fill("0.8")
+            self.assertEqual(result(),300)
+            pick("1090")
+            field("amount").fill("79")
+            card.locator("[data-add-package]").click()
+            card.locator("[data-package=count]").fill("3")
+            card.locator("[data-package=pack]").fill("Dunke")
+            card.locator("[data-package=unit]").select_option("kg:per")
+            card.locator("[data-package=amount]").fill("7.9")
+            self.assertEqual(result(),390)
+            field("waste").check()
+            self.assertIsNone(result())
+            field("waste").uncheck()
+            page.locator('#document-mode label:has(input[value="multimodal"])').click()
+            flash = field("flashpoint")
+            expect(flash).to_have_value("-20")
+            expect(card.locator("[data-sea=litres]").first).to_have_value("100")
+            self.assertIn("-20 °C c.c.",card.evaluate("() => makeMultimodalPdf().textContent"))
+            card.locator("details:has(.flashpoint) summary").click()
+            flash.fill("-18,5")
+            self.assertIn("-18.5 °C c.c.",card.evaluate("() => makeMultimodalPdf().textContent"))
+            self.assertEqual(card.evaluate("() => flashValue(sanitizeDraft(JSON.parse(JSON.stringify(draft))).rows[0])"),"-18.5")
+            pick("1230")
+            expect(flash).to_have_value("12")
+            pick("1088")
+            expect(flash).to_have_value("<-18")
+            self.assertIn("<-18 °C c.c.",card.evaluate("() => makeMultimodalPdf().textContent"))
+            pick("1203")
+            expect(flash).to_have_value("")
+            page.locator("[data-editor-action=pdf]").click()
+            expect(ed.locator("#editor-message")).to_contain_text("flammepunkt")
+            flash.fill("0")
+            self.assertIn("0 °C c.c.",card.evaluate("() => makeMultimodalPdf().textContent"))
+            browser.close()
+
     def test_addressless_document_numbers(self):
         admin = self.browser()
         self.assertEqual(self.login_admin(admin)[0], 200)
@@ -1047,6 +1145,7 @@ class PortalTest(unittest.TestCase):
             expect(editor.locator("[data-air=radActivity]")).to_have_value("60 MBq")
             expect(editor.locator("[data-air=radContent]")).to_have_value("Tc-99m, pertechnetate solution")
             switch_mode("adr")
+            editor.locator(".search").click()
             editor.locator(".search").fill("2910")
             editor.locator(".suggestions button").first.click()
             expect(primary.locator("[data-rad=category]")).to_be_hidden()
@@ -1081,6 +1180,7 @@ class PortalTest(unittest.TestCase):
             page.locator("[data-editor-action=add]").click()
             cards = editor.locator(".goods-card")
             def pick(card,un):
+                card.locator(".search").click()
                 card.locator(".search").fill(un)
                 card.locator(".suggestions button").first.click()
 
@@ -1266,6 +1366,7 @@ class PortalTest(unittest.TestCase):
             preview = page.locator('[data-editor-action="pdf"]')
 
             def select_un(number, name, size=1):
+                search.click()
                 search.fill(number)
                 expect(matches).to_have_count(size)
                 self.assertTrue(all("batteries" not in label.lower() for label in matches.all_text_contents()))
@@ -1434,7 +1535,7 @@ class PortalTest(unittest.TestCase):
                 });
             }""")
             preview.click()
-            page.wait_for_function("renders.some(r => r.design === 'multimodal')")
+            page.wait_for_function("() => renders.some(r => r.design === 'multimodal')")
             self.assertIn("UN 1327 HAY, 4.1", page.evaluate("renders.at(-1).html"))
             self.assertIn("F-A, S-I", page.evaluate("renders.at(-1).html"))
             page.locator("#modal header button").click()
