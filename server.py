@@ -501,6 +501,11 @@ def iata_catalog():
 
 
 @lru_cache(maxsize=1)
+def liquid_data():
+    return json.loads((ROOT / "liquids.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
 def imdg_supplement():
     return json.loads((ROOT / "imdg-supplement.json").read_text(encoding="utf-8"))
 
@@ -1002,7 +1007,7 @@ class Handler(BaseHTTPRequestHandler):
                     bootstrap = {"draft": draft, "historyId": history_id, "revision":revision,"team":has_team(db,user["id"]),
                                  "products": product_listing(db, user), "police": user["police"],
                                  "packaging": packaging_options(), "iata": iata_catalog(), "imdg": imdg_supplement(),
-                                 "segregation": segregation_groups(),
+                                 "segregation": segregation_groups(), "liquids": liquid_data(),
                                  "defaults": self.read_draft(db, user["id"], USER_DEFAULT_SLOT)}
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)

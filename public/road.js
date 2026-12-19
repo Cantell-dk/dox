@@ -73,7 +73,7 @@ const innerLine = () => ({count:"",type:"",custom:"",amount:"",unit:"mL"});
 const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",seaValues:{},perPackage:true,airAmount:"",unit:"",nem:"",nemPerPackage:false,net:"",gross:"",volume:"",marks:"",
   innerPackages:[],...radFields(),option:"",overpack:"",airNet:"",authorization:"",notes:""});
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"",nemPerPackage:false, techDa:"", techEn:"", firework:"",
-  hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police && products.length ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",
+  hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police && products.length ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",flashEdited:false,density:"",densityEdited:false,
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},innerPackages:[],packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
@@ -100,6 +100,7 @@ function post(type, data) {
   parent.postMessage({type:"cantell:" + type,...data},"*");
 }
 function save() {
+  paintLiquids();
   paintSegregation();
   const serialized = JSON.stringify(draft);
   if (serialized === storedDocument) return;
@@ -136,10 +137,77 @@ function labels(row, model) {
 function hasClassThree(row, model) {
   return Boolean(row && /(?:^|[ (])3(?=$|[, )])/.test(labels(row,model)));
 }
-function paintFlashpoint(card, row, model) {
+function liquidData(model) {
+  if (model.waste || model.productId || model.productName) return {};
+  const data = boot.liquids[model.id + ":" + model.name];
+  return data && data.name === documentRow(model.id)?.names[model.name]?.[1] ? data : {};
+}
+function density(model) {
+  if (!allowsSeaLitres(model)) return null;
+  if (!model.densityEdited && !model.density) return liquidData(model).kgL ?? null;
+  const raw = model.density.trim().replace(",",".");
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw)) return null;
+  const value = Number(raw);
+  // Reject kg/m³ accidentally entered as kg/L.
+  return value > 0 && value <= 25 ? value : null;
+}
+function converted(model,amount,target) {
+  const rho = density(model);
+  return rho ? weightText(target === "L" ? Number(amount) / rho : Number(amount) * rho) : "";
+}
+function needsFlashpoint(row,model) {
+  return hasClassThree(row,model) && liquidClassification(model) !== false;
+}
+function flashValue(model) {
+  if (model.flashEdited || model.flashpoint) return model.flashpoint.trim().replace(",",".").replace("−","-");
+  const data = liquidData(model);
+  return data.cc == null ? "" : (data.below ? "<" : "") + data.cc;
+}
+function paintFlashpoint(card,row,model) {
   const field = card.querySelector(".flashpoint");
-  field.hidden = !hasClassThree(row,model);
-  field.querySelector("input").disabled = field.hidden;
+  field.hidden = !needsFlashpoint(row,model);
+  const input = field.querySelector("input");
+  input.disabled = field.hidden;
+  if (field.hidden) {
+    field.closest("details").querySelector("summary").textContent = "Multimodale oplysninger for godslinjen";
+    return;
+  }
+  const data = liquidData(model);
+  if (input !== document.activeElement) input.value = flashValue(model);
+  const source = data.cc == null ? "Angiv produktets flammepunkt fra sikkerhedsdatabladet." :
+    "IMDG 42-24 · " + (data.below ? "under " : "") + data.cc +
+    (data.max != null ? " til " + data.max : "") + " °C c.c. · Kontrollér mod sikkerhedsdatabladet.";
+  field.querySelector("small").textContent = source;
+  const summary = field.closest("details").querySelector("summary");
+  summary.textContent = "Multimodale oplysninger for godslinjen · Flammepunkt " +
+    (input.value ? input.value + " °C c.c." : "mangler");
+}
+function paintLiquids() {
+  for (const card of rowArea.children) {
+    const model = cards.get(card);
+    const panel = card.querySelector(".liquid-info");
+    panel.hidden = mode === "iata" || model.empty || !allowsSeaLitres(model);
+    if (panel.hidden) continue;
+    const input = panel.querySelector("input");
+    const rho = density(model);
+    if (input !== document.activeElement) input.value = model.densityEdited ? model.density : (rho ?? "");
+    const automatic = !model.densityEdited && !model.density && rho;
+    const hints = [model.density && !rho ? "Kontrollér densiteten i kg/L." : automatic ? "Rent stof ved 20 °C · Kontrollér mod sikkerhedsdatabladet." :
+      rho ? "Produktspecifik densitet" : "Angiv densitet for at omregne mellem kg og liter."];
+    for (const [i,line] of [model,...model.packages].entries()) {
+      const unit = line === model ? line.unit : line.roadUnit;
+      const target = unit === "L" ? "kg" : "L";
+      const other = converted(model,line.amount,target);
+      if (other && mode !== "multimodal") {
+        hints.push((model.packages.length ? "Linje " + (i+1) + " · " : "") +
+          "≈ " + Number(other).toLocaleString("da-DK",{maximumSignificantDigits:7}) + " " + target + (line.perPackage ? " pr. kolli" : " i alt"));
+      } else if (mode === "adr" && unit === "kg" && positive(line.amount) && !rho && !model.bulk && !model.lq) {
+        hints.push("Ingen frimængdeberegning uden liter eller densitet.");
+        break;
+      }
+    }
+    panel.querySelector("small").textContent = hints.join("  ·  ");
+  }
 }
 const category = row => (row.c["15"] || "").match(/^[0-4](?=\s|$)/)?.[0];
 const tunnel = row => row.c["15"]?.match(/\([^)]*\)/)?.[0] || "";
@@ -395,7 +463,7 @@ const liquidCodes = {
   "4.2": /^(?:S[13]|ST[13]|SC[13])$/,
   "4.3": /^(?:W1|WF1|WT1|WC1|WFC)$/,
   "5.1": /^(?:O1|OT1|OC1)$/,
-  "6.1": /^(?:T[146]|TF[12]|TC[13]|TO1|TW1|TFW)$/,
+  "6.1": /^(?:T[146]|TFC|TF[12]|TC[13]|TO1|TW1|TFW)$/,
   "8": /^(?:C[13579]|CT1|CF1|CO1|CW1|CS1|COT|CFT)$/,
   "9": /^M[269]$/
 };
@@ -451,6 +519,10 @@ function seaQuantities(model,packing,total = false) {
   const values = Object.fromEntries(seaFields.map(key => [key,
     !model.bulk && Object.hasOwn(packing.seaValues,key) ? fromBasis(packing.seaValues[key]) : defaults[key]]));
   if (!allowsSeaLitres(model)) values.litres = "";
+  else if (density(model)) {
+    if (!values.litres && !Object.hasOwn(packing.seaValues,"litres")) values.litres = converted(model,values.net,"L");
+    if (!values.net && !Object.hasOwn(packing.seaValues,"net")) values.net = converted(model,values.litres,"kg");
+  }
   return values;
 }
 
@@ -464,10 +536,11 @@ function clearIataQuantityOverride(model,packing,unit) {
   else if (packing !== model && packing.unit === unit) packing.airAmount = "";
 }
 
-function switchRoadUnit(packing,unitKey,unit,litresAllowed = true) {
+function switchRoadUnit(model,packing,unitKey,unit,litresAllowed = true) {
   const key = unit === "L" ? "litres" : "net";
   if (packing[unitKey] !== unit) {
     if (Object.hasOwn(packing.seaValues,key)) packing.amount = packing.seaValues[key];
+    else if (allowsSeaLitres(model)) packing.amount = converted(model,packing.amount,unit);
     else if (!litresAllowed && packing[unitKey] === "L") packing.amount = "";
   }
   packing[unitKey] = unit;
@@ -823,7 +896,7 @@ function paintPackageControls(card,model) {
   const litresAllowed = !landMode() || allowsAdrLitres(model);
   const liquid = liquidClassification(model);
   const liquidChoice = card.querySelector(".sea-liquid-choice");
-  liquidChoice.hidden = mode !== "multimodal" || liquid !== null;
+  liquidChoice.hidden = air || liquid !== null;
   card.classList.toggle("sea-without-litres",!(liquid ?? model.seaLiquid));
   paintNetLocation(card,model);
   const add = card.querySelector("[data-add-package]");
@@ -925,7 +998,7 @@ function paintPackageControls(card,model) {
         line.airAmount = storeIataPackageAmount(model,line,event.target.value,line.unit);
       } else if (storageKey === "roadUnit") {
         const [unit,basis] = event.target.value.split(":");
-        switchRoadUnit(line,"roadUnit",unit,litresAllowed);
+        switchRoadUnit(model,line,"roadUnit",unit,litresAllowed);
         setAmountBasis(line,basis === "per");
         field("amount").value = line.amount;
         paintNem(card,model);
@@ -1064,6 +1137,7 @@ function paintMode() {
   }
   if (air) paintIataControls();
   paintPackageCards();
+  paintLiquids();
   paintSegregation();
   if (seeded) save();
 }
@@ -1107,12 +1181,14 @@ function applyRoadSelection(card,model,row,nameIndex,product) {
   }
   card.querySelector('[data-field="emptyTransport"]').value = model.emptyTransport;
   const productChanged = card.dataset.productId !== (product?.id || "");
+  if (model.id !== row.id || model.name !== nameIndex || productChanged) {
+    Object.assign(model,{flashpoint:"",flashEdited:false,density:"",densityEdited:false});
+  }
   if (card.dataset.selectedId !== row.id || productChanged) {
     const {tank,bulk} = transportOptions(row);
     if (!tank && !bulk) model.bulk = false;
     model.env = listedEnvironmental(row) || Boolean(product?.environmental);
     model.firework = product?.firework || "";
-    model.flashpoint = "";
     model.techDa = product?.techDa || "";
     const resolvedAirVariant = !productChanged && !card.dataset.selectedId && iataRecord(model.air);
     if (!resolvedAirVariant || !adrIataMatches(row,nameIndex,model).includes(resolvedAirVariant)) {
@@ -1225,12 +1301,25 @@ rowArea.addEventListener("input", event => {
   } else if (input.dataset.field) {
     if (input.dataset.field === "unit") {
       const [unit,basis] = input.value.split(":");
-      switchRoadUnit(model,"unit",unit,!landMode() || allowsAdrLitres(model));
+      switchRoadUnit(model,model,"unit",unit,!landMode() || allowsAdrLitres(model));
       setAmountBasis(model,basis === "per");
       paintNem(card,model);
       card.querySelector('[data-field="amount"]').value = model.amount;
     } else {
       model[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
+    }
+    if (input.dataset.field === "flashpoint") {
+      model.flashEdited = true;
+      paintFlashpoint(card,documentRow(model.id),model);
+    }
+    if (input.dataset.field === "density") {
+      model.densityEdited = true;
+      if (mode === "multimodal") paintPackageControls(card,model);
+    }
+    if (input.dataset.field === "waste") {
+      Object.assign(model,{flashpoint:"",flashEdited:false,density:"",densityEdited:false});
+      paintFlashpoint(card,documentRow(model.id),model);
+      if (mode === "multimodal") paintPackageControls(card,model);
     }
     if (input.dataset.field === "pack") paintInnerPackages(card.querySelector(".primary-package"),model);
     if (input.dataset.field === "count") {
@@ -1573,13 +1662,20 @@ function pointsResult() {
     let amount = Number(row.cl === "1" ? model.nem : model.amount);
     let unit = row.cl === "1" ? "kg" : model.unit;
     if (!landMode() && row.cl !== "1" && row.cl !== "2") {
-      const liquid = liquidClassification(model);
+      const liquid = liquidClassification(model) ?? (model.seaLiquid ? true : null);
       unit = liquid === true ? "L" : liquid === false ? "kg" : model.unit;
       if (mode === "iata" && model.air.unit === unit) {
         amount = Number(model.air.quantity) * Number(model.count);
       } else {
         amount = Number(unit === "L" ? model.sea.litres : model.sea.net);
       }
+    }
+    // ADR 2027, 1.1.3.6.3. Calculate per packaging line before grouping.
+    if (landMode() && allowsSeaLitres(model) && unit !== "L" && !model.empty && !model.bulk) {
+      const litres = converted(model,amount,"L");
+      if (!litres) return {error:"Angiv liter eller densitet for UN " + row.un + " for at beregne frimængden."};
+      amount = Number(litres);
+      unit = "L";
     }
     const gasType = row.cl === "2" ? row.c["3b"]?.[0] : "";
     const expected = ["1","8","9"].includes(gasType) ? "L" : ["2","3","4","5","6"].includes(gasType) ? "kg" : "";
@@ -1696,6 +1792,15 @@ function validate(report) {
     if (!row?.names[model.name]) {
       report(prefix + (row?.note || "Vælg en post fra stoflisten for denne transportform."),".search");
       continue;
+    }
+    if (mode === "multimodal" && needsFlashpoint(row,model)) {
+      const flash = flashValue(model);
+      if (!/^<?-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(flash) || !Number.isFinite(Number(flash.replace("<","")))) {
+        report(prefix + "Angiv flammepunktet i °C (lukket kop) fra sikkerhedsdatabladet.","[data-field=flashpoint]");
+      }
+    }
+    if (!model.empty && allowsSeaLitres(model) && model.density && !density(model)) {
+      report(prefix + "Kontrollér densiteten i kg/L, fx 0,79 for acetone ved 20 °C.","[data-field=density]");
     }
     if (mode === "multimodal" && row.un === "1327" && model.hayCondition !== "regulated") {
       const condition = model.hayCondition;
@@ -1919,7 +2024,7 @@ function makeMultimodalPdf() {
       const description = goodsText(row,model,"en",true);
       const contents = boxContents(model).map(item => innerDescription(item,true)).join(" + ");
       const ems = imdgById.get(row.id)?.ems;
-      const hazard = [hasClassThree(row,model) && model.flashpoint && `${model.flashpoint} °C c.c.`,ems && "EmS: " + ems,
+      const hazard = [needsFlashpoint(row,model) && flashValue(model) && `${flashValue(model)} °C c.c.`,ems && "EmS: " + ems,
         row.cl === "1" && model.nem && model.nem + " kg NEQ",
         model.battery376 && draft.carriageClause && ("Carriage in accordance with special provision 376" +
           (model.batteryCategory === "0" ? " · Transport category 0" : ""))].filter(Boolean).join(" · ");

@@ -176,6 +176,7 @@
         <label>Resternes klasser og sekundærfarer, fx 3, 6.1, 8<input data-field="residue" maxlength="60"></label>
       </div>
       <label class="check sea-liquid-choice" hidden><input type="checkbox" data-field="seaLiquid"> Godset er flydende</label>
+      <div class="liquid-info" hidden><label>Densitet (kg/L)<input data-field="density" type="text" maxlength="16" inputmode="decimal" placeholder="Fra SDS"></label><small aria-live="polite"></small></div>
       <div class="tank-amounts amounts" hidden></div>
       <div class="package-table">
         <div class="package-header package-grid" aria-hidden="true">
@@ -219,7 +220,7 @@
           <label class="tank-gross" hidden>Bruttovægt i alt (kg)<input data-field="gross" type="number" min="0" step="any"></label>
           <label class="net-weight"><span>Nettovægt (kg)</span><input data-field="net" type="number" min="0" step="any"></label>
           <label>Rumfang (m³)<input data-field="volume" type="number" min="0" step="any"></label>
-          <label class="flashpoint" hidden>Flammepunkt (°C, lukket kop)<input data-field="flashpoint" type="number" step="any"></label>
+          <label class="flashpoint" hidden>Flammepunkt (°C, lukket kop)<input data-field="flashpoint" type="text" maxlength="16" placeholder="Fx -20"><small></small></label>
         </div>
       </details>
       <details class="multimodal-details iata-row-details" data-iata hidden>

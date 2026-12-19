@@ -274,3 +274,8 @@ dialog::backdrop {background:#293547b5}
 #segregation {margin:14px 0;padding:12px 14px;border:1px solid #d6c6a9;border-left:4px solid #99723d;border-radius:8px;background:#fffbf3}
 #segregation ul {padding-left:1.25rem;margin:6px 0}
 #segregation li + li,#segregation p {margin-top:5px}
+
+.liquid-info {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.liquid-info label {width:9rem}
+.liquid-info small,.flashpoint small {font-size:.84rem;line-height:1.45;color:#34546a}
+.liquid-info small {flex:1 1 14rem}
