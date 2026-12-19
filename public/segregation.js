@@ -67,7 +67,9 @@ function checkGoodsPair(a,b,mode,edition) {
       batteryConflict(a,b) || batteryConflict(b,a) || classOneConflict(a,b) || classOneConflict(b,a);
     if (conflict) {
       const shared = a.overpacks.some(id => id && b.overpacks.includes(id));
-      note(shared ? "IATA · Disse kolli kræver adskillelse og må ikke være i samme overpack (tabel 9.3.A)." :
+      if (a.packageOwner && a.packageOwner === b.packageOwner)
+        note("IATA · Disse stoffer kræver adskillelse og må ikke sammenpakkes.",true);
+      else note(shared ? "IATA · Disse kolli kræver adskillelse og må ikke være i samme overpack (tabel 9.3.A)." :
         "IATA · Disse kolli kræver adskillelse ved lastning efter tabel 9.3.A.",shared);
     }
   }

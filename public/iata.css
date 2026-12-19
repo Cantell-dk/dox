@@ -1,5 +1,6 @@
 .is-iata .goods-card > :is(.goods-info,.technical,.battery-condition,.fireworks,
-  .variable,.residues,.adr-net,.checks),
+  .variable,.residues,.adr-net),
+.is-iata .goods-card > .checks > :not(:has([data-field="together"])),
 .is-iata .primary-package > .road-amounts,
 .is-iata :is(label[for="additional"],#additional) {display:none}
 .iata-line > * + * {margin-top:10px}

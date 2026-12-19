@@ -185,7 +185,10 @@ dialog::backdrop {background:#293547b5}
   min-width:0;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .package-has-nem .package-table {--package-columns:minmax(5rem,1fr) minmax(0,3fr) minmax(7rem,1.4fr) minmax(7.5rem,1fr) minmax(5rem,1fr) 2rem}
 .is-iata .package-table {--package-columns:minmax(5rem,1fr) minmax(0,2fr) minmax(7rem,1.3fr) minmax(4.5rem,.75fr) minmax(7rem,1.4fr) 2rem}
-.is-multimodal .package-table {--sea-litres-column:minmax(6.2rem,1fr);--nem-column: ;--package-columns:minmax(3.75rem,.65fr) minmax(0,2fr) minmax(7rem,1.15fr) var(--sea-litres-column) repeat(2,minmax(5.2rem,1fr)) var(--nem-column) var(--actions-width,2rem)}
+.is-multimodal .package-table {--sea-litres-column:minmax(6.2rem,1fr);--nem-column: ;--package-columns:minmax(3.75rem,.65fr) minmax(0,2fr) minmax(7rem,1.15fr) var(--sea-litres-column) minmax(5.2rem,1fr) var(--gross-column,minmax(5.2rem,1fr)) var(--nem-column) var(--actions-width,2rem)}
+.is-multimodal .package-table:has([data-sea=gross]:disabled) {--gross-column: }
+.mixed-gross {max-width:22rem}
+.mixed-status {font-weight:600;margin:6px 0}
 .is-multimodal .package-table:has([data-inner-toggle]) {--actions-width:8.75rem}
 .is-multimodal .package-has-nem .package-table {--nem-column:minmax(5rem,1fr)}
 .is-multimodal .sea-without-litres .package-table {--sea-litres-column: }

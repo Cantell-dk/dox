@@ -46,21 +46,25 @@ function clearIataSelection(model) {
   Object.assign(model.air,{number:"",classification:"",label:"",search:""});
 }
 
+function iataCount(model,packing) {
+  return Number(model.together ? packageOwner(draft.rows.indexOf(model)).count : packing.count);
+}
+
 function iataPackageAmount(model,packing,airAmount,airUnit) {
-  if (airAmount || model.bulk || model.empty || model.together || !["L","kg"].includes(airUnit)) return airAmount;
+  if (airAmount || model.bulk || model.empty || !["L","kg"].includes(airUnit)) return airAmount;
   const unit = packing === model ? model.unit : packing.roadUnit;
   const key = airUnit === "L" ? "litres" : "net";
   const values = seaQuantities(model,packing);
   const quantity = values[key] || (airUnit === unit && !Object.hasOwn(packing.seaValues,key) ? packing.amount : "");
-  return packing.perPackage ? quantity : scaleSeaQuantity(quantity,1 / Number(packing.count));
+  return packing.perPackage ? quantity : scaleSeaQuantity(quantity,1 / iataCount(model,packing));
 }
 
 function storeIataPackageAmount(model,packing,value,unit) {
-  if (model.bulk || model.empty || model.together || !["L","kg"].includes(unit)) return value;
+  if (model.bulk || model.empty || !["L","kg"].includes(unit)) return value;
   const key = unit === "L" ? "litres" : "net";
   const unitKey = packing === model ? "unit" : "roadUnit";
-  const amount = packing.perPackage ? value : scaleSeaQuantity(value,Number(packing.count));
-  if (value && !packing.perPackage && !positive(packing.count)) return value;
+  const amount = packing.perPackage ? value : scaleSeaQuantity(value,iataCount(model,packing));
+  if (value && !packing.perPackage && !positive(iataCount(model,packing))) return value;
   if (!value && packing[unitKey] !== unit) {
     packing.seaValues[key] = "";
     return "";
@@ -283,6 +287,7 @@ function availableOverpacks(model) {
   const assigned = new Set();
   const usedByOthers = new Set();
   for (const row of draft.rows) {
+    if (row.together) continue;
     for (const id of [row.air.overpack,...row.packages.map(line => line.overpack)]) {
       if (!id) continue;
       assigned.add(id);
@@ -325,7 +330,9 @@ function paintIataLine(card,model) {
   const option = iataDetails(line).option;
   const options = record?.options || [];
   const standard = options.find(([type]) => type === "pax") || options.find(([type]) => cargoInstruction(type)) || options[0];
-  const unit = option ? option[3] : standard?.[3];
+  const mixed = model.together || draft.rows[draft.rows.indexOf(model)+1]?.together;
+  const limitUnit = option ? option[3] : standard?.[3];
+  const unit = mixed && limitUnit === "kg G" ? "kg" : limitUnit;
   const unitInput = card.querySelector('[data-air="unit"]');
   if (unit && line.unit !== unit) {
     if (line.unit) line.quantity = "";
@@ -368,7 +375,7 @@ function paintIataLine(card,model) {
   const assignment = card.querySelector(".iata-assignment");
   assignment.replaceChildren(new Option("Ikke i overpack",""),...availableOverpacks(model).map(({overpack,index}) =>
     new Option(overpackLabel(overpack,index),overpack.id)));
-  assignment.value = line.overpack;
+  assignment.value = packageOwner(draft.rows.indexOf(model)).air.overpack;
   card.querySelector(".iata-overpack-split").hidden = model.packages.every(packing => packing.overpack === line.overpack);
 }
 
@@ -386,7 +393,7 @@ function readIataOverpacks(source) {
 function paintIataControls() {
   const area = document.querySelector("#iata-overpacks");
   area.replaceChildren();
-  const used = new Set(draft.rows.flatMap(model =>
+  const used = new Set(draft.rows.filter(model => !model.together).flatMap(model =>
     [model.air.overpack,...model.packages.map(line => line.overpack)].filter(Boolean)));
   const naming = document.querySelector("#iata-overpack-names");
   const radIds = new Set(documentLines().filter(model => iataRecord(model.air)?.radioactive && model.air.overpack)
@@ -506,6 +513,57 @@ function bindIata() {
   });
 }
 
+// Keep exact fractions until the final upward rounding to a tenth.
+function decimalFraction(value) {
+  const [base,exp] = String(Number(value)).split("e");
+  const places = (base.split(".")[1]?.length || 0) - Number(exp || 0);
+  return [BigInt(base.replace(".","")) * 10n ** BigInt(Math.max(-places,0)),10n ** BigInt(Math.max(places,0))];
+}
+
+function iataMixedStatus(lines) {
+  const items = lines.map(({air}) => ({...iataDetails(air),unit:air.unit,quantity:air.quantity}));
+  if (items.some(item => item.record?.radioactive))
+    return {error:"Sammenpakning med radioaktivt gods kræver særskilt kontrol og understøttes ikke."};
+  // Read the selected catalogue option, never infer an unlimited allowance from missing data.
+  const options = items.map(item => item.option);
+  if (options.some(option => !option)) return {error:"Vælg pakkeinstruktion for alle stoffer i kolliet."};
+  const lq = options[0][0] === "lq";
+  if (options.some(([type]) => (type === "lq") !== lq || cargoInstruction(type) !== cargoInstruction(options[0][0])))
+    return {error:"Vælg samme type mængdegrænse for hele kolliet (LQ, passagerfly eller fragtfly)."};
+  let grossLimit = lq ? 30 : Infinity;
+  let numerator = 0n, denominator = 1n;
+  const identities = new Set();
+  for (const [i,item] of items.entries()) {
+    const {number,group,unit,quantity,hazard} = item;
+    const option = options[i];
+    if (!positive(quantity) || !["kg","L"].includes(unit))
+      return {error:"Angiv nettomængden pr. kolli i kg eller L for hvert stof."};
+    if (number === "UN 1845" || /^no limit$/i.test(option[4] || "")) continue;
+    if (option[3] === "kg G") {
+      if (!positive(option[2])) return {error:"Der mangler en bruttovægtgrænse."};
+      grossLimit = Math.min(grossLimit,Number(option[2]));
+      continue;
+    }
+    const limit = option[5]?.[unit] ?? (option[3] === unit ? option[2] : null);
+    if (!positive(limit)) return {error:"Der mangler en entydig mængdegrænse for " + number + "."};
+    if (lq && (/^9/.test(hazard) || (/^2/.test(hazard) && !["UN 2037","UN 3478","UN 3479"].includes(number)))) continue;
+    identities.add(JSON.stringify([number,group,unit,limit,liquidClassification(lines[i])]));
+    const [a,b] = decimalFraction(quantity), [c,d] = decimalFraction(limit);
+    numerator = numerator * b * c + denominator * a * d;
+    denominator *= b * c;
+  }
+  const needsGross = Number.isFinite(grossLimit);
+  const gross = lines[0].mixedGross;
+  const same = identities.size === 1 && items.every(item => item.number === items[0].number);
+  const q = numerator && !same ? (Number((10n*numerator + denominator - 1n)/denominator)/10).toFixed(1) : "";
+  if (numerator > denominator) return {needsGross,error:same ? "Samlet nettomængde overstiger kolligrænsen." :
+    "Q = " + q + " overstiger 1,0. Reducér mængderne eller fordel godset på flere kolli."};
+  const net = items.reduce((sum,item) => sum + (item.unit === "kg" ? Number(item.quantity) : 0),0);
+  if (needsGross && (!positive(gross) || Number(gross) > grossLimit || Number(gross) < Number(weightText(net))))
+    return {needsGross,error:"Angiv kolliets bruttovægt, mindst nettovægten og højst " + grossLimit + " kg."};
+  return {needsGross,q,message:q ? "Q = " + q + " pr. kolli" : "Q-værdi er ikke påkrævet for dette kolli."};
+}
+
 function iataGroups() {
   const lines = documentLines();
   const groups = draft.iataOverpacks.map(overpack => ({
@@ -567,7 +625,8 @@ function validateIata(report) {
     if (!customQuantity && (!positive(line.quantity) || !["kg","L","kg G"].includes(line.unit))) {
       report(prefix + "Indtast mængde pr. kolli og enhed.","[data-air=quantity],[data-package=amount]");
     }
-    if (option?.[3] && (option[3] !== line.unit || (option[2] && Number(line.quantity) > option[2]))) {
+    const mixedGross = option?.[3] === "kg G" && (model.together || draft.rows[goodsIndex+1]?.together);
+    if (!mixedGross && option?.[3] && (option[3] !== line.unit || (option[2] && Number(line.quantity) > option[2]))) {
       report(prefix + "Mængden pr. kolli skal være højst " + option[2] + " " + option[3] + ".","[data-air=quantity],[data-package=amount]");
     }
     const alternativeLimits = option?.[5];
@@ -609,26 +668,37 @@ function makeIataPdf() {
     const prefix = name.match(/^(\S+)\s+/);
     return prefix && codes.has(prefix[1]) ? name.slice(prefix[0].length) : name;
   };
-  const cells = ({air:line,pack,count,nem,techEn,goodsIndex},keep) => {
+  const cells = ({air:line,pack,count,nem,techEn,goodsIndex},keep,mixed = false) => {
     const data = iataDetails(line);
     const packaging = packagingName(pack,count);
-    const quantity = data.record?.radioactive ? " × " + line.radActivity.trim() : line.quantity ? " × " + airAmount(line.quantity) + " " + line.unit : "";
+    const quantity = data.record?.radioactive ? " × " + line.radActivity.trim() : line.quantity ? (mixed ? "" : " × ") + airAmount(line.quantity) + " " + line.unit : "";
     const fields = [data.number,data.name + (data.record?.radioactive && line.radDescription.trim() ? " (" + line.radDescription.trim() + ")" : "") + (needsIataTechnical(data.record) && techEn.trim() ? " (" + techEn.trim() + ")" : ""),
       data.hazard,data.group];
     const identification = fields.map(value => '<td class="lines"><span class="iata-identification">' + h(value) + '</span></td>').join("");
     const content = data.record?.radioactive ? h(line.radContent.trim()) + "<br>" : "";
-    const packing = '<td class="lines">' + content + h(Number(count)) + '<span class="iata-packaging"> ' + h(packaging) +
-      '</span>' + h(quantity) + (/^1(?:\.|$)/.test(data.hazard) && positive(nem) ? " (" + h(airAmount(Number(nem) / Number(count))) + " kg NEM)" : "") + (line.notes.trim() ? "\n" + h(line.notes.trim()) : "") + '</td>';
+    const packing = '<td class="lines">' + content + (mixed ? h(quantity) : h(Number(count)) + '<span class="iata-packaging"> ' + h(packaging) +
+      '</span>' + h(quantity)) + (/^1(?:\.|$)/.test(data.hazard) && positive(nem) ? " (" + h(airAmount(Number(nem) / Number(count))) + " kg NEM)" : "") + (line.notes.trim() ? "\n" + h(line.notes.trim()) : "") + '</td>';
     return '<tr data-iata-goods="' + h(data.record?.radioactive ? goodsIndex + ":" + line.radDescription.trim() : goodsIndex) + '" data-iata-pack="' + h(packagingName(pack,1)) + '"' +
       (keep ? ' data-keep-next=""' : '') + '>' + identification + packing +
       [data.record?.radioactive ? radioactiveInstruction(line) : data.instruction,line.authorization].map(value => '<td class="lines">' + h(value) + '</td>').join("") + '</tr>';
   };
+  const renderPackages = (lines,overpack) => packageGroups(lines).map(group => {
+    const last = overpack && group.at(-1) === lines.at(-1);
+    if (group.length === 1) return cells(group[0],last);
+    const {pack,count,mixedGross} = group[0];
+    const {q,needsGross} = iataMixedStatus(group);
+    const summary = ["All packed in one " + packagingName(pack,1) + (Number(count)>1 ? " × " + count : ""),
+      q && "Q = " + q,needsGross && airAmount(mixedGross) + " kg G"].filter(Boolean).join("\n");
+    return group.map(line => cells(line,true,true)).join("") +
+      '<tr' + (last ? ' data-keep-next' : '') + '><td></td><td></td><td></td><td></td><td class="lines">' +
+      h(summary) + '</td><td></td><td></td></tr>';
+  }).join("");
   const overpacks = groups.map(group => {
     const isRadioactive = group.lines.some(model => iataRecord(model.air)?.radioactive);
     const totals = groups.length > 1 && !isRadioactive ? iataTotals(group.lines) : [];
     const label = ["Overpack Used" + (group.mark.trim() ? " · " + group.mark.trim() : ""),
       totals.length ? "Total net quantity per overpack: " + totals.join("; ") : ""].filter(Boolean).join("\n");
-    return group.lines.map((line,index) => cells(line,index === group.lines.length - 1)).join("") +
+    return renderPackages(group.lines,true) +
       '<tr class="iata-overpack-marker"><td></td><td></td><td></td><td></td><td class="lines">' + h(label) + '</td><td class="lines">' + h(isRadioactive ? group.radInfo : "") + '</td><td></td></tr>';
   }).join("");
   const heading = '<h2 class="iata-heading">NATURE AND QUANTITY OF DANGEROUS GOODS</h2>';
@@ -640,7 +710,7 @@ function makeIataPdf() {
     '</colgroup><thead><tr><th colspan="4">Dangerous Goods Identification</th><th rowspan="2" scope="col">' + labels[4] +
     '</th><th rowspan="2" scope="col">' + labels[5] + '</th><th rowspan="2" scope="col">' + labels[6] + '</th></tr><tr>' +
     labels.slice(0,4).map(label => '<th scope="col">' + label + '</th>').join("") +
-    '</tr></thead><tbody>' + overpacks + loose.map(line => cells(line,false)).join("") +
+    '</tr></thead><tbody>' + overpacks + renderPackages(loose,false) +
     '</tbody></table><div class="iata-blank">' + columnSizes.map(width => '<span style="width:' + width + '%"></span>').join("") +
     '</div></div>';
   const choice = (label,selected) => selected ? '<strong>' + label + '</strong>' : '<del>' + label + '</del>';

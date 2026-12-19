@@ -70,7 +70,8 @@ async function renderPages(source, template, continuation) {
   let body = current.querySelector("tbody");
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index];
-    const block = row.hasAttribute("data-keep-next") && index + 1 < rows.length ? [row,rows[++index]] : [row];
+    const block = [row];
+    while (block.at(-1).hasAttribute("data-keep-next") && index + 1 < rows.length) block.push(rows[++index]);
     appendRows(body,block);
     if (!pageFits(current)) {
       if (body.rows.length === block.length) throw new Error("Godslinjen er for lang til en side.");
