@@ -88,7 +88,7 @@ function accessPage(title, content) {
 }
 
 function showLogin() {
-  accessPage("Log ind", `<p class="muted">Brug din konto til Cantell Dox.</p>
+  accessPage("Log ind", `<p class="muted">Du logges automatisk ind igen på denne enhed. Log ud efter brug på en delt computer.</p>
         <form class="stack" id="login">
           <label class="field">E-mail<input class="control" name="email" type="email" autocomplete="username" required></label>
           <div class="stack">
@@ -184,17 +184,21 @@ function shell(content, editor = false) {
     <details class="account"><summary aria-label="Min konto"><span class="avatar">${clean(initials)}</span><span class="account-name">${clean(currentUser.name)}</span></summary>
       <div class="account-menu"><p>${clean(currentUser.email)}</p><a class="button secondary small" href="/indstillinger">Indstillinger</a>
       <button class="button secondary small" id="account-password">Skift adgangskode</button>
-      <button class="button secondary small" id="logout">Log ud</button></div></details>
+      <button class="button secondary small" id="logout">Log ud</button>
+      <button class="button secondary small" id="logout-all">Log ud på alle enheder</button></div></details>
     </div></header><main class="shell ${editor ? "edit-shell" : ""}">${content}</main>`;
-  document.querySelector("#logout").addEventListener("click", async event => {
-    event.currentTarget.disabled = true;
+  const logoutButtons = document.querySelectorAll("#logout,#logout-all");
+  for (const button of logoutButtons) button.addEventListener("click", async () => {
+    const allDevices = button.id === "logout-all";
+    if (allDevices && !confirm("Log ud af Cantell Dox på alle enheder, inklusive denne?")) return;
+    for (const item of logoutButtons) item.disabled = true;
     try {
       await flushEditor();
-      await api("/api/logout", {});
+      await api("/api/logout", {allDevices});
       location.replace("/");
     } catch (error) {
       notify(error.message);
-      document.querySelector("#logout").disabled = false;
+      for (const item of logoutButtons) item.disabled = false;
     }
   });
   document.querySelector("#account-password").addEventListener("click", () => {

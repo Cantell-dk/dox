@@ -340,6 +340,77 @@ class PortalTest(unittest.TestCase):
         return self.fetch(browser, "/api/login",
                           {"email": "admin@example.com", "password": self.admin_password})
 
+    def test_automatic_login_expiry_and_revocation(self):
+        account = {"email":"persist@example.com", "password":secrets.token_urlsafe(24)}
+        self.assertEqual(self.fetch(self.browser(),"/api/register",{**account,"name":"Login test"})[0],201)
+        standard, device, other, unrelated = [self.browser() for _ in range(4)]
+        self.login_admin(unrelated)
+        def login(client):
+            code, _, headers = self.fetch(client,"/api/login",account)
+            self.assertEqual(code,200)
+            cookie = headers["Set-Cookie"]
+            self.assertIn("HttpOnly",cookie)
+            self.assertIn("SameSite=Strict",cookie)
+            self.assertIn("Max-Age="+str(server.SESSION_SECONDS),cookie)
+            return server.token_hash(cookie.split(";",1)[0].split("=",1)[1])
+        def session(client):
+            code, body, headers = self.fetch(client,"/api/session")
+            self.assertEqual(code,200)
+            return json.loads(body)["user"],headers.get("Set-Cookie")
+        def expires(token,remaining):
+            with server.database() as db:
+                db.execute("UPDATE sessions SET expires=? WHERE token=?",(int(time.time())+remaining,token))
+                db.commit()
+        login(standard)
+        token = login(device)
+        login(other)
+        self.assertIsNone(session(device)[1])
+        expires(token,600)
+        user, renewal = session(device)
+        self.assertEqual(user["email"],account["email"])
+        self.assertIn("Max-Age=31536000",renewal)
+        with server.database() as db:
+            expiry = db.execute("SELECT expires FROM sessions WHERE token=?",(token,)).fetchone()["expires"]
+            self.assertGreater(expiry,time.time()+364*86400)
+        expires(token,-1)
+        self.assertEqual(session(device),(None,None))
+        login(device)
+        self.assertIn("Max-Age=0",self.fetch(device,"/api/logout",{})[2]["Set-Cookie"])
+        self.assertIsNone(session(device)[0])
+        self.assertTrue(session(other)[0])
+        login(device)
+        self.assertEqual(self.fetch(other,"/api/logout",{"allDevices":True})[0],200)
+        for browser in (standard,device,other):
+            self.assertIsNone(session(browser)[0])
+        self.assertTrue(session(unrelated)[0])
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_login_survives_browser_restart(self):
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as pw, tempfile.TemporaryDirectory() as profile:
+            def open_browser():
+                return pw.chromium.launch_persistent_context(profile,base_url=self.origin,
+                    executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"),viewport={"width":375,"height":812})
+            context = open_browser()
+            page = context.pages[0]
+            page.goto("/")
+            expect(page.locator("#login input[type=checkbox]")).to_have_count(0)
+            page.locator("[name=email]").fill("admin@example.com")
+            page.locator("#login-password").fill(self.admin_password)
+            page.locator("#login [type=submit]").click()
+            expect(page.locator(".account")).to_be_visible()
+            cookie = next(c for c in context.cookies() if c["name"]=="cantell_session")
+            self.assertGreater(cookie["expires"],time.time()+364*86400)
+            self.assertTrue(cookie["httpOnly"])
+            context.close()
+            context = open_browser()
+            page = context.pages[0]
+            page.goto("/")
+            page.locator(".account summary").click(timeout=5000)
+            page.locator("#logout").click()
+            expect(page.locator("#login")).to_be_visible()
+            context.close()
+
     def test_invalid_credentials_return_unauthorized_on_repeated_attempts(self):
         browser = self.browser()
         credentials = {"email": "invalid-login@example.com", "password": "invalid-password"}

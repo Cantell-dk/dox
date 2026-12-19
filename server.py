@@ -21,7 +21,8 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("CANTELL_DATA_DIR", ROOT / "data")).resolve()
-SESSION_SECONDS = 8 * 60 * 60
+SESSION_SECONDS = 365 * 24 * 60 * 60
+RENEW_AFTER = 24 * 60 * 60
 MAX_BODY = 5_000_000
 MAX_PDF = 9_000_000
 MIN_PASSWORD_LENGTH = 6
@@ -889,6 +890,18 @@ class Handler(BaseHTTPRequestHandler):
         secure = "; Secure" if self.server.origin.startswith("https:") else ""
         return f"cantell_session={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{secure}"
 
+    def renew_session(self, db):
+        token = self.session_token()
+        # Existing eight-hour sessions keep their original deadline.
+        if not token.startswith("v2."):
+            return None
+        now = int(time.time())
+        expiry = now + SESSION_SECONDS
+        changed = db.execute("UPDATE sessions SET expires=? WHERE token=? AND expires>? AND expires<=?",
+                             (expiry, token_hash(token), now, expiry - RENEW_AFTER)).rowcount
+        db.commit()
+        return self.session_cookie(token, SESSION_SECONDS) if changed else None
+
     def user(self, db):
         token = self.session_token()
         if not token:
@@ -913,7 +926,8 @@ class Handler(BaseHTTPRequestHandler):
         with database() as db:
             user = self.user(db)
             if path == "/api/session":
-                return self.json(200, {"user": dict(user) if user else None})
+                cookie = self.renew_session(db) if user else None
+                return self.json(200, {"user": dict(user) if user else None}, cookie=cookie)
             if not user:
                 return self.json(401, {"error": "Du skal være logget ind."})
             if path == "/api/team":
@@ -1069,7 +1083,10 @@ class Handler(BaseHTTPRequestHandler):
                 if snapshot is None or ((shared or data.get("revision")) and data.get("revision") != token_hash(snapshot)):
                     return self.json(409, {"error":"Dokumentet er ændret eller fjernet. Genåbn det fra historikken."})
             if path == "/api/logout":
-                db.execute("DELETE FROM sessions WHERE token = ?", (token_hash(self.session_token()),))
+                if data.get("allDevices") is True:
+                    db.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
+                else:
+                    db.execute("DELETE FROM sessions WHERE token = ?", (token_hash(self.session_token()),))
                 db.commit()
                 return self.json(200, {}, cookie=self.session_cookie())
             if path == "/api/password":
@@ -1253,7 +1270,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(401, {"error": "Ugyldig e-mail eller adgangskode."})
             db.execute("DELETE FROM attempts WHERE key = ?", (keys[0],))
             db.execute("DELETE FROM sessions WHERE expires <= ?", (now,))
-            token = secrets.token_urlsafe(32)
+            token = "v2." + secrets.token_urlsafe(32)
             db.execute("INSERT INTO sessions VALUES (?,?,?)", (token_hash(token), row["id"], now+SESSION_SECONDS))
             db.commit()
             return self.json(200, {}, cookie=self.session_cookie(token, SESSION_SECONDS))
