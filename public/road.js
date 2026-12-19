@@ -73,7 +73,7 @@ const innerLine = () => ({count:"",type:"",custom:"",amount:"",unit:"mL"});
 const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",seaValues:{},perPackage:true,airAmount:"",unit:"",nem:"",nemPerPackage:false,net:"",gross:"",volume:"",marks:"",
   innerPackages:[],...radFields(),option:"",overpack:"",airNet:"",authorization:"",notes:""});
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"",nemPerPackage:false, techDa:"", techEn:"", firework:"",
-  hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, search:"", source:boot.police && products.length ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",flashEdited:false,density:"",densityEdited:false,
+  hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, mixedGross:"", search:"", source:boot.police && products.length ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",flashEdited:false,density:"",densityEdited:false,
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},innerPackages:[],packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
@@ -102,6 +102,7 @@ function post(type, data) {
 function save() {
   paintLiquids();
   paintSegregation();
+  paintMixedPackages();
   const serialized = JSON.stringify(draft);
   if (serialized === storedDocument) return;
   storedDocument = serialized;
@@ -610,6 +611,57 @@ function hasPackingInput(packing, air) {
     packing.innerPackages.some(item => item.count || item.type || item.amount || item.custom);
 }
 
+function packageOwner(index) {
+  while (index > 0 && draft.rows[index].together) index--;
+  return draft.rows[index];
+}
+
+function packageGroups(lines) {
+  const groups = [];
+  for (const line of lines) {
+    if (line.together && groups.at(-1)?.at(-1).goodsIndex === line.goodsIndex - 1) groups.at(-1).push(line);
+    else groups.push([line]);
+  }
+  return groups;
+}
+
+function mixedStatus(lines) {
+  if (lines.some(line => line.bulk || line.empty || line.packages.length))
+    return {error:"Sammenpakning kræver stykgods med én emballagelinje pr. godslinje."};
+  if (mode === "iata") return iataMixedStatus(lines);
+  if (mode !== "multimodal") return {};
+  const gross = lines[0].sea.gross;
+  if (!positive(lines[0].mixedGross) || !positive(gross)) return {error:"Angiv bruttovægt for det samlede kolli."};
+  const net = lines.reduce((sum,line) => sum + Number(line.sea.net),0);
+  if (Number(gross) < Number(weightText(net))) return {error:"Bruttovægten er mindre end den samlede nettovægt."};
+  return {message:"Samlet bruttovægt for sammenpakningen " + gross + " kg."};
+}
+
+function paintMixedPackages() {
+  const statuses = new Map();
+  if (draft.rows.some(row => row.together)) {
+    for (const lines of packageGroups(documentLines())) {
+      if (lines.length > 1) statuses.set(lines[0].goodsIndex,mixedStatus(lines));
+    }
+  }
+  for (const [index,card] of [...rowArea.children].entries()) {
+    const status = statuses.get(index);
+    const model = draft.rows[index];
+    const label = card.querySelector(".mixed-gross");
+    label.hidden = !(status && (mode === "multimodal" || status.needsGross));
+    const note = card.querySelector(".mixed-status");
+    note.textContent = model.together ? "Fælles kolli med godslinje " + (draft.rows.indexOf(packageOwner(index))+1) + "." :
+      status?.error || status?.message || "";
+    note.hidden = !note.textContent;
+    if (mode === "iata" && model.together) {
+      const owner = packageOwner(index);
+      card.querySelector(".iata-assignment").value = owner.air.overpack;
+      const input = card.querySelector('[data-air="quantity"]');
+      if (document.activeElement !== input) input.value = iataPackageAmount(model,model,model.air.quantity,model.air.unit);
+    }
+  }
+}
+
 function documentLines() {
   return draft.rows.flatMap((model,index) => {
     const label = "Godslinje " + (index + 1);
@@ -623,6 +675,15 @@ function documentLines() {
     const first = {...model,lineLabel:label,goodsIndex:index,sea:seaQuantities(model,model,true),
       air:{...model.air,quantity:iataPackageAmount(model,model,model.air.quantity,model.air.unit)},
       nem:productNem(model,model,false),amount:model.perPackage && !model.bulk && !model.together ? total(model.amount,model.count) : model.amount};
+    if (model.together) {
+      first.sea.gross = "";
+      const owner = packageOwner(index);
+      first.count = owner.count;
+      first.pack = owner.pack;
+      first.air.overpack = owner.air.overpack;
+    } else if (draft.rows[index+1]?.together) {
+      first.sea.gross = total(model.mixedGross,model.count);
+    }
     return [...(primary || !extras.length ? [first] : []),...extras.map(({line,packageIndex}) => ({
       ...model, goodsIndex:index, sea:seaQuantities(model,line,true), count:line.count, pack:line.pack, amount:line.perPackage ? total(line.amount,line.count) : line.amount,
       unit:line.roadUnit, nem:productNem(model,line,false), gross:line.gross, volume:line.volume, marks:line.marks, net:line.net, innerPackages:line.innerPackages,
@@ -892,7 +953,9 @@ function paintPackageControls(card,model) {
   paintRoadRadiation(card,model,row);
   const index = draft.rows.indexOf(model);
   const packedTogether = model.together || draft.rows[index + 1]?.together;
-  const canAdd = air || (!model.bulk && !packedTogether);
+  const canAdd = (air || !model.bulk) && !packedTogether;
+  setPackagingDisabled(card,model,model.together || (!air && model.bulk));
+  card.querySelector(".iata-assignment").disabled = model.together;
   const litresAllowed = !landMode() || allowsAdrLitres(model);
   const liquid = liquidClassification(model);
   const liquidChoice = card.querySelector(".sea-liquid-choice");
@@ -915,6 +978,10 @@ function paintPackageControls(card,model) {
     const grid = card.querySelector(".road-amounts");
     if (!grid.querySelector("[data-sea]")) bindSeaQuantities(grid,card,model,model);
     grid.append(quantityLabels[2],grid.querySelector(".package-actions"));
+    const gross = grid.querySelector('[data-sea=gross]');
+    gross.disabled = Boolean(packedTogether);
+    card.querySelector(".gross-heading").hidden = mode !== "multimodal" || Boolean(packedTogether);
+    gross.closest("label").hidden = Boolean(packedTogether);
     if (mode === "multimodal") paintSeaQuantities(grid,model,model);
   }
   const hasNem = air ? /^1(?:\.|$)/.test(iataDetails(model.air).hazard) : row?.cl === "1";
@@ -929,7 +996,7 @@ function paintPackageControls(card,model) {
   paintRoadUnit(card.querySelector('[data-field="unit"]'),model.unit,model.perPackage,tank || model.together,litresAllowed);
   for (const field of ["bulk","together"]) {
     const input = card.querySelector(`[data-field="${field}"]`);
-    const locked = !air && (model.packages.length > 0 ||
+    const locked = (model.packages.length > 0 ||
       (field === "together" && draft.rows[index - 1]?.packages.length > 0));
     input.disabled = (locked && !input.checked) || (field === "bulk" && input.closest("label").hidden);
   }
@@ -1139,6 +1206,7 @@ function paintMode() {
   paintPackageCards();
   paintLiquids();
   paintSegregation();
+  paintMixedPackages();
   if (seeded) save();
 }
 function paintForm() {
@@ -1364,6 +1432,7 @@ rowArea.addEventListener("input", event => {
     setAmountBasis(model,false);
     card.querySelector('[data-field="amount"]').value = model.amount;
   }
+  if (mode === "iata" && input.dataset.field === "together") paintMode();
   if (input.matches(".search") || ["bulk","together","seaLiquid"].includes(input.dataset.field)) paintPackageCards();
   if (model.nemFactor && input.dataset.field) paintNem(card,model);
   if (input.matches(".search,[data-field]")) save();
@@ -1454,6 +1523,8 @@ rowArea.addEventListener("click", event => {
   }
   if (!event.target.matches("[data-remove]") || draft.rows.length === 1) return;
   const model = cards.get(event.target.closest(".goods-card"));
+  const next = draft.rows[draft.rows.indexOf(model)+1];
+  if (!model.together && next) next.together = false;
   draft.rows = draft.rows.filter(row => row !== model);
   draft.rows[0].together = false;
   paintRows();
@@ -1736,7 +1807,7 @@ function segregationResult() {
     active.push({index, number:mode === "iata" ? number : "UN " + un,
       labels:hazardNumbers(mode === "iata" ? air?.hazard : row && labels(row,model)),
       sea:seaSegregation.get(un), lq:model.lq, bulk:model.bulk, empty:model.empty,
-      overpacks:[model.air.overpack,...model.packages.filter(line => hasPackingInput(line,line)).map(line => line.overpack)]});
+      packageOwner:packageOwner(index), overpacks:[packageOwner(index).air.overpack,...model.packages.filter(line => hasPackingInput(line,line)).map(line => line.overpack)]});
   }
   const findings = [];
   for (const [i,a] of active.entries()) {
@@ -1780,6 +1851,14 @@ function validate(report) {
   }
   if (!documentLines().length) report("Vælg gods til mindst én godslinje.",".search");
   if (!draft.date || !/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) report("Indtast dato for dokumentet under udsteder.","#date");
+  for (const lines of packageGroups(documentLines())) {
+    const first = lines[0];
+    if (first.together) report(first.lineLabel + " · Udfyld den foregående godslinje.",".mixed-status");
+    if (lines.length > 1) {
+      const status = mixedStatus(lines);
+      if (status.error) report(first.lineLabel + " · " + status.error,".mixed-status");
+    }
+  }
   if (mode === "iata") return validateIata(report);
   for (const [index,model] of draft.rows.entries()) {
     if (model.packages.some(line => hasPackingInput(line,line)) && (model.bulk || model.together || draft.rows[index + 1]?.together)) {
@@ -2031,7 +2110,7 @@ function makeMultimodalPdf() {
       const {litres,net,gross} = model.sea;
       const quantity = net ? net + " kg" + (litres ? "\n(" + litres + " L)" : "") :
         litres ? litres + " L" : "";
-      return `<tr><td class="lines">${escapeHtml(model.marks)}</td>
+      return `<tr${draft.rows[model.goodsIndex+1]?.together ? " data-keep-next" : ""}><td class="lines">${escapeHtml(model.marks)}</td>
         <td>${escapeHtml(packaging)}${contents ? "<br>(Per box: " + escapeHtml(contents) + ")" : ""}<br><strong>${escapeHtml(description)}</strong>
         ${hazard ? "<br>" + escapeHtml(hazard) : ""}</td>
         <td>${escapeHtml(gross)}</td><td class="lines">${escapeHtml(quantity)}</td><td>${escapeHtml(model.volume)}</td></tr>`;

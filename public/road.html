@@ -143,6 +143,8 @@
         <label hidden>Transportform for tom, urenset transport<select data-field="emptyTransport"><option value="">Vælg transportform</option><option value="tank">Tankvogn</option><option value="bulk">Bulktransport</option></select></label>
         <label class="check"><input data-field="together" type="checkbox"> Sammenpakket med foregående</label>
       </div>
+      <label class="mixed-gross" hidden>Bruttovægt pr. sammenpakket kolli (kg)<input data-field="mixedGross" type="number" min="0" step="any"></label>
+      <p class="mixed-status" role="status" hidden></p>
       <dl class="goods-info" aria-label="Oplysninger fra ADR-tabel A" hidden></dl>
       <div class="iata-line" data-iata hidden>
         <label class="iata-variant" hidden>Præcisering for flytransport<select class="iata-entry"></select></label>
@@ -185,7 +187,7 @@
           <span data-multimodal hidden>Mængdegrundlag</span>
           <span class="sea-litres" data-multimodal hidden>Nettovolumen (L)</span>
           <span data-multimodal hidden>Nettovægt (kg)</span>
-          <span data-multimodal hidden>Bruttovægt (kg)</span>
+          <span class="gross-heading" data-multimodal hidden>Bruttovægt (kg)</span>
           <span class="package-nem-heading" hidden>NEM (kg)</span><span data-iata hidden>Pakkeinstruktion</span>
         </div>
         <div class="primary-package package-line" role="group" aria-label="Emballagelinje 1">
