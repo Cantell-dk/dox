@@ -340,18 +340,18 @@ class PortalTest(unittest.TestCase):
         return self.fetch(browser, "/api/login",
                           {"email": "admin@example.com", "password": self.admin_password})
 
-    def test_remember_login_expiry_and_revocation(self):
+    def test_automatic_login_expiry_and_revocation(self):
         account = {"email":"persist@example.com", "password":secrets.token_urlsafe(24)}
         self.assertEqual(self.fetch(self.browser(),"/api/register",{**account,"name":"Login test"})[0],201)
         standard, device, other, unrelated = [self.browser() for _ in range(4)]
         self.login_admin(unrelated)
-        def login(client,remember):
-            code, _, headers = self.fetch(client,"/api/login",{**account,"remember":remember})
+        def login(client):
+            code, _, headers = self.fetch(client,"/api/login",account)
             self.assertEqual(code,200)
             cookie = headers["Set-Cookie"]
             self.assertIn("HttpOnly",cookie)
             self.assertIn("SameSite=Strict",cookie)
-            self.assertIn("Max-Age="+str(server.REMEMBER_SECONDS if remember is True else server.SESSION_SECONDS),cookie)
+            self.assertIn("Max-Age="+str(server.SESSION_SECONDS),cookie)
             return server.token_hash(cookie.split(";",1)[0].split("=",1)[1])
         def session(client):
             code, body, headers = self.fetch(client,"/api/session")
@@ -361,11 +361,9 @@ class PortalTest(unittest.TestCase):
             with server.database() as db:
                 db.execute("UPDATE sessions SET expires=? WHERE token=?",(int(time.time())+remaining,token))
                 db.commit()
-        short = login(standard,"false")
-        expires(short,600)
-        self.assertIsNone(session(standard)[1])
-        token = login(device,True)
-        login(other,True)
+        login(standard)
+        token = login(device)
+        login(other)
         self.assertIsNone(session(device)[1])
         expires(token,600)
         user, renewal = session(device)
@@ -376,11 +374,11 @@ class PortalTest(unittest.TestCase):
             self.assertGreater(expiry,time.time()+364*86400)
         expires(token,-1)
         self.assertEqual(session(device),(None,None))
-        login(device,True)
+        login(device)
         self.assertIn("Max-Age=0",self.fetch(device,"/api/logout",{})[2]["Set-Cookie"])
         self.assertIsNone(session(device)[0])
         self.assertTrue(session(other)[0])
-        login(device,True)
+        login(device)
         self.assertEqual(self.fetch(other,"/api/logout",{"allDevices":True})[0],200)
         for browser in (standard,device,other):
             self.assertIsNone(session(browser)[0])
@@ -396,10 +394,9 @@ class PortalTest(unittest.TestCase):
             context = open_browser()
             page = context.pages[0]
             page.goto("/")
-            expect(page.locator("[name=remember]")).not_to_be_checked()
+            expect(page.locator("#login input[type=checkbox]")).to_have_count(0)
             page.locator("[name=email]").fill("admin@example.com")
             page.locator("#login-password").fill(self.admin_password)
-            page.locator("[name=remember]").check()
             page.locator("#login [type=submit]").click()
             expect(page.locator(".account")).to_be_visible()
             cookie = next(c for c in context.cookies() if c["name"]=="cantell_session")

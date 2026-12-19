@@ -88,7 +88,7 @@ function accessPage(title, content) {
 }
 
 function showLogin() {
-  accessPage("Log ind", `<p class="muted">Brug din konto til Cantell Dox.</p>
+  accessPage("Log ind", `<p class="muted">Du logges automatisk ind igen på denne enhed. Log ud efter brug på en delt computer.</p>
         <form class="stack" id="login">
           <label class="field">E-mail<input class="control" name="email" type="email" autocomplete="username" required></label>
           <div class="stack">
@@ -99,10 +99,6 @@ function showLogin() {
             </div>
           </div>
           <p class="error" hidden role="alert"></p>
-          <div class="remember-login">
-            <label class="check"><input type="checkbox" name="remember" aria-describedby="remember-hint"> Forbliv logget ind på denne enhed</label>
-            <small id="remember-hint">Fornyes ved brug. Vælg kun dette på din egen enhed.</small>
-          </div>
           <button type="submit" class="button">Log ind</button>
         </form>
         <p><a href="/opret">Opret bruger</a></p>`);
@@ -114,7 +110,7 @@ function showLogin() {
     event.currentTarget.setAttribute("aria-pressed", String(visible));
   });
   bindForm(document.querySelector("#login"), async data => {
-    await api("/api/login", {...data, remember:data.remember === "on"});
+    await api("/api/login", data);
     location.reload();
   });
 }

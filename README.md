@@ -13,10 +13,9 @@ py -3 server.py
 
 Vælg en adgangskode, når programmet beder om den. Åbn [http://127.0.0.1:8000](http://127.0.0.1:8000), og log ind. På macOS og Linux bruges `python3` i stedet for `py -3`. Hvis du allerede har en installation, kan du fortsætte med dens database ved at angive dens datamappe i `CANTELL_DATA_DIR`. Tag backup, før du flytter databasen.
 
-Login varer normalt otte timer. Ved valg af ”Forbliv logget ind på denne enhed”
-gælder login i 365 dage. Ved en ny sidevisning fornyes både session og cookie
+Nye login gælder automatisk i 365 dage. Eksisterende login beholder deres oprindelige udløbstid. Ved en ny sidevisning fornyes både session og cookie
 højst én gang i døgnet. En person med adgang til browseren får samme adgang
-som kontoens ejer. Brug derfor kun funktionen på en personlig enhed. ”Log ud”
+som kontoens ejer. Log derfor ud efter brug på en delt enhed. ”Log ud”
 afslutter det aktuelle login, mens ”Log ud på alle enheder” afslutter alle
 kontoens sessioner, også vedvarende login.
 
