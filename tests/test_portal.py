@@ -208,6 +208,57 @@ class PortalTest(unittest.TestCase):
             expect(second.locator("[data-sea=gross]")).to_be_visible()
             browser.close()
 
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_iata_68_catalog_isolation(self):
+        from playwright.sync_api import sync_playwright, expect
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            page.set_default_timeout(5000)
+            account = {"email":"edition68-test@example.com","password":secrets.token_urlsafe(24)}
+            for endpoint in ("register","login"):
+                self.assertTrue(page.request.post("/api/"+endpoint,headers={"Origin":self.origin},
+                    data={**account,"name":"Udgavetest"}).ok)
+            page.goto("/dokument")
+            ed = page.frame_locator("#editor")
+            page.locator('#document-mode label:has(input[value="iata"])').click()
+            ed.locator("#iata-details summary").click()
+            edition = ed.locator("#iataEdition")
+            edition.select_option("67")
+            ed.locator(".search").fill("1088")
+            ed.locator(".suggestions button").first.click()
+            pi = ed.locator(".iata-pi")
+            pi.select_option("pax")
+            edition.select_option("68")
+            expect(ed.locator("#iata-edition-status")).to_contain_text("Tabel 4.2")
+            expect(pi).to_be_disabled()
+            ed.locator(".search").fill("3561")
+            ed.locator(".suggestions button").first.click()
+            expect(ed.locator(".iata-catalog-note")).to_contain_text("Teknisk betegnelse")
+            page.locator("[data-editor-action=pdf]").click()
+            expect(ed.locator("#editor-message")).to_contain_text("DGR 68")
+            # Deliberately different fixture limits, for edition isolation only.
+            edition.evaluate("""() => {
+                const entry = boot.iataCatalogs["67"].entries.find(r=>r.number==="UN 1088");
+                boot.iataCatalogs["68"] = {edition:"68",entries:[{...entry,options:[["pax","353",2,"L"]]}]};
+            }""")
+            edition.select_option("67")
+            ed.locator(".search").fill("1088")
+            ed.locator(".suggestions button").first.click()
+            pi.select_option("pax")
+            edition.select_option("68")
+            expect(pi).to_have_value("")
+            expect(pi).to_contain_text("2 L pr. kolli")
+            pi.select_option("pax")
+            ed.locator("[data-field=count]").fill("1")
+            ed.locator("[data-air=quantity]").fill("3")
+            errors = pi.evaluate("() => {const e=[];validateIata(m=>e.push(m));return e.join(' ')}")
+            self.assertIn("højst 2 L",errors)
+            edition.select_option("67")
+            expect(pi).to_have_value("")
+            expect(pi).to_contain_text("5 L pr. kolli")
+            browser.close()
+
     def test_addressless_document_numbers(self):
         admin = self.browser()
         self.assertEqual(self.login_admin(admin)[0], 200)

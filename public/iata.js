@@ -15,7 +15,42 @@ const airClass = line => line.hazard.trim().split(/[ (]/)[0];
 const airCargo = () => draft.iataAircraft === "cao";
 
 function currentIataEntries() {
-  return String(boot.iata.edition) === draft.iataEdition ? boot.iata.entries : [];
+  return boot.iataCatalogs[draft.iataEdition]?.entries || [];
+}
+
+function paintIataEdition() {
+  const box = document.getElementById("iata-edition-status");
+  const edition = draft.iataEdition;
+  const messages = [];
+  if (mode === "iata") {
+    if (!currentIataEntries().length) {
+      messages.push("DGR " + edition + " · Tabel 4.2 er ikke tilsluttet. Der kan ikke dannes en erklæring for denne udgave.");
+    } else if (edition === "68") {
+      messages.push("DGR 68 · Kun kontrollerede poster kan bruges. Kontrollér særlige bestemmelser samt landes og operatørers afvigelser.");
+    }
+    if (draft.date && Number(draft.date.slice(0,4)) !== Number(edition) + 1959)
+      messages.push("Dokumentdatoen ligger uden for udgavens kalenderår. Kontrollér udgaven for forsendelsen.");
+  }
+  box.textContent = messages.join(" ");
+  box.hidden = !messages.length;
+}
+
+function changes68(number,record) {
+  if (draft.iataEdition !== "68") return "";
+  const parts = [];
+  if (["UN 3561","UN 3562","UN 3563","UN 3564"].includes(number))
+    parts.push("Ny post i DGR 68." + (["UN 3561","UN 3562"].includes(number) ? " Teknisk betegnelse kræves." : ""));
+  if (number === "UN 2941") parts.push("Kontrollér den specifikke fluoranilinvariant i tabel 4.2.");
+  const provisions = String(record?.specialProvisions || "").match(/\bA(?:26|88|103|107|185|213|214|225|228|235|236|239|801)\b/g) || [];
+  if (provisions.includes("A801")) parts.push("A801 er udgået. Kontrollér A239.");
+  if (provisions.includes("A235")) parts.push("Kontrollér klassificeringen af hybridbatterier efter A235.");
+  if (provisions.includes("A236")) parts.push("Kontrollér betingelserne for MR-scannere efter A236.");
+  const revised = new Set("130 200 220 222 378 459 497 570 603 650 950 951 952 955 962 Y963 964 965 966 967 968 969 970 972 975 978".split(" "));
+  const pis = [...new Set((record?.options || []).map(option => String(option[1]).split(" ")[0]).filter(pi => revised.has(pi)))];
+  if (pis.length) parts.push("Ændret i DGR 68. Kontrollér PI " + pis.join(", ") + ".");
+  if (pis.some(pi => ["967","970","978"].includes(pi)))
+    parts.push("Ved Section II tæller knapceller i udstyret ikke med i grænsen på fire celler eller to batterier.");
+  return parts.join(" ");
 }
 
 function iataRecord(line,roadRow) {
@@ -359,6 +394,11 @@ function paintIataLine(card,model) {
   note.hidden = Boolean(line.search) || (!record?.note && !record?.specialProvisions && (!line.number || Boolean(record) || Boolean(conditions.length)));
   note.textContent = record?.note || (record?.specialProvisions && "Særlige bestemmelser: " + record.specialProvisions) ||
     "Der er ingen entydig IATA-post for " + airNumber(line.number) + " med den valgte klassificering i denne DGR-udgave.";
+  const change = changes68(airNumber(line.number),record);
+  if (change && !line.search) {
+    note.textContent = change + (note.hidden ? "" : " " + note.textContent);
+    note.hidden = false;
+  }
   const pi = card.querySelector(".iata-pi");
   pi.replaceChildren(new Option(record && !record.options.length ? (record.allForbidden ? "Forbudt for passager- og fragtfly" : "Ingen pakkeinstruktion angivet") : "Vælg pakkeinstruktion",""),
     ...(record?.options || []).map(([type,instruction,limit,unit,limitText]) =>
@@ -439,14 +479,18 @@ function selectCargoAircraft() {
 
 function bindIata() {
   const editions = new Set([Number(today.slice(0,4)) - 1960,Number(today.slice(0,4)) - 1959,
-    Number(today.slice(0,4)) - 1958,Number(boot.iata.edition),Number(draft.iataEdition)]);
+    Number(today.slice(0,4)) - 1958,68,...Object.keys(boot.iataCatalogs).map(Number),Number(draft.iataEdition)]);
   for (const edition of [...editions].filter(value => value > 0).sort((a,b) => a - b)) {
-    document.getElementById("iataEdition").add(new Option(edition + " (" + (edition + 1959) + ")",edition));
+    const available = boot.iataCatalogs[edition]?.entries.length;
+    document.getElementById("iataEdition").add(new Option(edition + " (" + (edition + 1959) + ")" +
+      (available ? "" : " · mangler katalog"),edition));
   }
   const repaint = event => {
     for (const card of rowArea.children) {
       const model = cards.get(card);
       if (event.target.id === "iataEdition") {
+        // Even when two editions share a record id the instructions and limits can differ.
+        for (const packing of [model.air,...model.packages]) Object.assign(packing,{option:"",authorization:""});
         restoreIataSelection(card,model);
         paintIataLookup(card,model,true);
       }
@@ -574,6 +618,8 @@ function iataGroups() {
 }
 
 function validateIata(report) {
+  if (!currentIataEntries().length)
+    return report("DGR " + draft.iataEdition + " · Der mangler et katalog for den valgte udgave.","#iataEdition");
   if (!draft.issuerName.trim()) report("Angiv underskriverens navn under udsteder.","#issuerName");
   if (!["pax","cao"].includes(draft.iataAircraft)) report("Vælg flytype.","#iataAircraft");
   if (!/^\d{2,3}$/.test(draft.iataEdition)) report("Vælg en IATA DGR-udgave.","#iataEdition");
@@ -598,6 +644,10 @@ function validateIata(report) {
         adrIataMatches(row,model.name,model).includes(record) :
         iataReferenceOptions().some(item => item.record === record))) {
       report(prefix + "Vælg en dansk godsbetegnelse med en entydig IATA-post, og udfyld eventuel præcisering.",".iata-entry,.search");
+      continue;
+    }
+    if (record.blocked) {
+      report(prefix + record.note,".iata-catalog-note");
       continue;
     }
     const primary = airClass({hazard});

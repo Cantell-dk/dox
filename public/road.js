@@ -103,6 +103,7 @@ function save() {
   paintLiquids();
   paintSegregation();
   paintMixedPackages();
+  paintIataEdition();
   const serialized = JSON.stringify(draft);
   if (serialized === storedDocument) return;
   storedDocument = serialized;
@@ -1207,6 +1208,7 @@ function paintMode() {
   paintLiquids();
   paintSegregation();
   paintMixedPackages();
+  paintIataEdition();
   if (seeded) save();
 }
 function paintForm() {
@@ -2243,7 +2245,7 @@ function applyLinkedSelection() {
   const productId = search.get("pickProduct");
   const product = productId ? products.find(item => item.id === productId) : undefined;
   const row = documentRow(productId ? product?.classification : search.get("pick"));
-  const air = mode === "iata" && boot.iata.entries.find(entry => entry.id === search.get("pickAir"));
+  const air = mode === "iata" && currentIataEntries().find(entry => entry.id === search.get("pickAir"));
   const nameIndex = product?.nameIndex ?? 0;
   if (productId && !row?.names[nameIndex]) {
     status("Produktet blev ikke fundet i din produktliste.",true);
@@ -2261,8 +2263,6 @@ function applyLinkedSelection() {
   }
   const card = rowArea.lastElementChild;
   if (air) {
-    draft.iataEdition = String(boot.iata.edition);
-    document.querySelector("#iataEdition").value = draft.iataEdition;
     const model = cards.get(card);
     const references = iataReferenceOptions().filter(item => item.record?.number === air.number);
     const choices = options.filter(item => "UN " + item.row.un === air.number);

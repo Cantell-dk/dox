@@ -1,7 +1,7 @@
 """Regression tests for the Cantell IATA working data adapter."""
 import unittest
 
-from server import normalize_working_iata_catalog
+from server import checked_iata_68, normalize_working_iata_catalog
 
 
 def working_catalog(*records):
@@ -72,3 +72,27 @@ class IataCatalogTest(unittest.TestCase):
             normalize_working_iata_catalog({
                 "version": "IATA DGR 68th Edition (2026)", "schemaVersion": "1.0", "records": [],
             })
+
+    def test_68_does_not_inherit_67_guesses(self):
+        with self.assertRaises(ValueError):
+            checked_iata_68(working_catalog(acetal()))
+        catalog = normalize_working_iata_catalog({
+            "version": "IATA DGR 68th Edition (2027)", "schemaVersion": "1.0",
+            "records": [acetal(icao2023_2024Baseline={"properShippingName":"Acetal*",
+                                "classDivision":"3","packingGroup":"II"})],
+        })
+        entry, = checked_iata_68(catalog)["entries"]
+        self.assertFalse(entry["technicalRequired"])
+        self.assertTrue(entry["blocked"])
+        self.assertEqual(entry["options"], [])
+
+    def test_68_verification_and_phased_out_names(self):
+        row = working_catalog(acetal())["entries"][0]
+        def checked(**fields):
+            return checked_iata_68({"edition":"68","verifiedAgainstDgr":True,
+                                    "entries":[{**row, **fields}]})["entries"][0]
+        self.assertTrue(checked()["blocked"])
+        self.assertTrue(checked(verifiedAgainstDgr=True,specialProvisions="A3 A808")["blocked"])
+        self.assertFalse(checked(verifiedAgainstDgr=True).get("blocked"))
+        for number in ("UN 3561","UN 3562"):
+            self.assertTrue(checked(number=number,verifiedAgainstDgr=True)["technicalRequired"])
