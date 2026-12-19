@@ -342,7 +342,7 @@ class PortalTest(unittest.TestCase):
 
     def test_remember_login_expiry_and_revocation(self):
         account = {"email":"persist@example.com", "password":secrets.token_urlsafe(24)}
-        self.assertEqual(self.fetch(self.browser(),"/api/register",{**account,"name":"Login test"})[0],200)
+        self.assertEqual(self.fetch(self.browser(),"/api/register",{**account,"name":"Login test"})[0],201)
         standard, device, other, unrelated = [self.browser() for _ in range(4)]
         self.login_admin(unrelated)
         def login(client,remember):
