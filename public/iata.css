@@ -5,7 +5,7 @@
 .is-iata :is(label[for="additional"],#additional) {display:none}
 .iata-line > * + * {margin-top:10px}
 .iata-row-details > .columns + .columns {margin-top:10px}
-.iata-catalog-note {margin:8px 0;color:#7a2d21}
+#iata-edition-status,.iata-catalog-note {margin:8px 0;color:#7a2d21}
 .pdf-paper.pdf-iata {font-size:11px;padding-bottom:29px}
 .pdf-iata .pdf-top {letter-spacing:0;padding:0;align-items:center}
 .pdf-iata .pdf-top h1 {font-size:15px}

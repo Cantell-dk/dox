@@ -16,6 +16,8 @@ import re
 import secrets
 import sqlite3
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
@@ -428,7 +430,7 @@ def normalize_working_iata_catalog(source):
             technical = (bool(re.search(r"[*∗★]\s*$", name))
                          or bool(marker.match(full_name))
                          or bool(re.search(r"[*∗★]\s*†?$", full_name))
-                         or (same_historical_variant and bool(marker.match(historical_name))))
+                         or (edition[1] == "67" and same_historical_variant and bool(marker.match(historical_name))))
         name = re.sub(r"[*∗★]\s*$", "", name).strip()
         qualifier = full_name if full_name.casefold().rstrip("*") != name.casefold() else ""
         key = export_json([formatted_number, name, hazard, group, qualifier])
@@ -451,11 +453,15 @@ def normalize_working_iata_catalog(source):
     return {"edition": edition[1], "verifiedAgainstDgr": False, "entries": list(entries.values())}
 
 
+def load_iata_file(path):
+    source = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    return normalize_working_iata_catalog(source) if "records" in source else source
+
+
 def configured_iata_catalog():
     path = os.environ.get("CANTELL_IATA_CATALOG")
     if path:
-        source = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-        return normalize_working_iata_catalog(source) if "records" in source else source
+        return load_iata_file(path)
     return {"edition": "67", "verifiedAgainstDgr": False, "entries": [
         {"id": "1088-acetal", "number": "UN 1088", "name": "Acetal", "nameDa": "ACETAL", "hazard": "3", "group": "II",
          "options": [["lq", "Y341", 1, "L"], ["pax", "353", 5, "L"], ["cao", "364", 60, "L"]]},
@@ -498,6 +504,52 @@ def iata_catalog():
         if entry["number"] == "UN 1327" and not entry["options"]:
             entries[index] = {**entry, "note": note, "allForbidden": True}
     return {**source, "entries": entries}
+
+
+def checked_iata_68(source):
+    """Only enable declarations for reviewed variants from the 2027 edition."""
+    if str(source["edition"]) != "68":
+        raise ValueError("Kataloget til 2027 skal være IATA DGR 68.")
+    entries = []
+    seen = set()
+    for entry in source["entries"]:
+        if not entry.get("id") or entry["id"] in seen:
+            raise ValueError("Manglende eller dubleret variant-id i DGR 68.")
+        seen.add(entry["id"])
+        verified = entry.get("verifiedAgainstDgr", source.get("verifiedAgainstDgr")) is True
+        if entry["number"] in {"UN 3561", "UN 3562"}:
+            entry = {**entry, "technicalRequired": True}
+        phased_out = re.search(r"\bA808\b", entry.get("specialProvisions") or "", re.I)
+        if phased_out or not verified or entry.get("allForbidden") or entry.get("blocked"):
+            reason = ("Udfaset post efter A808. Kontrollér den gældende godsbetegnelse." if phased_out else
+                      "Posten afventer kontrol mod DGR 68, tabel 4.2." if not verified else
+                      entry.get("note") or "Forbudt for passager- og fragtfly.")
+            entry = {**entry, "options": [], "note": reason, "blocked": True}
+        entries.append(entry)
+    return {**source, "edition": "68", "entries": entries}
+
+
+@lru_cache(maxsize=1)
+def iata_catalogs():
+    primary = iata_catalog()
+    catalogs = {str(primary["edition"]): primary}
+    path = os.environ.get("CANTELL_IATA_CATALOG_68")
+    if path:
+        if "68" in catalogs:
+            raise ValueError("DGR 68 er konfigureret to gange.")
+        catalogs["68"] = load_iata_file(path)
+    if "68" in catalogs:
+        catalogs["68"] = checked_iata_68(catalogs["68"])
+    return catalogs
+
+
+def lookup_iata_catalog():
+    catalogs = iata_catalogs()
+    year = datetime.now(ZoneInfo("Europe/Copenhagen")).year
+    if year >= 2027:
+        edition = str(year - 1959)
+        return catalogs.get(edition, {"edition": edition, "entries": []})
+    return catalogs[str(iata_catalog()["edition"])]
 
 
 @lru_cache(maxsize=1)
@@ -1006,13 +1058,13 @@ class Handler(BaseHTTPRequestHandler):
                     html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
                     bootstrap = {"draft": draft, "historyId": history_id, "revision":revision,"team":has_team(db,user["id"]),
                                  "products": product_listing(db, user), "police": user["police"],
-                                 "packaging": packaging_options(), "iata": iata_catalog(), "imdg": imdg_supplement(),
+                                 "packaging": packaging_options(), "iataCatalogs": iata_catalogs(), "imdg": imdg_supplement(),
                                  "segregation": segregation_groups(), "liquids": liquid_data(),
                                  "defaults": self.read_draft(db, user["id"], USER_DEFAULT_SLOT)}
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if parse_qs(parsed.query).get("view") == ["lookup"]:
-                    return self.json(200, {"rows": catalog_rows(), "imdg": imdg_supplement(), "iata": iata_catalog(),
+                    return self.json(200, {"rows": catalog_rows(), "imdg": imdg_supplement(), "iata": lookup_iata_catalog(),
                                            "seaDefaults": json.loads((ROOT / "imdg-defaults.json").read_text()),
                                            "segregation": segregation_groups()})
                 if version in {"adr", "rid", "2027"}:
@@ -1620,7 +1672,7 @@ def main():
     parser.add_argument("--origin", help="Ekstern HTTPS-adresse eller lokal HTTP-adresse")
     args = parser.parse_args()
     configured_police_products()
-    iata_catalog()
+    iata_catalogs()
     init_db()
     if args.init_admin:
         try:

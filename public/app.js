@@ -1261,8 +1261,10 @@ async function catalog() {
           ${r.note || r.allForbidden ? '<p class="note">' + clean(r.note || "Forbudt for passager- og fragtfly.") + '</p>' : ''}
           ${instructions ? '<dl class="detail-grid">' + instructions + '</dl>' : r.note || r.allForbidden ? '' : '<p>Ingen pakkeinstruktion angivet.</p>'}</div>`;
       }).join(""),link("/dokument?version=iata&amp;" + (row.names.length ? "pick=" + encodeURIComponent(row.id) : "pickAir=" + encodeURIComponent(air[0].id)),"Vis i IATA-dokumentet")) : "";
+    const newAir = ["3561","3562","3563","3564"].includes(row.un) && !(String(edition) === "68" && air.length)
+      ? panel("IATA · DGR 68 (2027)", "<p>Ny post i tabel 4.2. Der mangler kontrollerede lufttransportdata.</p>", "") : "";
     openModal(`${number} · Klasse ${row.cl}`, `<div class="lookup-names"><strong>${clean(row.da)}</strong>
-      ${row.en && row.en !== row.da ? '<p class="muted">' + clean(row.en) + '</p>' : ''}</div>${adrInfo}${seaInfo}${airInfo}`);
+      ${row.en && row.en !== row.da ? '<p class="muted">' + clean(row.en) + '</p>' : ''}</div>${adrInfo}${seaInfo}${airInfo}${newAir}`);
   });
   filter();
 }

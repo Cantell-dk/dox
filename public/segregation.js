@@ -57,6 +57,14 @@ function checkGoodsPair(a,b,mode,edition) {
       }
     }
   }
+  if (mode === "iata" && edition === "68") {
+    if (explosive(a) || explosive(b))
+      note("DGR 68 · Kontrollér adskillelse og forenelighedsgrupper for klasse 1 efter afsnit 9.");
+    else if (a.packageOwner === b.packageOwner || a.overpacks.some(id => id && b.overpacks.includes(id)))
+      note("DGR 68 · Kontrollér foreneligheden efter tabel 9.3.A. En beregnet Q-værdi er ikke en kontrol af adskillelse.");
+    if (a.packageOwner === b.packageOwner && [a,b].some(line => line.labels.includes("6.2")))
+      note("DGR 68 · Kontrollér særlige krav til sammenpakning af klasse 6.2 efter 5.0.2.11(c).");
+  }
   if (mode === "iata" && edition === "67" && a.labels.length && b.labels.length) {
     const classOneConflict = (left,right) => /^1\.\d[A-Z]$/.test(left.labels[0]) && left.labels[0] !== "1.4S" &&
       right.labels.some(label => ["2.1","2.2","2.3","3","4.1","4.2","4.3","5.1","5.2","8"].includes(label));

@@ -142,6 +142,29 @@ Standardbrugere oprettes på `/opret`. Del `/politi` med politiet og `/admin` me
 
 Konfigurér `RESEND_API_KEY` som en hemmelighed på Dox og `CANTELL_DOX_MAIL_FROM` som afsenderadresse på et domæne, der er verificeret hos Resend. Mailen bruger portalens konfigurerede offentlige origin til bekræftelseslinket.
 
+### IATA DGR 68 (2027)
+
+Behold kataloget for 2026 i `CANTELL_IATA_CATALOG`. Montér et selvstændigt
+normaliseret JSON-katalog med `edition` sat til `"68"` i `CANTELL_IATA_CATALOG_68`.
+Genstart applikationen efter udskiftning af kataloget. DGR 68 kan også anvendes
+alene via den oprindelige variabel. Undgå at angive udgave 68 begge steder.
+
+En delvis indlæsning kan anvendes med `verifiedAgainstDgr` sat til `false` på
+kataloget. Sæt kun feltet til `true` på varianter kontrolleret mod 68. udgave
+inklusive relevante tillæg. Variantens værdi har forrang. Arbejdsfiler i schema 1.0
+forbliver uverificerede. Udfasede A808-poster og ukontrollerede varianter
+kan ikke bruges i en erklæring. Ved skift af udgave nulstilles valgte
+pakkeinstruktioner og godkendelser. Angiv batterisektioner og mængdegrænser
+direkte i 68-kataloget efter kontrol. Der bruges ingen standardgrænser fra 67.
+
+Uden et 68-katalog kan man se ændringsnoter for bl.a. UN 3561–3564, men
+ikke udstede 2027-erklæringer. Kontrollér sammenpakning, Q-undtagelser,
+tabel 9.3.A og forenelighedsgrupper manuelt mod 68. udgave. Den automatiske
+adskillelsestabel for 67 bruges kun ved valg af 67.
+
+Kilder er [IATA’s ændringsoversigt](https://www.iata.org/contentassets/9dece0d6bb3c41d2bd95456b18215908/dgr-68-en-significant-changes.pdf)
+og [IATA’s tjeklister](https://www.iata.org/dgr-updates).
+
 ### Sammenlæsning
 
 Editoren vurderer hvert par af valgte godslinjer. ADR-kontrollen bruger faresedler,
