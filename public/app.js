@@ -404,7 +404,7 @@ async function teamPage() {
     const form = (action,title,label,input,button) => `<form class="card stack" data-team="${action}">
       <h2>${title}</h2><label class="field">${label}<input class="control" ${input} required></label>
       <p class="error" role="alert" hidden></p><button class="button" type="submit">${button}</button></form>`;
-    shell(heading + '<p>Teamet deler produktliste. Du vælger selv, hvem der kan se eller redigere dine gemte dokumenter.</p><div class="team-forms">' +
+    shell(heading + '<p>Opret et team med ubegrænset antal medlemmer uden ekstra betaling pr. medlem. Teamet deler dokumentkvoten, saldoen og produktlisten. Du vælger selv, hvem der kan se eller redigere dine gemte dokumenter.</p><div class="team-forms">' +
       form("create","Opret et team","Teamnavn",'name="name" maxlength="80"',"Opret team") +
       form("join","Bliv medlem","Teamnøgle",'name="key" autocomplete="off" spellcheck="false"',"Tilslut team") + '</div>');
     for (const form of app.querySelectorAll("[data-team]")) bindForm(form,async data => {
@@ -439,7 +439,7 @@ async function teamPage() {
     <section class="surface team-summary">
       <div>
         <h2>${clean(team.name)}</h2>
-        <p>Alle i teamet kan tilføje, redigere og slette produkter på den fælles <a href="/produkter">produktliste</a>.</p>
+        <p>Alle i teamet deler <a href="/abonnement">dokumentkvoten og saldoen</a> og kan tilføje, redigere og slette produkter på den fælles <a href="/produkter">produktliste</a>.</p>
       </div>
       <label class="field team-key">Teamnøgle<textarea class="control" rows="2" readonly spellcheck="false">${clean(team.key)}</textarea></label>
     </section>
