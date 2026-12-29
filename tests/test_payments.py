@@ -264,6 +264,75 @@ class PaymentsTest(unittest.TestCase):
                              ("queued","Test ApS","billing@example.com","Fakturavej 2","1234","Fakturaby"))
             self.assertEqual(billing.current(self.db,self.user(2))["creditBalance"],2)
 
+    def test_calendar_card_proration_and_direct_cancellation(self):
+        from datetime import timezone
+        start=int(datetime(2027,1,16,12,tzinfo=timezone.utc).timestamp())
+        _,end=billing.calendar_bounds(start,True)
+        db=self.db
+        with patch.object(billing,"now",return_value=start),patch.dict(os.environ,{"CANTELL_COMMERCIAL_ENABLED":"1","CANTELL_STRIPE_MODE":"test","CANTELL_STRIPE_TAX_RATE_ID":"txr_test"}):
+            order=self.order("basis")
+            with patch.object(payments,"stripe_ready",return_value=True),patch.object(payments,"stripe_api",return_value={"id":"cs_test_cal","url":"https://checkout.stripe.com/test"}) as stripe:
+                payments.checkout_start(db,self.user(2),order["id"],"https://example.com")
+                fields=stripe.call_args.args[1]
+                self.assertEqual(fields["subscription_data[billing_cycle_anchor]"],str(end))
+                self.assertEqual(fields["subscription_data[proration_behavior]"],"create_prorations")
+            amount=billing.prorated_ore(order["price_ore"],start,True)
+            self.assertEqual(amount,9950)
+            gross=payments.expected_gross(order,amount)
+            event={"id":"evt_cal_first","livemode":False,"type":"invoice.paid","data":{"object":{
+                "id":"in_cal_first","subscription":"sub_cal_1","customer":"cus_cal_1","subscription_details":{"metadata":{"dox_order":order["id"]}},
+                "paid":True,"status":"paid","currency":"dkk","amount_paid":gross,"subtotal":amount,"total":gross,
+                "customer_name":"Test","customer_email":"test@example.com","customer_address":{"country":"DK","line1":"Testvej 1","postal_code":"1234","city":"Testby"},
+                "lines":{"data":[{"amount":amount,"quantity":1,"proration":True,"price":{"unit_amount":19900,"currency":"dkk","recurring":{"interval":"month"}},"period":{"start":start,"end":end}}]}}}}
+            # Wrong amount fails before access, even if the event came from provider.
+            wrong=json.loads(json.dumps(event));wrong["data"]["object"]["lines"]["data"][0]["amount"]+=100
+            with self.assertRaises(ValueError): payments.apply_stripe_event(db,wrong)
+            payments.apply_stripe_event(db,event)
+            self.assertEqual(billing.current(db,self.user(2))["remaining"],10)
+            self.assertEqual(db.execute("SELECT price_ore FROM billing_sales_order_amounts").fetchone()["price_ore"],amount)
+            stripe_result={"id":"sub_cal_1","customer":"cus_cal_1","cancel_at_period_end":True,"current_period_end":end}
+            with patch.object(payments,"stripe_api",return_value=stripe_result) as stripe:
+                with self.assertRaises(ValueError): payments.cancel_subscription(db,self.user(6))
+                self.assertEqual(payments.cancel_subscription(db,self.user(2)),{"cancelled":True})
+                payments.cancel_subscription(db,self.user(2)) # idempotent
+                stripe.assert_called_once_with("subscriptions/sub_cal_1",{"cancel_at_period_end":"true"},"dox-cancel-"+order["id"])
+            state=billing.current(db,self.user(2));self.assertEqual(state["cancelDate"],"2027-01-31");self.assertEqual(state["remaining"],10);self.assertFalse(state["canCancel"])
+            with patch.object(billing,"now",return_value=end+1):
+                self.assertEqual(billing.current(db,self.user(2))["remaining"],0)
+                self.assertEqual(billing.current(db,self.user(2))["mode"],"credits")
+
+    def test_invoice_partial_month_team_and_cancellation(self):
+        from zoneinfo import ZoneInfo
+        stamp=int(datetime(2027,2,15,12,tzinfo=ZoneInfo("Europe/Copenhagen")).timestamp())
+        end=billing.calendar_bounds(stamp)[1]
+        db=self.db
+        @contextmanager
+        def database():
+            with db.connection: yield db
+        with patch.object(billing,"now",return_value=stamp),patch.dict(os.environ,{"CANTELL_COMMERCIAL_ENABLED":"1","CANTELL_UNICONTA_ITEM_MAP":'{"basis":"TEST-BASIS"}'}),patch.object(uniconta_integration,"ready",return_value=True):
+            order=self.order("basis","invoice")
+            db.execute("INSERT INTO billing_invoice_details VALUES (?,?,?,?)",(order["id"],"Testvej 1","1234","Testby"))
+            uniconta_integration.queue(db,order["id"]);db.commit()
+            with patch.object(uniconta_integration,"API",return_value=Mock()),patch.object(uniconta_integration,"sales_order",return_value=("TEST","456")) as sale:
+                self.assertTrue(uniconta_integration.process_one(database,order["id"]))
+                self.assertEqual(sale.call_args.args[1]["price_ore"],9950)
+            personal=billing.current(db,self.user(2)); self.assertEqual(personal["remaining"],10)
+            db.execute("INSERT INTO teams VALUES (2,'Shared')")
+            billing.create_team_account(db,2)
+            db.execute("INSERT INTO team_members VALUES (2,2),(6,2)")
+            billing.joined_team(db,6)
+            self.assertEqual(billing.current(db,self.user(6))["id"],personal["id"])
+            billing.record_final(db,self.user(6),6,secrets.token_hex(16),False)
+            self.assertEqual(billing.current(db,self.user(2))["remaining"],9)
+            with self.assertRaises(ValueError): payments.cancel_subscription(db,self.user(6))
+            payments.cancel_subscription(db,self.user(2))
+            state=billing.current(db,self.user(6));self.assertEqual(state["cancelDate"],"2027-02-28");self.assertEqual(state["remaining"],9)
+            # No next-month sales order, no further credit reset; preserved history.
+            with patch.object(billing,"now",return_value=end+1):
+                uniconta_integration.queue_renewals(db)
+                self.assertEqual(db.execute("SELECT COUNT(*) AS n FROM billing_sales_order_jobs").fetchone()["n"],1)
+                self.assertEqual(billing.current(db,self.user(6))["remaining"],0)
+
     def test_material_document_identity(self):
         before=json.dumps({"sender":"A","recipient":"B","rows":[{"id":"1090-1","amount":"50"}],"issuerName":"X"})
         after=json.dumps({"issuerName":"Y","rows":[{"amount":"50","id":"1090-1"}],"recipient":"B","sender":"A"})
