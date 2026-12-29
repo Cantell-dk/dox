@@ -87,7 +87,7 @@ class PortalTest(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
     def test_checkout_responsive_and_accounting_details(self):
         from playwright.sync_api import sync_playwright, expect
-        plans=[{"id":"basis","name":"Basis","kind":"subscription","allowance":10,"price_ore":19900},
+        plans=[{"id":"basis","name":"Basis","kind":"subscription","allowance":10,"price_ore":19900,"firstInvoiceOre":9950,"firstCardOre":9910,"firstPeriodEnd":"2027-01-31"},
                {"id":"single","name":"Enkeltkøb","kind":"credit","allowance":1,"price_ore":4900}]
         model={"account":{"scope":"user","name":"Test","mode":"pending","canManage":True,"exempt":False,"totalUsed":0,"creditBalance":0},
                "plans":plans,"orders":[],"cardConnected":True,"invoiceConnected":True}
@@ -114,12 +114,16 @@ class PortalTest(unittest.TestCase):
                         def fits():
                             return dialog.evaluate("""d => {const r=d.getBoundingClientRect();return d.scrollWidth<=d.clientWidth+1 && r.left>=0 && r.right<=innerWidth+1 && [...d.querySelectorAll('input:not([type=hidden]),button')].filter(e=>e.getClientRects().length).every(e=>{let b=e.getBoundingClientRect();return b.left>=r.left-1&&b.right<=r.right+1})}""")
                         self.assertTrue(fits())
-                        expect(dialog.locator('#checkout-total')).to_contain_text("248,75")
+                        expect(dialog.locator('#checkout-total')).to_contain_text("123,88")
+                        expect(page.locator("#billing-body")).to_contain_text("ubegrænset antal medlemmer")
+                        expect(dialog).not_to_contain_text("Stripe")
+                        expect(dialog).not_to_contain_text("Uniconta")
                         expect(dialog.locator('input[name=address]')).to_be_visible()
                         expect(dialog.locator('input[name=invoiceEmail]')).to_have_value("buyer@example.com")
                         dialog.locator('input[value=invoice]').check()
                         expect(dialog.locator('input[name=cvr]')).to_have_attribute("required","")
                         expect(dialog.get_by_role("button",name="Bestil med faktura")).to_be_visible()
+                        expect(dialog.locator("#checkout-total")).to_contain_text("124,38")
                         self.assertTrue(fits())
                         dialog.locator('input[value=card]').check()
                         expect(dialog.locator('input[name=cvr]')).not_to_have_attribute("required","")
@@ -144,6 +148,21 @@ class PortalTest(unittest.TestCase):
                             dialog.locator('input[name=quantity]').fill("3")
                             expect(dialog.locator('#checkout-total')).to_contain_text("183,75")
                             self.assertTrue(fits())
+                        if width in (320,1366):
+                            page.unroute("**/api/billing")
+                            active={**model,"account":{**model["account"],"mode":"monthly","planName":"Basis","planId":"basis","paymentMethod":"card","remaining":10,"allowance":10,"monthlyUsed":0,"renewal":"2027-02-01","cancelOn":"2027-01-31","canCancel":True}}
+                            def fake_cancel(route):
+                                if route.request.method=="GET":return route.fulfill(json=active)
+                                self.assertEqual(route.request.post_data_json,{"action":"cancelSubscription"})
+                                active["account"].update(cancelDate="2027-01-31",canCancel=False)
+                                return route.fulfill(json=active)
+                            page.route("**/api/billing",fake_cancel)
+                            page.goto("/abonnement")
+                            page.get_by_role("button",name="Opsig abonnement").click()
+                            expect(dialog).to_contain_text("31. januar 2027")
+                            self.assertTrue(fits())
+                            dialog.get_by_role("button",name="Bekræft opsigelse").click()
+                            expect(page.locator("#billing-body")).to_contain_text("Abonnementet er opsagt til og med 31. januar 2027")
                         page.close()
                 browser.close()
 

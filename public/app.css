@@ -423,3 +423,6 @@ dialog.preview {width:min(94vw,920px)}
 }
 .billing-plans {grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
 .billing-plan .button {white-space:normal;text-align:center}
+
+.billing-account-actions {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.billing-notice a {font-weight:600;text-decoration:underline;text-underline-offset:2px}
