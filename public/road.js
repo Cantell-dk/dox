@@ -2190,9 +2190,9 @@ pdfButton.addEventListener("click", () => {
     post("actions",{canAdd:lineCount() < maxLines,canPreview:false});
     status("Klargør PDF…");
     const design = mode === "adr" ? "road" : mode;
-    const node = {road:makePdfNode,rid:makePdfNode,multimodal:makeMultimodalPdf,iata:makeIataPdf}[design]();
+    const node = boot.serverPdf ? null : {road:makePdfNode,rid:makePdfNode,multimodal:makeMultimodalPdf,iata:makeIataPdf}[design]();
     save();
-    post("render",{transportId:mode === "iata" ? draft.iataTransportId : mode === "rid" ? draft.ridTransportId : draft.transportId,design,html:node.outerHTML,name:docName("pdf"),snapshot:JSON.stringify(draft)});
+    post("render",{transportId:mode === "iata" ? draft.iataTransportId : mode === "rid" ? draft.ridTransportId : draft.transportId,design,html:node?.outerHTML||"",name:docName("pdf"),snapshot:JSON.stringify(draft)});
   } catch (error) {
     if (mode === "iata") {
       if (error.message?.includes("Vælg flytype") || error.message?.includes("Cargo Aircraft Only")) {

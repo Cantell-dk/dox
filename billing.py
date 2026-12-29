@@ -5,6 +5,7 @@ provider is contacted; an approved request is a manual entitlement, not a paymen
 """
 from datetime import datetime
 import re
+import os
 import secrets
 import time
 from zoneinfo import ZoneInfo
@@ -36,6 +37,15 @@ def billing_month(timestamp=None):
 
 def init(db):
     schema = """
+    CREATE TABLE IF NOT EXISTS billing_migrations (
+      name TEXT PRIMARY KEY, completed BIGINT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS billing_grandfathered (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS billing_pilot_users (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS billing_plans (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('subscription','credit')),
       allowance INTEGER NOT NULL CHECK(allowance>0), price_ore INTEGER NOT NULL CHECK(price_ore>=0),
@@ -86,6 +96,11 @@ def init(db):
     for statement in schema.split(";"):
         if statement.strip():
             db.execute(statement)
+    # Snapshot all accounts at the first deployment of commercial access. Never
+    # repeat this on restart: new registrations must not inherit the exemption.
+    if not db.execute("SELECT 1 FROM billing_migrations WHERE name='grandfather-v1'").fetchone():
+        db.execute("INSERT INTO billing_grandfathered(user_id) SELECT id FROM users WHERE 1=1 ON CONFLICT(user_id) DO NOTHING")
+        db.execute("INSERT INTO billing_migrations VALUES ('grandfather-v1',?)", (now(),))
     for plan in DEFAULT_PLANS:
         db.execute("INSERT INTO billing_plans VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING", plan)
 
@@ -197,8 +212,38 @@ def transfer_team(db, old_owner, successor):
     db.execute("UPDATE billing_accounts SET team_id=? WHERE team_id=?", (successor, old_owner))
 
 
-def exempt_user(user):
-    return user["role"] == "admin" or bool(user["police"])
+def free_profile(db, user_id):
+    row = db.execute(
+        "SELECT u.role, (p.user_id IS NOT NULL) AS police, "
+        "(f.user_id IS NOT NULL) AS grandfathered, (t.user_id IS NOT NULL) AS pilot "
+        "FROM users u LEFT JOIN police_users p ON u.id=p.user_id "
+        "LEFT JOIN billing_grandfathered f ON u.id=f.user_id "
+        "LEFT JOIN billing_pilot_users t ON u.id=t.user_id WHERE u.id=?", (user_id,)).fetchone()
+    if not row:
+        return None
+    if row["role"] == "admin":
+        return "administrator"
+    if row["police"]:
+        return "politi"
+    if row["pilot"]:
+        return "pilot"
+    if row["grandfathered"]:
+        return "existing"
+    return None
+
+
+def set_pilot(db, user_id, enabled):
+    if type(enabled) is not bool:
+        raise ValueError("Vælg en gyldig Pilot-profil.")
+    if enabled:
+        db.execute("INSERT INTO billing_pilot_users VALUES (?) ON CONFLICT(user_id) DO NOTHING", (user_id,))
+    else:
+        db.execute("DELETE FROM billing_pilot_users WHERE user_id=?", (user_id,))
+
+
+def commercial_enabled():
+    return os.environ.get("CANTELL_COMMERCIAL_ENABLED") == "1"
+
 
 
 def account_view(db, target, account=None, actor=None):
@@ -206,7 +251,22 @@ def account_view(db, target, account=None, actor=None):
     account_id = account["id"] if account else None
     month, renewal = billing_month()
     mode = account["mode"] if account else "pilot"
-    if mode == "pilot" and actor and is_managed(db, actor["id"]):
+    paid_period = None
+    if mode == "monthly" and account and account["payment_method"] in ("card","invoice"):
+        order = db.execute("SELECT id,provider,payment_state FROM billing_orders WHERE account_id=? AND kind='subscription' "
+                           "AND status='approved' AND provider IS NOT NULL ORDER BY resolved DESC LIMIT 1", (account_id,)).fetchone()
+        if order:
+            paid_period = db.execute("SELECT period_start,period_end FROM billing_period_receipts WHERE order_id=? "
+                                     "AND period_start<=? AND period_end>? ORDER BY period_end DESC LIMIT 1",
+                                     (order["id"],now(),now())).fetchone()
+            if paid_period and order["payment_state"] not in ("review",):
+                month = "paid:" + str(paid_period["period_start"])
+                renewal = datetime.fromtimestamp(paid_period["period_end"], ZoneInfo("Europe/Copenhagen")).date().isoformat()
+            else:
+                mode = "credits"   # Purchased extra credits are still usable.
+        elif commercial_enabled():
+            mode = "credits"
+    if mode == "pilot" and actor and (commercial_enabled() or is_managed(db, actor["id"])):
         mode = "pending"
     if mode == "pilot" and not actor:
         # The administrator should see when a team/individual needs explicit activation.
@@ -215,7 +275,7 @@ def account_view(db, target, account=None, actor=None):
         else:
             managed = bool(db.execute("SELECT 1 FROM billing_managed_users b JOIN team_members m "
                                       "ON m.user_id=b.user_id WHERE m.team_id=? LIMIT 1", (subject,)).fetchone())
-        if managed:
+        if managed or commercial_enabled():
             mode = "pending"
     totals = db.execute("SELECT source,COUNT(*) AS n FROM billing_usage WHERE account_id=? AND period=? GROUP BY source",
                         (account_id, month)).fetchall() if account_id else []
@@ -229,7 +289,8 @@ def account_view(db, target, account=None, actor=None):
     allowance = account["allowance"] if account and mode == "monthly" else 0
     monthly_used = by_source.get("monthly", 0)
     remaining = max(0, allowance - monthly_used)
-    exempt = bool(actor and exempt_user(actor))
+    free = free_profile(db, actor["id"] if actor else subject) if actor or kind == "user" else None
+    exempt = bool(free)
     can_manage = not actor or actor["id"] == subject
     return {"id": account_id, "scope": kind, "subject": subject, "name": name,
             "mode": mode, "configuredMode": account["mode"] if account else "pilot",
@@ -238,7 +299,7 @@ def account_view(db, target, account=None, actor=None):
             "allowance": allowance, "monthlyUsed": monthly_used, "remaining": remaining,
             "creditBalance": max(0, credit_balance), "totalUsed": sum(by_source.values()),
             "period": month, "renewal": renewal, "paymentMethod": account["payment_method"] if account else "manual",
-            "exempt": exempt, "canManage": can_manage}
+            "exempt": exempt, "freeProfile": free, "canManage": can_manage}
 
 
 def current(db, user):
@@ -253,7 +314,7 @@ def record_final(db, user, owner, document_id, already_saved):
     target = scope(db, owner)
     account = account_for(db, *target[:2], create=True)
     view = account_view(db, target, account, actor=user)
-    if view["exempt"]:
+    if free_profile(db, owner):
         source = "exempt"
     elif view["mode"] in ("pilot", "unlimited"):
         source = "open"
@@ -294,6 +355,8 @@ def grant(db, account_id, quantity, note, order_id=None):
 
 def request_order(db, user, data):
     target = scope(db, user["id"])
+    if free_profile(db, user["id"]) and target[0] == "user":
+        raise ValueError("Din konto har gratis adgang og behøver ikke et abonnement.")
     if target[1] != user["id"]:
         raise ValueError("Kun teamets ejer kan anmode om abonnement eller ekstra dokumenter.")
     plan = plan_by_id(db, data.get("planId"), enabled=True)
@@ -342,7 +405,7 @@ def list_orders(db, account_id=None, admin=False):
         () if admin else (account_id,)).fetchall()]
 
 
-def resolve_order(db, data, user=None):
+def resolve_order(db, data, user=None, verified=False):
     order = db.execute("SELECT o.*,a.user_id,a.team_id,a.mode FROM billing_orders o JOIN billing_accounts a ON a.id=o.account_id "
                        "WHERE o.id=?", (data.get("id"),)).fetchone()
     if not order:
@@ -355,6 +418,14 @@ def resolve_order(db, data, user=None):
             raise ValueError("Du har ikke adgang til at ændre anmodningen.")
     if order["status"] != "pending":
         raise ValueError("Anmodningen er allerede behandlet.")
+    active_checkout = db.execute("SELECT 1 FROM billing_checkouts WHERE order_id=?", (order["id"],)).fetchone()
+    active_invoice = db.execute("SELECT 1 FROM billing_invoice_jobs WHERE order_id=?", (order["id"],)).fetchone()
+    if not verified and active_invoice:
+        raise ValueError("Fakturaanmodningen behandles i Uniconta. Kontakt Cantell.")
+    if not verified and active_checkout:
+        raise ValueError("Betalingsforløbet skal afsluttes i Stripe.")
+    if action == "approve" and commercial_enabled() and not verified:
+        raise ValueError("Kommercielle køb aktiveres først efter bekræftet betaling eller fakturering.")
     if action == "approve" and not user:
         if order["team_id"] is not None:
             target = account_target(db, "team", order["team_id"])

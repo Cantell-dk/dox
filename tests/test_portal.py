@@ -526,6 +526,66 @@ class PortalTest(unittest.TestCase):
             db.execute("UPDATE billing_usage SET period='2000-01' WHERE account_id=?",(state["id"],))
         self.assertEqual(get(other,"/api/billing/status")["remaining"],1)
 
+    def test_pilot_profile_requires_admin(self):
+        admin,member=self.browser(),self.browser()
+        self.assertEqual(self.login_admin(admin)[0],200)
+        credentials={"email":"pilot-test@example.com","name":"Pilot","password":secrets.token_urlsafe(24)}
+        self.assertEqual(self.fetch(member,"/api/register",credentials)[0],201)
+        self.assertEqual(self.fetch(member,"/api/login",credentials)[0],200)
+        uid=json.loads(self.fetch(member,"/api/session")[1])["user"]["id"]
+        payload={"action":"pilot","id":uid,"pilot":True}
+        self.assertEqual(self.fetch(member,"/api/users",payload)[0],403)
+        self.assertEqual(self.fetch(admin,"/api/users",payload)[0],200)
+        self.assertEqual(json.loads(self.fetch(member,"/api/billing/status")[1])["freeProfile"],"pilot")
+        self.assertEqual(self.fetch(admin,"/api/users",{**payload,"pilot":False})[0],200)
+        self.assertFalse(json.loads(self.fetch(member,"/api/billing/status")[1])["exempt"])
+
+    @unittest.skipUnless(os.environ.get("CANTELL_SERVER_PDF")=="1" and os.environ.get("CANTELL_BROWSER_TESTS"),"Server PDF test is opt-in")
+    def test_server_pdf_protected_download(self):
+        from playwright.sync_api import sync_playwright,expect
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch()
+            page=browser.new_page(base_url=self.origin)
+            creds={"email":"server-pdf@example.com","name":"PDF Test","password":secrets.token_urlsafe(24)}
+            for path in ("register","login"):
+                self.assertTrue(page.request.post("/api/"+path,headers={"Origin":self.origin},data=creds).ok)
+            self.assertEqual(page.request.get("/pdf-render").status,410)
+            page.goto("/dokument")
+            frame=page.frame_locator("#editor")
+            frame.locator("#sender").fill("Testafsender")
+            frame.locator("#recipient").fill("Testmodtager")
+            card=frame.locator(".goods-card").first
+            card.locator(".search").fill("1203")
+            card.locator(".suggestions button").first.click()
+            for field,value in (("count","1"),("pack","Dunk"),("amount","2")):
+                card.locator(f"[data-field={field}]").fill(value)
+            with page.expect_response(lambda r:r.url.endswith("/api/documents/preview"),timeout=60000) as response:
+                page.locator("[data-editor-action=pdf]").click()
+            self.assertTrue(response.value.ok,response.value.text())
+            preview=response.value.json()
+            self.assertNotIn("pdf",preview)
+            self.assertTrue(preview["pages"])
+            self.assertEqual(page.request.get("/api/documents/"+preview["id"]+"/pdf").status,404)
+            self.assertEqual(page.request.post("/api/documents",headers={"Origin":self.origin},data={"id":preview["id"],"pdf":"fake"}).status,400)
+            expect(page.locator(".pdf-preview-pages img").first).to_be_visible(timeout=10000)
+            self.assertEqual(page.request.post("/api/documents",headers={"Origin":self.origin},data={"previewToken":"0"*64}).status,400)
+            with page.expect_response(lambda r:r.url.endswith("/api/documents") and r.request.method=="POST",timeout=60000) as saved:
+                page.get_by_role("button",name="Download og gem").click()
+            self.assertTrue(saved.value.ok,saved.value.text())
+            data=saved.value.json()
+            self.assertEqual(data["id"],preview["id"])
+            self.assertTrue(page.request.get("/api/documents/"+preview["id"]+"/pdf").body().startswith(b"%PDF-"))
+            self.assertEqual(data["billing"]["totalUsed"],1)
+            retry=page.request.post("/api/documents",headers={"Origin":self.origin},data={"previewToken":preview["token"]})
+            self.assertTrue(retry.ok,retry.text())
+            self.assertEqual(retry.json()["billing"]["totalUsed"],1)
+            other=browser.new_page(base_url=self.origin)
+            creds2={"email":"server-pdf-other@example.com","name":"Anden","password":secrets.token_urlsafe(24)}
+            for path in ("register","login"):
+                self.assertTrue(other.request.post("/api/"+path,headers={"Origin":self.origin},data=creds2).ok)
+            self.assertEqual(other.request.post("/api/documents",headers={"Origin":self.origin},data={"previewToken":preview["token"]}).status,400)
+            browser.close()
+
     def test_invalid_credentials_return_unauthorized_on_repeated_attempts(self):
         browser = self.browser()
         credentials = {"email": "invalid-login@example.com", "password": "invalid-password"}

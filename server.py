@@ -20,6 +20,9 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 import billing
+import payments
+import server_render
+import uniconta_integration
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("CANTELL_DATA_DIR", ROOT / "data")).resolve()
@@ -245,7 +248,12 @@ def init_db():
         if restore_hidden:
             db.execute("INSERT INTO team_hidden_documents SELECT user_id,id FROM saved_hidden")
             db.execute("DROP TABLE saved_hidden")
+        if billing.commercial_enabled() and not server_render.enabled():
+            raise RuntimeError("Kommerciel drift kræver serverrendering.")
         billing.init(db)
+        payments.init(db)
+        server_render.init(db)
+        db.execute("DELETE FROM billing_pdf_previews WHERE created<?",(int(time.time())-900,))
         sync_cantell_administrators(db)
 
 
@@ -899,9 +907,9 @@ class Handler(BaseHTTPRequestHandler):
         if not token:
             return None
         return db.execute(
-            "SELECT u.id, u.email, u.name, u.role, (p.user_id IS NOT NULL) AS police "
+            "SELECT u.id, u.email, u.name, u.role, (p.user_id IS NOT NULL) AS police, (b.user_id IS NOT NULL) AS pilot, (g.user_id IS NOT NULL) AS grandfathered "
             "FROM users u JOIN sessions s ON s.user_id=u.id "
-            "LEFT JOIN police_users p ON p.user_id=u.id WHERE s.token = ? AND s.expires > ? AND u.active = 1",
+            "LEFT JOIN police_users p ON p.user_id=u.id LEFT JOIN billing_pilot_users b ON b.user_id=u.id LEFT JOIN billing_grandfathered g ON g.user_id=u.id WHERE s.token = ? AND s.expires > ? AND u.active = 1",
             (token_hash(token), int(time.time())),
         ).fetchone()
 
@@ -913,6 +921,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.file(ROOT / "public/index.html")
         if path.startswith("/assets/") and path.removeprefix("/assets/") in ASSETS:
             asset = ROOT / "public" / path.removeprefix("/assets/")
+            if server_render.enabled() and asset.name in {"html2pdf.js","pdf-render.js"}:
+                return self.json(410,{"error":"PDF-generering foregår på serveren."})
             if asset.is_file():
                 return self.file(asset)
         with database() as db:
@@ -922,13 +932,13 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self.json(401, {"error": "Du skal være logget ind."})
             if path == "/api/billing/status":
-                return self.json(200, billing.current(db, user))
+                return self.json(200, {**billing.current(db,user),"serverPdf":server_render.enabled(),"invoiceConnected":uniconta_integration.ready()})
             if path == "/api/billing":
-                return self.json(200, billing.customer_page(db, user))
+                return self.json(200, self.billing_page(db, user))
             if path == "/api/admin/billing":
                 if user["role"] != "admin":
                     return self.json(403, {"error":"Kræver administratoradgang."})
-                return self.json(200, billing.admin_page(db))
+                return self.json(200, {**billing.admin_page(db), "cardConnected": payments.stripe_ready(), "invoiceConnected":uniconta_integration.ready(), "invoiceJobs":[dict(r) for r in db.execute("SELECT * FROM billing_invoice_jobs ORDER BY created DESC LIMIT 300").fetchall()]})
             if path == "/api/team":
                 return self.json(200, team_details(db,user["id"]))
             shared = re.fullmatch(r"/api/team/([1-9][0-9]{0,9})/documents(?:/([a-f0-9]{32})/pdf)?",path)
@@ -971,13 +981,15 @@ class Handler(BaseHTTPRequestHandler):
             if pdf_route:
                 return self.document_pdf(db, user["id"], pdf_route[1])
             if path == "/pdf-render":
+                if server_render.enabled():
+                    return self.json(410,{"error":"PDF-generering foregår på serveren."})
                 return self.file(ROOT / "public/pdf-render.html", PDF_CSP)
             if path == "/api/users":
                 if user["role"] != "admin":
                     return self.json(403, {"error": "Kræver administratoradgang."})
                 rows = db.execute(
-                    "SELECT u.id, u.email, u.name, u.role, u.active, (p.user_id IS NOT NULL) AS police "
-                    "FROM users u LEFT JOIN police_users p ON p.user_id=u.id ORDER BY u.name, u.email"
+                    "SELECT u.id, u.email, u.name, u.role, u.active, (p.user_id IS NOT NULL) AS police, (b.user_id IS NOT NULL) AS pilot, (g.user_id IS NOT NULL) AS grandfathered "
+                    "FROM users u LEFT JOIN police_users p ON p.user_id=u.id LEFT JOIN billing_pilot_users b ON b.user_id=u.id LEFT JOIN billing_grandfathered g ON g.user_id=u.id ORDER BY u.name, u.email"
                 )
                 return self.json(200, {"users": [dict(row) for row in rows]})
             if path in {"/editor", "/api/catalog"}:
@@ -1018,7 +1030,7 @@ class Handler(BaseHTTPRequestHandler):
                     imdg = (ROOT / "imdg-defaults.json").read_text(encoding="utf-8")
                     html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
                     bootstrap = {"draft": draft, "historyId": history_id, "revision":revision,"team":has_team(db,user["id"]),
-                                 "products": product_listing(db, user), "police": user["police"],
+                                 "products": product_listing(db, user), "police": user["police"], "serverPdf":server_render.enabled(),
                                  "packaging": packaging_options(), "iata": iata_catalog(), "imdg": imdg_supplement(),
                                  "segregation": segregation_groups(), "liquids": liquid_data(),
                                  "defaults": self.read_draft(db, user["id"], USER_DEFAULT_SLOT)}
@@ -1032,7 +1044,84 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200, catalog_json().encode())
         self.json(404, {"error": "Siden blev ikke fundet."})
 
+    def preview_document(self,data):
+        if not server_render.enabled():
+            return self.json(404,{"error":"Serverrendering er ikke aktiveret."})
+        mode=data.get("mode")
+        snapshot=data.get("snapshot")
+        if mode not in DOCUMENT_MODES or not isinstance(snapshot,str) or len(snapshot.encode())>3_000_000 or not isinstance(json.loads(snapshot),dict):
+            raise ValueError("Ugyldige dokumentdata.")
+        history=data.get("historyId")
+        copy=data.get("copyId")
+        owner=data.get("owner")
+        revision=data.get("revision")
+        if history and not DOCUMENT_ID.fullmatch(str(history)) or copy and not DOCUMENT_ID.fullmatch(str(copy)) or history and copy:
+            raise ValueError("Ugyldigt dokument.")
+        with database() as db:
+            user=self.user(db)
+            if not user: return self.json(401,{"error":"Log ind igen."})
+            actor=user["id"]
+            if owner is None: owner=actor
+            elif type(owner) is not int or not history or team_access(db,owner,actor,history)!="write":
+                return self.json(403,{"error":"Du har ikke skriveadgang."})
+            if history:
+                old=self.document_snapshot(db,owner,history)
+                if old is None or token_hash(old)!=revision:
+                    return self.json(409,{"error":"Dokumentet er ændret. Genåbn historikken."})
+            if copy and not self.read_draft(db,actor,"copy:"+copy):
+                raise ValueError("Kopikladde blev ikke fundet.")
+            html=(ROOT/"public/road.html").read_text()
+            bootstrap={"draft":{"roadDocument":snapshot},"historyId":history or "", "revision":revision,
+                       "team":False,"products":product_listing(db,user),"police":user["police"],
+                       "packaging":packaging_options(),"iata":iata_catalog(),"imdg":imdg_supplement(),
+                       "segregation":segregation_groups(),"liquids":liquid_data(),"defaults":{}}
+            html=html.replace("__CANTELL_CATALOG__",catalog_json().replace("<","\\u003c"))
+            html=html.replace("__CANTELL_IMDG_DEFAULTS__",(ROOT/"imdg-defaults.json").read_text(),1)
+            html=html.replace("__CANTELL_BOOTSTRAP__",export_json(bootstrap).replace("<","\\u003c"),1)
+        normalized,name,pdf,previews=server_render.render(html,mode)
+        with database() as db:
+            db.lock_for_write()
+            if history:
+                previous=db.execute("SELECT snapshot,mode FROM documents WHERE user_id=? AND id=?",(owner,history)).fetchone()
+                if not previous or token_hash(previous["snapshot"])!=revision:
+                    return self.json(409,{"error":"Dokumentet er ændret. Genåbn historikken."})
+                if billing.commercial_enabled() and not billing.free_profile(db,owner) and server_render.fingerprint(previous["snapshot"],previous["mode"])!=server_render.fingerprint(normalized,mode):
+                    raise ValueError("Forsendelsesoplysningerne er ændret. Vælg Lav kopi for at oprette et nyt dokument.")
+            token=secrets.token_hex(32)
+            docid=history or copy or secrets.token_hex(16)
+            context=export_json({"mode":mode,"name":name,"historyId":history,"copyId":copy,
+                                 "owner":owner if owner!=actor else None,"revision":revision})
+            db.execute("DELETE FROM billing_pdf_previews WHERE created<?",(int(time.time())-900,))
+            # One active preview per actor; older previews cannot be used to
+            # replace a different document or consume an additional quota.
+            db.execute("DELETE FROM billing_pdf_previews WHERE actor=?",(actor,))
+            db.execute("INSERT INTO billing_pdf_previews VALUES (?,?,?,?,?,?,?,?)",
+                       (token,actor,owner,docid,context,normalized,pdf,int(time.time())))
+        self.json(200,{"token":token,"id":docid,"name":name,"pages":previews})
+
+    def billing_page(self,db,user):
+        return {**billing.customer_page(db,user),"cardConnected":payments.stripe_ready(),"serverPdf":server_render.enabled(),"invoiceConnected":uniconta_integration.ready()}
+
+    def stripe_webhook(self):
+        if not payments.stripe_ready():
+            return self.json(503,{"error":"Kortbetaling er ikke tilsluttet."})
+        try:
+            length=int(self.headers.get("Content-Length","0"))
+            if not 0<length<=1_000_000: raise ValueError("Ugyldig størrelse.")
+            event=payments.verified_event(self.rfile.read(length),self.headers.get("Stripe-Signature"),
+                                         os.environ["CANTELL_STRIPE_WEBHOOK_SECRET"])
+            with database() as db:
+                db.lock_for_write()
+                payments.apply_stripe_event(db,event)
+            return self.json(200,{"received":True})
+        except (ValueError,TypeError,KeyError):
+            return self.json(400,{"error":"Stripe-hændelsen kunne ikke verificeres."})
+        except Exception:
+            return self.json(503,{"error":"Hændelsen kunne ikke behandles."})
+
     def do_POST(self):
+        if urlsplit(self.path).path == "/api/payments/stripe/webhook":
+            return self.stripe_webhook()
         if self.headers.get("Origin") != self.server.origin:
             return self.json(403, {"error": "Ugyldig oprindelse."})
         if self.headers.get_content_type() != "application/json":
@@ -1052,6 +1141,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Ugyldige data.")
             self.post(path, data)
+        except RuntimeError as error:
+            self.json(503, {"error": str(error)})
         except billing.LimitError as error:
             self.json(402, {"error": str(error)})
         except (ValueError, KeyError, TypeError) as error:
@@ -1059,6 +1150,8 @@ class Handler(BaseHTTPRequestHandler):
                             and not isinstance(error, json.JSONDecodeError) else "Ugyldige data."})
 
     def post(self, path, data):
+        if path == "/api/documents/preview":
+            return self.preview_document(data)
         if path == "/api/login":
             return self.login(data)
         if path == "/api/register":
@@ -1071,6 +1164,18 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self.json(401, {"error": "Din session er udløbet. Log ind igen."})
             result = {}
+            if path=="/api/documents" and server_render.enabled():
+                token=data.get("previewToken")
+                if not isinstance(token,str) or not re.fullmatch(r"[a-f0-9]{64}",token):
+                    raise ValueError("Gennemse dokumentet igen for at hente den endelige PDF.")
+                preview=db.execute("SELECT * FROM billing_pdf_previews WHERE token=? AND actor=? AND created>?",
+                                   (token,user["id"],int(time.time())-900)).fetchone()
+                if not preview:
+                    raise ValueError("Forhåndsvisningen er udløbet. Gennemse dokumentet igen.")
+                data={**json.loads(preview["context"]),"id":preview["document_id"],"snapshot":preview["snapshot"],
+                      "pdf":base64.b64encode(bytes(preview["pdf"])).decode(),"hideFromTeam":data.get("hideFromTeam",False)}
+            elif path=="/api/documents" and billing.commercial_enabled():
+                raise RuntimeError("Dokumentserveren er ikke klar.")
             owner = user["id"]
             history_id = data.get("historyId")
             shared = data.get("owner") is not None
@@ -1099,15 +1204,30 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/billing":
                 if data.get("action") == "request":
                     billing.request_order(db,user,data)
+                    if data.get("paymentMethod")=="invoice" and uniconta_integration.ready():
+                        address=billing.short(data.get("address",""),"adresse",150,True)
+                        postcode=billing.short(data.get("postcode",""),"postnummer",4,True)
+                        city=billing.short(data.get("city",""),"by",100,True)
+                        if not re.fullmatch(r"[0-9]{4}",postcode) or not re.fullmatch(r"[0-9]{8}",data.get("cvr","")):
+                            raise ValueError("Angiv dansk postnummer og CVR.")
+                        db.execute("INSERT INTO billing_invoice_details VALUES (?,?,?,?) ON CONFLICT(order_id) DO NOTHING",
+                                   (data["requestId"],address,postcode,city))
                 elif data.get("action") == "cancel":
                     billing.resolve_order(db,data,user)
+                elif data.get("action") == "checkout":
+                    result["checkoutUrl"] = payments.checkout_start(db,user,data.get("id"),self.server.origin)
+                elif data.get("action") == "manageSubscription":
+                    result.update(payments.manage_subscription(db,user,self.server.origin))
                 else:
                     raise ValueError("Ukendt abonnementshandling.")
-                result = billing.customer_page(db,user)
+                result.update(self.billing_page(db,user))
             elif path == "/api/admin/billing":
                 if user["role"] != "admin":
                     return self.json(403, {"error":"Kræver administratoradgang."})
-                billing.admin_action(db,data)
+                if data.get("action")=="invoice":
+                    uniconta_integration.queue(db,data.get("id"))
+                else:
+                    billing.admin_action(db,data)
             elif path == "/api/team":
                 manage_team(db,user["id"],data)
             elif path == "/api/draft":
@@ -1150,6 +1270,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not shared and data.get("hideFromTeam") is True:
                     db.execute("INSERT INTO team_hidden_documents VALUES(?,?) ON CONFLICT DO NOTHING",(owner,data["id"]))
                 result["revision"] = token_hash(data["snapshot"])
+                result["id"] = data["id"]
                 if shared:
                     db.execute("DELETE FROM drafts WHERE user_id=? AND slot=?",
                                (user["id"],f"team:{owner}:{history_id}"))
@@ -1582,7 +1703,7 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("DELETE FROM police_users WHERE user_id=?", (user_id,))
 
     @staticmethod
-    def create_user(db, data, role, police):
+    def create_user(db, data, role, police, pilot=False):
         created = db.execute(
             "INSERT INTO users (email,name,password,role) VALUES (?,?,?,?) "
             "ON CONFLICT(email) DO NOTHING RETURNING id",
@@ -1592,6 +1713,7 @@ class Handler(BaseHTTPRequestHandler):
         if created is None:
             raise ValueError("E-mailadressen er allerede i brug.")
         Handler.set_police_profile(db, created["id"], police)
+        billing.set_pilot(db, created["id"], pilot)
         if role == "admin":
             sync_cantell_administrators(db)
 
@@ -1602,7 +1724,7 @@ class Handler(BaseHTTPRequestHandler):
             role = data.get("role")
             if role not in {"admin", "user"}:
                 raise ValueError("Vælg en gyldig rolle.")
-            Handler.create_user(db, data, role, data.get("police", False))
+            Handler.create_user(db, data, role, data.get("police", False), data.get("pilot", False))
             return
         target_id = data.get("id")
         if type(target_id) is not int:
@@ -1614,6 +1736,9 @@ class Handler(BaseHTTPRequestHandler):
             if target_id == actor["id"]:
                 raise ValueError("Du kan ikke slette din egen administratorkonto.")
             delete_user(db,target,data)
+            return
+        if action == "pilot":
+            billing.set_pilot(db, target_id, data.get("pilot"))
             return
         if action == "police":
             Handler.set_police_profile(db, target_id, data.get("police"))
@@ -1680,6 +1805,20 @@ def main():
         server.origin = origin
         server.dummy_password = encode_password(secrets.token_hex(24))
         print(f"Cantell Dox · {origin}", flush=True)
+        if uniconta_integration.ready() or server_render.enabled():
+            import threading
+            def invoice_worker():
+                while True:
+                    try:
+                        with database() as db:
+                            db.lock_for_write()
+                            db.execute("DELETE FROM billing_pdf_previews WHERE created<?",(int(time.time())-900,))
+                        while uniconta_integration.process_one(database):
+                            pass
+                    except Exception:
+                        pass
+                    time.sleep(60)
+            threading.Thread(target=invoice_worker,daemon=True,name="billing-invoices").start()
         server.serve_forever()
 
 if __name__ == "__main__":

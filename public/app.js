@@ -236,7 +236,7 @@ function previewPdf(blob, name, previewUrl, onDownload, pages = [], allowHide = 
     ${onDownload ? '<p role="status" id="preview-save-status" hidden></p>' : ""}
     ${pages.length ? '<div class="pdf-preview-pages" aria-label="Forhåndsvisning af PDF"></div>' :
       (onDownload ? '<p class="muted">Forhåndsvisningen kunne ikke vises. Du kan fortsat vælge Download og gem.</p>' : '<iframe title="Forhåndsvisning af PDF"></iframe>')}`, true);
-  displayUrl = URL.createObjectURL(blob);
+  if (blob) displayUrl = URL.createObjectURL(blob);
   if (pages.length) {
     const preview = modal.querySelector(".pdf-preview-pages");
     pages.forEach((page,index) => {
@@ -593,7 +593,7 @@ function home() {
   documentHistory();
 }
 
-function editor() {
+async function editor() {
   let historyId = query.get("history"), copyId = query.get("copy");
   const owner = query.has("owner") ? Number(query.get("owner")) : null;
   let revision, historySave, productTimer;
@@ -665,6 +665,7 @@ function editor() {
   let pending = [], timer, loadTimeout, request, ready = false;
   let reset = false;
   let renderRequest;
+  const serverPdf=(await api("/api/billing/status")).serverPdf;
 
   async function persist() {
     clearTimeout(timer);
@@ -768,6 +769,30 @@ function editor() {
           typeof message.snapshot !== "string" || message.snapshot.length > 3_000_000 ||
           !/^[a-f0-9]{32}$/.test(message.transportId)) {
         frame.contentWindow.postMessage({type:"cantell:pdf-result",error:"PDF-indholdet kunne ikke læses."},"*");
+        return;
+      }
+      if (serverPdf) {
+        const job={active:true};
+        renderRequest=job;
+        (async()=>{
+          try {
+            await persist();
+            const result=await api("/api/documents/preview",{mode:message.design==="road"?"adr":message.design,
+              snapshot:message.snapshot, historyId,copyId,owner,revision});
+            const pages=result.pages.map(encoded=>new Blob([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],{type:"image/jpeg"}));
+            previewPdf(null,result.name,undefined,async hideFromTeam=>{
+              const saved=await api("/api/documents",{previewToken:result.token,hideFromTeam});
+              if(!historyId){historyId=saved.id;copyId=null;query.delete("copy");query.set("history",historyId);
+                history.replaceState(null,"",location.pathname+"?"+query);}
+              revision=saved.revision;
+              refreshBillingMeter(saved.billing);
+              return `${owner ? "/api/team/"+owner+"/documents" : "/api/documents"}/${encodeURIComponent(saved.id)}/pdf`;
+            },pages,!owner&&!historyId);
+            frame.contentWindow.postMessage({type:"cantell:pdf-result"},"*");
+          } catch(error) {
+            frame.contentWindow.postMessage({type:"cantell:pdf-result",error:error.message},"*");
+          } finally {renderRequest=undefined;}
+        })();
         return;
       }
       const renderer = document.createElement("iframe");
@@ -1317,6 +1342,7 @@ async function admin() {
         <label class="field">E-mail<input class="control" name="email" type="email" maxlength="250" required></label>
         <label class="field">Rolle<select class="control" name="role"><option value="user">Standard</option><option value="admin">Administrator</option></select></label>
         <label class="check"><input name="police" type="checkbox"> Politi-profil</label>
+        <label class="check"><input name="pilot" type="checkbox"> Pilot (gratis adgang)</label>
         ${newPasswordField("Adgangskode")}
         <p class="error" hidden role="alert"></p><button class="button" type="submit">Opret bruger</button>
       </form></section>
@@ -1332,7 +1358,9 @@ async function admin() {
      <td><button class="button secondary small" type="button" data-id="${user.id}" data-action="role"
        aria-pressed="${user.role === "admin"}" ${user.id === currentUser.id ? 'disabled title="En anden administrator skal ændre din rolle."' : ""}>${user.role === "admin" ? "Administrator" : "Standard"}</button></td><td>${user.active ? "Aktiv" : "Deaktiveret"}</td>
      <td><button class="button secondary small" type="button" data-id="${user.id}" data-action="police"
-       aria-pressed="${Boolean(user.police)}">${user.police ? "Politi" : "Standard"}</button></td>
+       aria-pressed="${Boolean(user.police)}">${user.police ? "Politi" : "Standard"}</button>
+       <button class="button secondary small" type="button" data-id="${user.id}" data-action="pilot" aria-pressed="${Boolean(user.pilot)}">${user.pilot ? "Pilot · aktiv" : "Pilot"}</button>
+       ${user.grandfathered ? '<small class="muted">Eksisterende · gratis</small>' : ""}</td>
      <td><div class="admin-actions">
        <a class="button secondary small" href="/administration?bruger=${user.id}" aria-label="Se brug for ${clean(user.name)}">Se brug</a>
        ${user.id === currentUser.id ? '<span class="muted">Din konto</span>' : `
@@ -1341,7 +1369,7 @@ async function admin() {
        <button class="button secondary small" type="button" data-id="${user.id}" data-action="delete">Slet bruger</button>`}</div></td></tr>`).join("");
   }
   bindForm(document.querySelector("#create-user"), async data => {
-    await api("/api/users", {...data, police: data.police === "on", action:"create"});
+    await api("/api/users", {...data, police: data.police === "on", pilot: data.pilot === "on", action:"create"});
     document.querySelector("#create-user").reset();
     await refresh();
     notify("Brugeren er oprettet.");
@@ -1351,6 +1379,13 @@ async function admin() {
     const user = users.find(candidate => candidate.id === Number(button?.dataset.id));
     if (!user) return;
     const action = button.dataset.action;
+    if (action === "pilot") {
+      const enable = !user.pilot;
+      openModal(enable?"Tildel Pilot-profil":"Fjern Pilot-profil", `<form class="stack"><p>${clean(user.name)} ${enable?"får gratis adgang via Pilot-profilen.":"mister Pilot-fritagelsen. Administratorer, politiprofiler og eksisterende brugere bevarer deres øvrige gratis adgang."}</p><p class="error" hidden role="alert"></p><button class="button" type="submit">Bekræft</button></form>`);
+      bindForm(modal.querySelector("form"), async () => {
+        await api("/api/users",{action,id:user.id,pilot:enable}); await refresh(); modal.close(); notify("Pilot-profilen er opdateret.");
+      }); return;
+    }
     if (action === "role" || action === "police") {
       const roleChange = action === "role";
       const enable = roleChange ? user.role !== "admin" : !user.police;
