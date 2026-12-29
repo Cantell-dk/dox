@@ -175,7 +175,7 @@ function icon(name) {
 }
 
 function shell(content, editor = false) {
-  const nav = [["/", "Oversigt"], ["/dokument", "Transportdokument"], ["/stoffer", "Stofliste"], ["/produkter", "Produktliste"], ["/mit-team","Mit team"]];
+  const nav = [["/", "Oversigt"], ["/dokument", "Transportdokument"], ["/stoffer", "Stofliste"], ["/produkter", "Produktliste"], ["/mit-team","Mit team"], ["/abonnement","Mit abonnement"]];
   if (currentUser.role === "admin") nav.push(["/administration", "Administration"]);
   const initials = currentUser.name.trim().split(/\s+/).slice(0,2).map(name => [...name][0]).join("").toUpperCase();
   app.innerHTML = `<header class="topbar"><div class="topbar-inner">${brand}
@@ -220,7 +220,7 @@ function previewPdf(blob, name, previewUrl, onDownload, pages = [], allowHide = 
     ${allowHide ? '<label><input type="checkbox" id="hide-from-team"> Skjul dokumentet for teamet</label>' : ""}
     ${onDownload ? '<p role="status" id="preview-save-status" hidden></p>' : ""}
     ${pages.length ? '<div class="pdf-preview-pages" aria-label="Forhåndsvisning af PDF"></div>' :
-      '<iframe title="Forhåndsvisning af PDF"></iframe>'}`, true);
+      (onDownload ? '<p class="muted">Forhåndsvisningen kunne ikke vises. Du kan fortsat vælge Download og gem.</p>' : '<iframe title="Forhåndsvisning af PDF"></iframe>')}`, true);
   displayUrl = URL.createObjectURL(blob);
   if (pages.length) {
     const preview = modal.querySelector(".pdf-preview-pages");
@@ -231,7 +231,7 @@ function previewPdf(blob, name, previewUrl, onDownload, pages = [], allowHide = 
       previewUrls.push(image.src);
       preview.append(image);
     });
-  } else modal.querySelector("iframe").src = previewUrl || displayUrl;
+  } else if (!onDownload) modal.querySelector("iframe").src = previewUrl || displayUrl;
   if (onDownload) {
     const button = modal.querySelector("#save-preview");
     const status = modal.querySelector("#preview-save-status");
@@ -591,7 +591,7 @@ function editor() {
       <label><input type="radio" name="document-mode" value="rid" aria-label="RID" title="RID"> <span aria-hidden="true">🚆 RID</span></label>
       <label><input type="radio" name="document-mode" value="multimodal" aria-label="Multimodalt transportdokument" title="Multimodalt transportdokument"> <span aria-hidden="true">🚢 Multimodal</span></label>
       <label><input type="radio" name="document-mode" value="iata" aria-label="IATA Shipper’s Declaration" title="IATA Shipper’s Declaration"> <span aria-hidden="true">✈️ IATA</span></label>
-    </fieldset><a class="button secondary" id="adr-lookup" href="/stoffer">Slå stof op</a></div>
+    </fieldset><div class="billing-toolbar"><a id="billing-meter" href="/abonnement" hidden></a><a class="button secondary" id="adr-lookup" href="/stoffer">Slå stof op</a></div></div>
     <p class="status" id="save-status" role="status">Indlæser kladde…</p>
     <iframe class="editor-frame" id="editor" title="Transportdokumentets felter" sandbox="allow-scripts allow-downloads allow-modals"></iframe>
     <div class="floating-document-actions" aria-label="Dokumenthandlinger">
@@ -805,6 +805,7 @@ function editor() {
           history.replaceState(null,"",location.pathname + "?" + query);
         }
         if (historyId) revision = result.revision;
+        refreshBillingMeter(result.billing);
         notify("Transportdokumentet er gemt i historikken.");
         const base = owner ? `/api/team/${owner}/documents` : "/api/documents";
         return `${base}/${encodeURIComponent(id)}/pdf`;
@@ -832,6 +833,7 @@ function editor() {
       notify(error.message);
     }
   });
+  refreshBillingMeter();
   startFrame(true);
 }
 
@@ -1294,7 +1296,7 @@ async function admin() {
     return;
   }
   shell(`<header class="intro"><h1>Administration</h1><p class="muted">Opret brugere, tildel adgang og nulstil adgangskoder.</p>
-    <div><a class="button secondary" href="/administration/politiets-produktliste">Politiets produktliste</a></div></header>
+    <div class="billing-actions"><a class="button secondary" href="/administration/abonnementer">Abonnementer og dokumentkøb</a><a class="button secondary" href="/administration/politiets-produktliste">Politiets produktliste</a></div></header>
     <div class="admin-grid"><section class="surface admin-form"><h2>Opret bruger</h2>
       <form class="stack" id="create-user"><label class="field">Navn<input class="control" name="name" maxlength="100" required></label>
         <label class="field">E-mail<input class="control" name="email" type="email" maxlength="250" required></label>
@@ -1420,6 +1422,8 @@ async function start() {
     if (location.pathname === "/mit-team") return await teamPage();
     if (location.pathname === "/produkter") return await productList();
     if (location.pathname === "/indstillinger") return await settings();
+    if (location.pathname === "/abonnement") return await billingCustomer();
+    if (location.pathname === "/administration/abonnementer") return await billingAdmin();
     if (location.pathname === "/administration") return await admin();
     if (location.pathname === "/administration/politiets-produktliste") return await productList(true);
     home();

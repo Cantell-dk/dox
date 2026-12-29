@@ -1,0 +1,427 @@
+"""Dox billing foundation: plans, manual orders, account entitlements and immutable usage.
+
+All writes are made inside the caller's serialized database transaction. No payment
+provider is contacted; an approved request is a manual entitlement, not a payment receipt.
+"""
+from datetime import datetime
+import re
+import secrets
+import time
+from zoneinfo import ZoneInfo
+
+DEFAULT_PLANS = (
+    ("single", "Enkeltkøb", "credit", 1, 4900, 1),
+    ("basis", "Basis", "subscription", 10, 19900, 1),
+    ("erhverv", "Erhverv", "subscription", 50, 49900, 1),
+    ("professionel", "Professionel", "subscription", 200, 119900, 1),
+)
+METHODS = {"manual", "card", "invoice"}
+MODES = {"pilot", "monthly", "credits", "unlimited", "paused"}
+
+
+class LimitError(ValueError):
+    """No new finalized document is permitted for this account."""
+
+
+def now():
+    return int(time.time())
+
+
+def billing_month(timestamp=None):
+    date = datetime.fromtimestamp(now() if timestamp is None else timestamp, ZoneInfo("Europe/Copenhagen"))
+    month = date.strftime("%Y-%m")
+    renewal = f"{date.year + (date.month == 12):04d}-{date.month % 12 + 1:02d}-01"
+    return month, renewal
+
+
+def init(db):
+    schema = """
+    CREATE TABLE IF NOT EXISTS billing_plans (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('subscription','credit')),
+      allowance INTEGER NOT NULL CHECK(allowance>0), price_ore INTEGER NOT NULL CHECK(price_ore>=0),
+      enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+    );
+    CREATE TABLE IF NOT EXISTS billing_accounts (
+      id TEXT PRIMARY KEY, user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE SET NULL,
+      team_id INTEGER UNIQUE REFERENCES teams(owner_id) ON DELETE SET NULL,
+      mode TEXT NOT NULL CHECK(mode IN ('pilot','monthly','credits','unlimited','paused')),
+      plan_id TEXT REFERENCES billing_plans(id), plan_name TEXT NOT NULL DEFAULT '',
+      allowance INTEGER NOT NULL DEFAULT 0 CHECK(allowance>=0), price_ore INTEGER NOT NULL DEFAULT 0 CHECK(price_ore>=0),
+      payment_method TEXT NOT NULL DEFAULT 'manual' CHECK(payment_method IN ('manual','card','invoice')),
+      changed BIGINT NOT NULL, CHECK(user_id IS NULL OR team_id IS NULL)
+    );
+    CREATE TABLE IF NOT EXISTS billing_managed_users (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS billing_usage (
+      id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES billing_accounts(id),
+      period TEXT NOT NULL, source TEXT NOT NULL CHECK(source IN ('monthly','credit','open','exempt')),
+      occurred BIGINT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS billing_usage_period ON billing_usage(account_id,period,source);
+    CREATE TABLE IF NOT EXISTS billing_document_keys (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, document_id TEXT NOT NULL,
+      event_id TEXT NOT NULL REFERENCES billing_usage(id), PRIMARY KEY(user_id,document_id)
+    );
+    CREATE TABLE IF NOT EXISTS billing_credit_grants (
+      id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES billing_accounts(id),
+      quantity INTEGER NOT NULL CHECK(quantity>0), note TEXT NOT NULL, occurred BIGINT NOT NULL,
+      order_id TEXT UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS billing_orders (
+      id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES billing_accounts(id),
+      plan_id TEXT NOT NULL REFERENCES billing_plans(id), plan_name TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('subscription','credit')), allowance INTEGER NOT NULL CHECK(allowance>0),
+      price_ore INTEGER NOT NULL CHECK(price_ore>=0), quantity INTEGER NOT NULL CHECK(quantity>0),
+      payment_method TEXT NOT NULL CHECK(payment_method IN ('card','invoice')),
+      company TEXT NOT NULL DEFAULT '', cvr TEXT NOT NULL DEFAULT '', ean TEXT NOT NULL DEFAULT '',
+      invoice_email TEXT NOT NULL DEFAULT '', reference TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','cancelled')),
+      payment_state TEXT NOT NULL DEFAULT 'unconfirmed',
+      provider TEXT, provider_ref TEXT, created BIGINT NOT NULL, resolved BIGINT,
+      UNIQUE(provider,provider_ref)
+    );
+    CREATE INDEX IF NOT EXISTS billing_orders_account ON billing_orders(account_id,created);
+    """
+    for statement in schema.split(";"):
+        if statement.strip():
+            db.execute(statement)
+    for plan in DEFAULT_PLANS:
+        db.execute("INSERT INTO billing_plans VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING", plan)
+
+
+def plan_list(db, public=False):
+    return [dict(row) for row in db.execute(
+        "SELECT * FROM billing_plans " + ("WHERE enabled=1 " if public else "") +
+        "ORDER BY CASE WHEN kind='subscription' THEN 0 ELSE 1 END, allowance, name"
+    ).fetchall()]
+
+
+def integer(value, label, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{label} skal være et helt tal mellem {low} og {high}.")
+    return value
+
+
+def short(value, label, limit, required=False):
+    if not isinstance(value, str) or len(value.strip()) > limit or (required and not value.strip()):
+        raise ValueError(f"Ugyldigt felt: {label}.")
+    return value.strip()
+
+
+def plan_by_id(db, plan_id, enabled=False):
+    if not isinstance(plan_id, str):
+        raise ValueError("Vælg en gyldig pakke.")
+    row = db.execute("SELECT * FROM billing_plans WHERE id=?" + (" AND enabled=1" if enabled else ""), (plan_id,)).fetchone()
+    if not row:
+        raise ValueError("Pakken findes ikke eller er ikke længere tilgængelig.")
+    return row
+
+
+def save_plan(db, data):
+    name = short(data.get("name"), "navn", 80, True)
+    kind = data.get("kind")
+    if kind not in ("subscription", "credit"):
+        raise ValueError("Vælg abonnement eller dokumentpakke.")
+    allowance = integer(data.get("allowance"), "Dokumentantal", 1, 1_000_000)
+    price = integer(data.get("price_ore"), "Pris i øre", 0, 100_000_000)
+    enabled = data.get("enabled")
+    if type(enabled) is not bool:
+        raise ValueError("Angiv om pakken skal være synlig.")
+    plan_id = data.get("id")
+    if plan_id:
+        previous = plan_by_id(db, plan_id)
+        if previous["kind"] != kind:
+            raise ValueError("Pakkens type kan ikke ændres. Opret i stedet en ny pakke.")
+        db.execute("UPDATE billing_plans SET name=?,allowance=?,price_ore=?,enabled=? WHERE id=?",
+                   (name, allowance, price, int(enabled), plan_id))
+    else:
+        db.execute("INSERT INTO billing_plans VALUES (?,?,?,?,?,?)",
+                   (secrets.token_hex(16), name, kind, allowance, price, int(enabled)))
+
+
+def scope(db, user_id):
+    team = db.execute("SELECT t.owner_id,t.name FROM teams t JOIN team_members m ON m.team_id=t.owner_id "
+                      "WHERE m.user_id=?", (user_id,)).fetchone()
+    if team:
+        return ("team", team["owner_id"], team["name"])
+    user = db.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
+    if not user:
+        raise ValueError("Brugeren findes ikke.")
+    return ("user", user_id, user["name"])
+
+
+def account_for(db, kind, subject, create=False):
+    column = "team_id" if kind == "team" else "user_id"
+    row = db.execute(f"SELECT * FROM billing_accounts WHERE {column}=?", (subject,)).fetchone()
+    if row is None and create:
+        db.execute(f"INSERT INTO billing_accounts(id,{column},mode,changed) VALUES (?,?,?,?)",
+                   (secrets.token_hex(16), subject, "pilot", now()))
+        row = db.execute(f"SELECT * FROM billing_accounts WHERE {column}=?", (subject,)).fetchone()
+    return row
+
+
+def account_target(db, kind, subject):
+    if kind not in ("user", "team") or type(subject) is not int:
+        raise ValueError("Vælg en gyldig konto.")
+    row = db.execute("SELECT name FROM " + ("teams WHERE owner_id=?" if kind == "team" else "users WHERE id=?"),
+                     (subject,)).fetchone()
+    if not row:
+        raise ValueError("Kontoen findes ikke længere.")
+    return (kind, subject, row["name"])
+
+
+def is_managed(db, user_id):
+    return bool(db.execute("SELECT 1 FROM billing_managed_users WHERE user_id=?", (user_id,)).fetchone())
+
+
+def mark_managed(db, kind, subject):
+    if kind == "team":
+        db.execute("INSERT INTO billing_managed_users(user_id) SELECT user_id FROM team_members WHERE team_id=? "
+                   "ON CONFLICT(user_id) DO NOTHING", (subject,))
+    else:
+        db.execute("INSERT INTO billing_managed_users(user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING", (subject,))
+
+
+def joined_team(db, user_id):
+    kind, subject, _ = scope(db, user_id)
+    if kind != "team":
+        return
+    account = account_for(db, kind, subject)
+    if account and account["mode"] in ("monthly", "credits", "paused"):
+        mark_managed(db, "user", user_id)
+
+
+def transfer_team(db, old_owner, successor):
+    # Stable account ID and ledger follow a transfer of team ownership.
+    db.execute("UPDATE billing_accounts SET team_id=? WHERE team_id=?", (successor, old_owner))
+
+
+def exempt_user(user):
+    return user["role"] == "admin" or bool(user["police"])
+
+
+def account_view(db, target, account=None, actor=None):
+    kind, subject, name = target
+    account_id = account["id"] if account else None
+    month, renewal = billing_month()
+    mode = account["mode"] if account else "pilot"
+    if mode == "pilot" and actor and is_managed(db, actor["id"]):
+        mode = "pending"
+    if mode == "pilot" and not actor:
+        # The administrator should see when a team/individual needs explicit activation.
+        if kind == "user":
+            managed = is_managed(db, subject)
+        else:
+            managed = bool(db.execute("SELECT 1 FROM billing_managed_users b JOIN team_members m "
+                                      "ON m.user_id=b.user_id WHERE m.team_id=? LIMIT 1", (subject,)).fetchone())
+        if managed:
+            mode = "pending"
+    totals = db.execute("SELECT source,COUNT(*) AS n FROM billing_usage WHERE account_id=? AND period=? GROUP BY source",
+                        (account_id, month)).fetchall() if account_id else []
+    by_source = {row["source"]:row["n"] for row in totals}
+    credit_balance = 0
+    if account_id:
+        credit_balance = db.execute(
+            "SELECT COALESCE((SELECT SUM(quantity) FROM billing_credit_grants WHERE account_id=?),0) "
+            "- (SELECT COUNT(*) FROM billing_usage WHERE account_id=? AND source='credit') AS n",
+            (account_id, account_id)).fetchone()["n"]
+    allowance = account["allowance"] if account and mode == "monthly" else 0
+    monthly_used = by_source.get("monthly", 0)
+    remaining = max(0, allowance - monthly_used)
+    exempt = bool(actor and exempt_user(actor))
+    can_manage = not actor or actor["id"] == subject
+    return {"id": account_id, "scope": kind, "subject": subject, "name": name,
+            "mode": mode, "configuredMode": account["mode"] if account else "pilot",
+            "planId": account["plan_id"] if account else None, "planName": account["plan_name"] if account else "",
+            "priceOre": account["price_ore"] if account and mode == "monthly" else 0,
+            "allowance": allowance, "monthlyUsed": monthly_used, "remaining": remaining,
+            "creditBalance": max(0, credit_balance), "totalUsed": sum(by_source.values()),
+            "period": month, "renewal": renewal, "paymentMethod": account["payment_method"] if account else "manual",
+            "exempt": exempt, "canManage": can_manage}
+
+
+def current(db, user):
+    target = scope(db, user["id"])
+    return account_view(db, target, account_for(db, *target[:2]), actor=user)
+
+
+def record_final(db, user, owner, document_id, already_saved):
+    if already_saved or db.execute("SELECT 1 FROM billing_document_keys WHERE user_id=? AND document_id=?",
+                                  (owner, document_id)).fetchone():
+        return
+    target = scope(db, owner)
+    account = account_for(db, *target[:2], create=True)
+    view = account_view(db, target, account, actor=user)
+    if view["exempt"]:
+        source = "exempt"
+    elif view["mode"] in ("pilot", "unlimited"):
+        source = "open"
+    elif view["mode"] == "monthly" and view["remaining"] > 0:
+        source = "monthly"
+    elif view["mode"] in ("monthly", "credits") and view["creditBalance"] > 0:
+        source = "credit"
+    else:
+        raise LimitError("Der er ingen dokumentkreditter til rådighed. Gå til Mit abonnement for at anmode om flere.")
+    event_id = secrets.token_hex(16)
+    db.execute("INSERT INTO billing_usage VALUES (?,?,?,?,?)",
+               (event_id, account["id"], view["period"], source, now()))
+    db.execute("INSERT INTO billing_document_keys VALUES (?,?,?)", (owner, document_id, event_id))
+
+
+def configure_account(db, target, mode, plan=None, method="manual"):
+    if mode not in MODES or method not in METHODS:
+        raise ValueError("Vælg en gyldig adgang og betalingsmetode.")
+    if mode == "monthly" and (not plan or plan["kind"] != "subscription"):
+        raise ValueError("Vælg et abonnement.")
+    kind, subject, _ = target
+    account = account_for(db, kind, subject, True)
+    db.execute("UPDATE billing_accounts SET mode=?,plan_id=?,plan_name=?,allowance=?,price_ore=?,payment_method=?,changed=? WHERE id=?",
+               (mode, plan["id"] if mode == "monthly" else None, plan["name"] if mode == "monthly" else "",
+                plan["allowance"] if mode == "monthly" else 0, plan["price_ore"] if mode == "monthly" else 0,
+                method, now(), account["id"]))
+    if mode in ("monthly", "credits", "paused"):
+        mark_managed(db, kind, subject)
+    return account["id"]
+
+
+def grant(db, account_id, quantity, note, order_id=None):
+    integer(quantity, "Dokumentkreditter", 1, 1_000_000)
+    note = short(note, "bemærkning", 250, True)
+    db.execute("INSERT INTO billing_credit_grants VALUES (?,?,?,?,?,?)",
+               (secrets.token_hex(16), account_id, quantity, note, now(), order_id))
+
+
+def request_order(db, user, data):
+    target = scope(db, user["id"])
+    if target[1] != user["id"]:
+        raise ValueError("Kun teamets ejer kan anmode om abonnement eller ekstra dokumenter.")
+    plan = plan_by_id(db, data.get("planId"), enabled=True)
+    quantity = integer(data.get("quantity", 1), "Antal pakker", 1, 100)
+    if plan["kind"] == "subscription" and quantity != 1:
+        raise ValueError("Vælg ét abonnement.")
+    method = data.get("paymentMethod")
+    if method not in ("invoice", "card"):
+        raise ValueError("Vælg kortbetaling eller faktura.")
+    order_id = data.get("requestId")
+    if not isinstance(order_id, str) or not re.fullmatch(r"[a-f0-9]{32}", order_id):
+        raise ValueError("Ugyldigt bestillings-ID.")
+    details = [short(data.get(key, ""), label, limit) for key,label,limit in
+               (("company","virksomhed",150),("cvr","CVR",8),("ean","EAN",13),("invoiceEmail","faktura-e-mail",250),("reference","rekvisition",150))]
+    if details[1] and not re.fullmatch(r"[0-9]{8}",details[1]):
+        raise ValueError("CVR skal være otte cifre.")
+    if details[2] and not re.fullmatch(r"[0-9]{13}",details[2]):
+        raise ValueError("EAN skal være 13 cifre.")
+    if details[3] and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",details[3]):
+        raise ValueError("Angiv en gyldig faktura-e-mail.")
+    if method == "invoice" and (not details[0] or not details[3]):
+        raise ValueError("Angiv virksomhed og faktura-e-mail.")
+    if plan["allowance"] * quantity > 1_000_000:
+        raise ValueError("Den ønskede dokumentmængde er for stor.")
+    account = account_for(db, *target[:2], create=True)
+    existing = db.execute("SELECT account_id FROM billing_orders WHERE id=?", (order_id,)).fetchone()
+    if existing:
+        if existing["account_id"] != account["id"]:
+            raise ValueError("Ugyldig anmodning.")
+        return
+    db.execute("INSERT INTO billing_orders(id,account_id,plan_id,plan_name,kind,allowance,price_ore,quantity,payment_method,"
+               "company,cvr,ean,invoice_email,reference,status,created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (order_id,account["id"],plan["id"],plan["name"],plan["kind"],plan["allowance"],plan["price_ore"],quantity,
+                method,*details,"pending",now()))
+
+
+def list_orders(db, account_id=None, admin=False):
+    if not admin and not account_id:
+        return []
+    where = "" if admin else "WHERE o.account_id=?"
+    return [dict(row) for row in db.execute(
+        "SELECT o.*,COALESCE(t.name,u.name,'Tidligere konto') AS account_name FROM billing_orders o "
+        "JOIN billing_accounts a ON a.id=o.account_id LEFT JOIN users u ON a.user_id=u.id "
+        "LEFT JOIN teams t ON a.team_id=t.owner_id " + where +
+        " ORDER BY CASE WHEN o.status='pending' THEN 0 ELSE 1 END,o.created DESC LIMIT 300",
+        () if admin else (account_id,)).fetchall()]
+
+
+def resolve_order(db, data, user=None):
+    order = db.execute("SELECT o.*,a.user_id,a.team_id,a.mode FROM billing_orders o JOIN billing_accounts a ON a.id=o.account_id "
+                       "WHERE o.id=?", (data.get("id"),)).fetchone()
+    if not order:
+        raise ValueError("Anmodningen findes ikke.")
+    action = data.get("action")
+    if user:
+        target = scope(db, user["id"])
+        account = account_for(db, *target[:2])
+        if target[1] != user["id"] or not account or account["id"] != order["account_id"] or action != "cancel":
+            raise ValueError("Du har ikke adgang til at ændre anmodningen.")
+    if order["status"] != "pending":
+        raise ValueError("Anmodningen er allerede behandlet.")
+    if action == "approve" and not user:
+        if order["team_id"] is not None:
+            target = account_target(db, "team", order["team_id"])
+        elif order["user_id"] is not None:
+            target = account_target(db, "user", order["user_id"])
+        else:
+            raise ValueError("Kontoen eksisterer ikke længere.")
+        if order["kind"] == "subscription":
+            # Use the quoted terms captured at request time, never silently change price.
+            plan = {"id":order["plan_id"],"name":order["plan_name"],"kind":order["kind"],
+                    "allowance":order["allowance"],"price_ore":order["price_ore"]}
+            configure_account(db, target, "monthly", plan, order["payment_method"])
+        else:
+            if order["mode"] in ("pilot", "paused"):
+                configure_account(db, target, "credits", method=order["payment_method"])
+            grant(db, order["account_id"], order["allowance"] * order["quantity"], "Manuelt godkendt dokumentkøb", order["id"])
+        status = "approved"
+    elif action == "reject" and not user:
+        status = "rejected"
+    elif action == "cancel" and user:
+        status = "cancelled"
+    else:
+        raise ValueError("Ukendt ordrehandling.")
+    db.execute("UPDATE billing_orders SET status=?,resolved=? WHERE id=?", (status, now(), order["id"]))
+
+
+def customer_page(db, user):
+    view = current(db, user)
+    return {"account":view,"plans":plan_list(db, True),
+            "orders":list_orders(db,view["id"]) if view["canManage"] else [],
+            "paymentsConnected":False}
+
+
+def admin_page(db):
+    accounts = []
+    for row in db.execute("SELECT t.owner_id,t.name,COUNT(m.user_id) AS members FROM teams t "
+                          "LEFT JOIN team_members m ON m.team_id=t.owner_id GROUP BY t.owner_id,t.name ORDER BY t.name").fetchall():
+        target = ("team",row["owner_id"],row["name"])
+        view = account_view(db,target,account_for(db,*target[:2]))
+        view.update(members=row["members"],email="",dormant=False)
+        accounts.append(view)
+    for row in db.execute("SELECT u.id,u.name,u.email,u.active,m.team_id FROM users u LEFT JOIN team_members m ON m.user_id=u.id "
+                          "ORDER BY u.name,u.email").fetchall():
+        account = account_for(db,"user",row["id"])
+        if row["team_id"] and (not account or account["mode"] == "pilot"):
+            continue
+        view = account_view(db,("user",row["id"],row["name"]),account)
+        view.update(members=1,email=row["email"],dormant=bool(row["team_id"] or not row["active"]))
+        accounts.append(view)
+    return {"accounts":accounts,"plans":plan_list(db),"orders":list_orders(db,admin=True),
+            "paymentsConnected":False,
+            "monthlyValueOre":sum(a["priceOre"] for a in accounts if not a["dormant"]),
+            "monthlyDocuments":sum(a["totalUsed"] for a in accounts if not a["dormant"])}
+
+
+def admin_action(db, data):
+    action = data.get("action")
+    if action == "savePlan":
+        return save_plan(db,data)
+    if action in ("approve","reject"):
+        return resolve_order(db,data)
+    target = account_target(db,data.get("scope"),data.get("subject"))
+    if action == "configure":
+        mode = data.get("mode")
+        plan = plan_by_id(db,data.get("planId")) if mode == "monthly" else None
+        return configure_account(db,target,mode,plan,data.get("paymentMethod","manual"))
+    if action == "grant":
+        account = account_for(db,*target[:2],create=True)
+        return grant(db,account["id"],data.get("quantity"),data.get("note"))
+    raise ValueError("Ukendt abonnementshandling.")

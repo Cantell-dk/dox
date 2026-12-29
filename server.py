@@ -19,6 +19,8 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
+import billing
+
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("CANTELL_DATA_DIR", ROOT / "data")).resolve()
 SESSION_SECONDS = 8 * 60 * 60
@@ -34,7 +36,7 @@ ADR_DRAFT_SLOT = "2027"
 DOCUMENT_SLOTS = {"adr": ADR_DRAFT_SLOT, "rid": ADR_DRAFT_SLOT, "2027": ADR_DRAFT_SLOT, "multimodal": "multimodal", "iata": "iata"}
 DOCUMENT_MODES = ("adr", "rid", "multimodal", "iata")
 DOCUMENT_MODE_CHECK = "CHECK(mode IN ('adr', 'rid', 'multimodal', 'iata'))"
-ASSETS = {"segregation.js", "adr-display.js", "app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
+ASSETS = {"billing.js", "segregation.js", "adr-display.js", "app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
           "html2pdf.js", "pdf-render.js", "purify.js", "logo.png", "logo-dark.webp", "favicon.png",
           "login-truck.webp", "uploads.css", "iata.js", "iata.css"}
 ADDRESS_KEYS = {"afsenderAddresses", "modtagerAddresses"}
@@ -243,6 +245,7 @@ def init_db():
         if restore_hidden:
             db.execute("INSERT INTO team_hidden_documents SELECT user_id,id FROM saved_hidden")
             db.execute("DROP TABLE saved_hidden")
+        billing.init(db)
         sync_cantell_administrators(db)
 
 
@@ -637,6 +640,7 @@ def manage_team(db, actor, data):
                 raise ValueError("Teamnøglen er ugyldig.")
             team_id = team["owner_id"]
         db.execute("INSERT INTO team_members(user_id,team_id) VALUES(?,?)", (actor,team_id))
+        billing.joined_team(db, actor)
         db.execute("DELETE FROM team_auto_join_opt_out WHERE user_id=? "
                    "AND EXISTS (SELECT 1 FROM official_cantell_team WHERE team_id=?)", (actor,team_id))
     elif action == "leave":
@@ -698,6 +702,7 @@ def transfer_team(db, owner, preferred):
         successor = preferred if preferred in available else available[0]
         db.execute("UPDATE teams SET invite=? WHERE owner_id=?", (secrets.token_urlsafe(24),owner))
         db.execute("INSERT INTO teams(owner_id,name,invite) VALUES(?,?,?)",(successor,team["name"],team["invite"]))
+        billing.transfer_team(db, owner, successor)
         db.execute("UPDATE team_members SET team_id=? WHERE team_id=?",(successor,owner))
         db.execute("UPDATE official_cantell_team SET team_id=? WHERE team_id=?",(successor,owner))
     else:
@@ -904,7 +909,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         path = parsed.path
         if path in {"/", "/opret", "/politi", "/admin", "/opret/bekraeft", "/dokument", "/stoffer", "/produkter", "/mit-team", "/indstillinger", "/administration",
-                    "/administration/politiets-produktliste"}:
+                    "/administration/politiets-produktliste", "/abonnement", "/administration/abonnementer"}:
             return self.file(ROOT / "public/index.html")
         if path.startswith("/assets/") and path.removeprefix("/assets/") in ASSETS:
             asset = ROOT / "public" / path.removeprefix("/assets/")
@@ -916,6 +921,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, {"user": dict(user) if user else None})
             if not user:
                 return self.json(401, {"error": "Du skal være logget ind."})
+            if path == "/api/billing/status":
+                return self.json(200, billing.current(db, user))
+            if path == "/api/billing":
+                return self.json(200, billing.customer_page(db, user))
+            if path == "/api/admin/billing":
+                if user["role"] != "admin":
+                    return self.json(403, {"error":"Kræver administratoradgang."})
+                return self.json(200, billing.admin_page(db))
             if path == "/api/team":
                 return self.json(200, team_details(db,user["id"]))
             shared = re.fullmatch(r"/api/team/([1-9][0-9]{0,9})/documents(?:/([a-f0-9]{32})/pdf)?",path)
@@ -1039,6 +1052,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Ugyldige data.")
             self.post(path, data)
+        except billing.LimitError as error:
+            self.json(402, {"error": str(error)})
         except (ValueError, KeyError, TypeError) as error:
             self.json(400, {"error": str(error) if isinstance(error, ValueError)
                             and not isinstance(error, json.JSONDecodeError) else "Ugyldige data."})
@@ -1081,6 +1096,18 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute("UPDATE users SET password=? WHERE id=?", (encode_password(replacement), user["id"]))
                 db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?",
                            (user["id"], token_hash(self.session_token())))
+            elif path == "/api/billing":
+                if data.get("action") == "request":
+                    billing.request_order(db,user,data)
+                elif data.get("action") == "cancel":
+                    billing.resolve_order(db,data,user)
+                else:
+                    raise ValueError("Ukendt abonnementshandling.")
+                result = billing.customer_page(db,user)
+            elif path == "/api/admin/billing":
+                if user["role"] != "admin":
+                    return self.json(403, {"error":"Kræver administratoradgang."})
+                billing.admin_action(db,data)
             elif path == "/api/team":
                 manage_team(db,user["id"],data)
             elif path == "/api/draft":
@@ -1116,7 +1143,10 @@ class Handler(BaseHTTPRequestHandler):
                     db.execute("DELETE FROM drafts WHERE user_id=? AND slot=?", (owner,"copy:"+data["id"]))
                 if shared and data["id"] != history_id:
                     raise ValueError("Ugyldigt dokument.")
+                already_saved = self.document_snapshot(db,owner,data.get("id")) is not None
                 result["name"] = self.save_document(db, owner, data)
+                billing.record_final(db,user,owner,data["id"],already_saved)
+                result["billing"] = billing.current(db,user)
                 if not shared and data.get("hideFromTeam") is True:
                     db.execute("INSERT INTO team_hidden_documents VALUES(?,?) ON CONFLICT DO NOTHING",(owner,data["id"]))
                 result["revision"] = token_hash(data["snapshot"])

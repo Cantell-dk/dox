@@ -283,3 +283,41 @@ dialog.preview {width:min(94vw,920px)}
   .team-member {grid-template-columns:minmax(0,1fr)}
   .team-documents {grid-column:1;justify-self:start}
 }
+
+/* Subscription and credit management */
+.billing-toolbar,.billing-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#billing-meter {font-size:.875rem;color:var(--muted);text-decoration:none}
+#billing-meter:hover {text-decoration:underline}
+#billing-meter.billing-empty {color:#963d27}
+.billing-summary {display:grid;grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) auto;align-items:center;gap:24px;padding:24px}
+.billing-summary h2 {margin:3px 0 7px}
+.billing-kicker {font-size:.85rem}
+.billing-usage {display:grid;gap:8px}
+.billing-usage progress {width:100%;height:12px;accent-color:var(--blue)}
+.billing-count {display:flex;flex-direction:column;gap:4px;align-items:flex-end;text-align:right}
+.billing-count strong,.billing-stats strong {font-size:1.75rem;color:var(--blue);font-variant-numeric:tabular-nums}
+.billing-notice {background:#edf1f6;border:1px solid var(--line);border-radius:9px;padding:12px 15px;color:var(--ink);margin:16px 0;font-size:.9rem}
+.billing-section-heading {margin:27px 0 12px;display:grid;gap:6px}
+.billing-plans {display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
+.billing-plan {padding:20px;display:flex;flex-direction:column;gap:14px}
+.billing-plan.current {border-color:var(--blue)}
+.billing-plan h3 {margin:0;font-size:1.15rem}
+.billing-plan .button {margin-top:auto}
+.billing-price {font-size:1.55rem;font-weight:700;color:var(--blue);font-variant-numeric:tabular-nums}
+.billing-price small {display:block;font-size:.83rem;color:var(--muted);font-weight:400}
+.billing-padding {padding:18px}
+.billing-table small {display:block;color:var(--muted);margin-top:3px}
+.billing-status {display:inline-block;font-size:.85rem;padding:4px 8px;border-radius:6px;background:#edf1f5;color:var(--ink)}
+.billing-status.approved {background:#e5f1e8;color:#295b39}
+.billing-status.pending {background:#fff0d6;color:#815415}
+.billing-status.rejected {background:#fce6e3;color:#8f382e}
+.billing-stats {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.billing-stats .surface {padding:18px;display:flex;flex-direction:column;gap:5px}
+.billing-tabs {margin:20px 0 12px}
+.billing-back {justify-self:start}
+.billing-detail {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:10px;overflow-wrap:anywhere}
+.billing-detail dt {color:var(--muted)}
+.billing-detail dd {margin:0;font-weight:600}
+#billing-invoice[hidden],#billing-plan-field[hidden],#billing-meter[hidden] {display:none}
+@media(max-width:720px){.billing-summary {grid-template-columns:1fr;gap:14px;padding:18px}.billing-count {text-align:left;align-items:flex-start}.billing-stats {grid-template-columns:1fr}.billing-toolbar {width:100%;justify-content:space-between}}
+@media(min-width:621px) and (max-width:1250px){.topbar-inner {flex-wrap:wrap;padding-top:8px}.topbar .brand {margin-right:auto}.account {order:1}.nav {order:2;flex:1 0 100%;min-height:43px;overflow:auto}}

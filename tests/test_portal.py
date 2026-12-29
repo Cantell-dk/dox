@@ -362,6 +362,120 @@ class PortalTest(unittest.TestCase):
         return self.fetch(browser, "/api/login",
                           {"email": "admin@example.com", "password": self.admin_password})
 
+    def test_billing_access_and_idempotent_usage(self):
+        admin, member = self.browser(), self.browser()
+        self.assertEqual(self.login_admin(admin)[0], 200)
+        account = {"email":"billing-member@example.com","name":"Billing medlem","password":secrets.token_urlsafe(24)}
+        self.assertEqual(self.fetch(member,"/api/register",account)[0],201)
+        self.assertEqual(self.fetch(member,"/api/login",account)[0],200)
+        def get(browser,path):
+            status, body, _ = self.fetch(browser,path)
+            self.assertEqual(status,200,body)
+            return json.loads(body)
+        def post(browser,path,data,status=200):
+            result, body, _ = self.fetch(browser,path,data)
+            self.assertEqual(result,status,body)
+            return json.loads(body)
+        user = get(member,"/api/session")["user"]
+        target = {"scope":"user","subject":user["id"]}
+        status = lambda: get(member,"/api/billing/status")
+        self.assertEqual(status()["mode"],"pilot")
+        self.assertEqual(self.fetch(member,"/api/admin/billing")[0],403)
+        self.assertEqual(self.fetch(member,"/api/admin/billing",{"action":"grant",**target})[0],403)
+        self.assertEqual(self.fetch(self.browser(),"/api/billing")[0],401)
+        self.assertEqual(self.fetch(member,"/abonnement")[0],200)
+        self.assertEqual(self.fetch(member,"/assets/billing.js")[0],200)
+        def doc():
+            return {"id":secrets.token_hex(16),"name":"Test.pdf","mode":"adr",
+                    "snapshot":json.dumps({"sender":"Test"}),"pdf":base64.b64encode(b"%PDF-1.4\n%%EOF\n").decode()}
+        old = doc()
+        post(member,"/api/documents",old)
+        self.assertEqual(status()["totalUsed"],1)
+        post(admin,"/api/admin/billing",{"action":"savePlan","name":"Testpakke","kind":"subscription","allowance":1,"price_ore":1000,"enabled":False})
+        plan = next(p for p in get(admin,"/api/admin/billing")["plans"] if p["name"]=="Testpakke")
+        self.assertNotIn(plan["id"],[p["id"] for p in get(member,"/api/billing")["plans"]])
+        post(admin,"/api/admin/billing",{"action":"configure",**target,"mode":"monthly","planId":plan["id"]})
+        self.assertEqual(status()["remaining"],1)
+        post(member,"/api/documents",{**old,"snapshot":'{"sender":"Revideret"}'})
+        self.assertEqual(status()["remaining"],1)
+        post(member,"/api/documents/generations",{"id":secrets.token_hex(16)})
+        self.assertEqual(status()["remaining"],1)
+        new, blocked = doc(), doc()
+        for d in (new,new):
+            post(member,"/api/documents",d)
+        self.assertEqual(status()["remaining"],0)
+        post(member,"/api/documents",blocked,402)
+        self.assertEqual(self.fetch(member,f"/api/documents/{blocked['id']}/pdf")[0],404)
+        self.assertEqual(self.fetch(member,f"/api/documents/{old['id']}/pdf")[0],200)
+        post(member,"/api/documents/delete",{"id":new["id"]})
+        self.assertEqual(status()["remaining"],0)
+        post(member,"/api/documents",new)
+        self.assertEqual(status()["monthlyUsed"],1)
+        post(admin,"/api/admin/billing",{"action":"grant",**target,"quantity":1,"note":"Test"})
+        post(member,"/api/documents",blocked)
+        self.assertEqual(status()["creditBalance"],0)
+        order = {"action":"request","planId":"single","quantity":2,"requestId":secrets.token_hex(16),"paymentMethod":"invoice"}
+        post(member,"/api/billing",order,400)
+        order.update(company="Test ApS",invoiceEmail="invoice@example.com",cvr="12345678")
+        for _ in range(2): post(member,"/api/billing",order)
+        orders=get(member,"/api/billing")["orders"]
+        self.assertEqual(len(orders),1)
+        self.assertEqual(orders[0]["status"],"pending")
+        self.assertEqual(status()["creditBalance"],0)
+        approval={"action":"approve","id":order["requestId"]}
+        post(admin,"/api/admin/billing",approval)
+        post(admin,"/api/admin/billing",approval,400)
+        self.assertEqual(status()["creditBalance"],2)
+        self.assertEqual(get(member,"/api/billing")["orders"][0]["payment_state"],"unconfirmed")
+        self.assertEqual(status()["mode"],"monthly")
+
+    def test_billing_team_scope_and_renewal(self):
+        import billing
+        from datetime import datetime, timezone
+        from concurrent.futures import ThreadPoolExecutor
+        self.assertEqual(billing.billing_month(datetime(2026,12,31,23,0,tzinfo=timezone.utc).timestamp()),("2027-01","2027-02-01"))
+        admin, owner, other = self.browser(), self.browser(), self.browser()
+        self.assertEqual(self.login_admin(admin)[0],200)
+        for browser,name in [(owner,"billing-team-owner"),(other,"billing-team-member")]:
+            credentials={"email":name+"@example.com","name":name,"password":secrets.token_urlsafe(20)}
+            self.assertEqual(self.fetch(browser,"/api/register",credentials)[0],201)
+            self.assertEqual(self.fetch(browser,"/api/login",credentials)[0],200)
+        def get(browser,path):
+            status,body,_=self.fetch(browser,path)
+            self.assertEqual(status,200,body)
+            return json.loads(body)
+        def post(browser,path,data,status=200):
+            code,body,_=self.fetch(browser,path,data)
+            self.assertEqual(code,status,body)
+        uid=get(owner,"/api/session")["user"]["id"]
+        post(owner,"/api/team",{"action":"create","name":"Billing team"})
+        key=get(owner,"/api/team")["team"]["key"]
+        post(other,"/api/team",{"action":"join","key":key})
+        post(admin,"/api/admin/billing",{"action":"savePlan","name":"Teamkvote","kind":"subscription","allowance":1,"price_ore":1234,"enabled":False})
+        plan=next(p for p in get(admin,"/api/admin/billing")["plans"] if p["name"]=="Teamkvote")
+        post(admin,"/api/admin/billing",{"action":"configure","scope":"team","subject":uid,"mode":"monthly","planId":plan["id"]})
+        state=get(owner,"/api/billing/status")
+        self.assertEqual(state["remaining"],1)
+        self.assertFalse(get(other,"/api/billing/status")["canManage"])
+        post(other,"/api/billing",{"action":"request","planId":"single","quantity":1,"paymentMethod":"card","requestId":secrets.token_hex(16)},400)
+        def save(browser):
+            data={"id":secrets.token_hex(16),"name":"Team.pdf","mode":"adr","snapshot":"{}","pdf":base64.b64encode(b"%PDF-1.4\n%%EOF").decode()}
+            return self.fetch(browser,"/api/documents",data)[0]
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(save,[owner,other])),[200,402])
+        self.assertEqual(get(other,"/api/billing/status")["remaining"],0)
+        post(owner,"/api/team",{"action":"leave"})
+        successor=get(other,"/api/billing/status")
+        self.assertEqual(successor["id"],state["id"])
+        self.assertEqual(successor["remaining"],0)
+        self.assertEqual(get(owner,"/api/billing/status")["mode"],"pending")
+        self.assertEqual(save(owner),402)
+        # Calendar renewal preserves extra credits, but resets included quota.
+        with server.database() as db:
+            db.lock_for_write()
+            db.execute("UPDATE billing_usage SET period='2000-01' WHERE account_id=?",(state["id"],))
+        self.assertEqual(get(other,"/api/billing/status")["remaining"],1)
+
     def test_invalid_credentials_return_unauthorized_on_repeated_attempts(self):
         browser = self.browser()
         credentials = {"email": "invalid-login@example.com", "password": "invalid-password"}
