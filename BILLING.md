@@ -44,9 +44,20 @@ The following switches are deliberately separate:
   checkout.session.expired, invoice.paid, invoice.payment_failed,
   customer.subscription.deleted, charge.refunded, charge.dispute.created.
   Only signed, matching payment receipts grant quota; retries are idempotent.
-  Stripe subscriptions use their actual confirmed monthly payment period (not
-  an unchecked calendar reset). Configure the Billing Portal for cancellation
-  and payment method management. Refunds/disputes are held for reconciliation.
+  New card subscriptions are anchored to the first of the month (UTC), with
+  Stripe's prorated initial invoice and full document quota; invoice orders use
+  a whole-day pro rata first month, then normal monthly price. Renewal still
+  requires a confirmed receipt. The checkout shows both the first and recurring
+  amounts; card's initial quote is approximate until confirmation. Card
+  checkout is unavailable immediately before the anchor if the prorated charge
+  is below the provider minimum or a checkout session would expire after the
+  anchor. Customers can schedule cancellation directly in Dox, to the end of
+  the confirmed period. Only the account owner may do so, and only the matched
+  Stripe subscription ID is updated. The restricted API key requires Checkout
+  Sessions, Customer Portal and Subscriptions write; no refund or payout access.
+  The customer portal is used solely for changing payment details. Existing
+  paid periods and non-expiring extra credits remain available after scheduling
+  cancellation. Refunds/disputes are held for reconciliation.
 - Uniconta requires commercial mode, `CANTELL_UNICONTA_ENABLED=1`,
   `CANTELL_UNICONTA_USERNAME`, `CANTELL_UNICONTA_PASSWORD`,
   `CANTELL_UNICONTA_COMPANY`, `CANTELL_UNICONTA_ITEM_MAP` (JSON mapping the
