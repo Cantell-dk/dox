@@ -49,11 +49,16 @@ The following switches are deliberately separate:
   and payment method management. Refunds/disputes are held for reconciliation.
 - Uniconta requires commercial mode, `CANTELL_UNICONTA_ENABLED=1`,
   `CANTELL_UNICONTA_USERNAME`, `CANTELL_UNICONTA_PASSWORD`,
-  `CANTELL_UNICONTA_COMPANY`, `CANTELL_UNICONTA_ITEM`,
+  `CANTELL_UNICONTA_COMPANY`, `CANTELL_UNICONTA_ITEM_MAP` (JSON mapping the
+  stable Dox plan IDs to distinct Uniconta service item numbers),
+  `CANTELL_UNICONTA_ITEM_GROUP` (approved service item group),
   `CANTELL_UNICONTA_DEBTOR_GROUP`, `CANTELL_UNICONTA_PAYMENT_TERMS`.
+  The map must contain all four default plan IDs. An unmapped new plan fails
+  closed and does not create invoices. Keep the actual tenant's item mapping
+  in its deployment configuration, not the public source code.
   Initial invoice requests are reviewed by an administrator. The worker uses
   a unique order marker, verifies a Danish debtor and the configured service
-  item, creates an order and posts an invoice via Uniconta Web API. Entitlement
+  item for the specific plan and its group, creates an order and posts an invoice via Uniconta Web API. Entitlement
   begins only after the invoice is independently queried and confirmed. At
   calendar month rollover previously approved invoice subscriptions renew until
   cancelled. Ambiguous writes are reserved for manual review (never auto-retry).

@@ -17,11 +17,38 @@ import payments
 DK=ZoneInfo("Europe/Copenhagen")
 
 
+def item_map():
+    """Map persistent Dox plan IDs to distinct, explicitly configured ERP items."""
+    try:
+        mapping=json.loads(os.getenv("CANTELL_UNICONTA_ITEM_MAP",""))
+    except (TypeError,ValueError):
+        raise ValueError("Dox-varenumrene er ikke konfigureret.") from None
+    if (not isinstance(mapping,dict) or not mapping
+            or any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}",k)
+                   or not isinstance(v,str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,40}",v)
+                   for k,v in mapping.items())
+            or len(set(mapping.values()))!=len(mapping)):
+        raise ValueError("Dox-varenumrene er ugyldigt konfigureret.")
+    return mapping
+
+
+def item_for_plan(plan_id):
+    item=item_map().get(plan_id)
+    if not item:
+        raise ValueError("Pakken mangler et særskilt varenummer i Uniconta.")
+    return item
+
+
 def ready():
-    return (billing.commercial_enabled() and os.getenv("CANTELL_UNICONTA_ENABLED")=="1"
+    if not (billing.commercial_enabled() and os.getenv("CANTELL_UNICONTA_ENABLED")=="1"
             and all(os.getenv(k) for k in ("CANTELL_UNICONTA_USERNAME","CANTELL_UNICONTA_PASSWORD",
-                       "CANTELL_UNICONTA_COMPANY","CANTELL_UNICONTA_ITEM","CANTELL_UNICONTA_DEBTOR_GROUP",
-                       "CANTELL_UNICONTA_PAYMENT_TERMS")))
+                       "CANTELL_UNICONTA_COMPANY","CANTELL_UNICONTA_ITEM_GROUP","CANTELL_UNICONTA_DEBTOR_GROUP",
+                       "CANTELL_UNICONTA_PAYMENT_TERMS"))):
+        return False
+    try:
+        return all(plan[0] in item_map() for plan in billing.DEFAULT_PLANS)
+    except ValueError:
+        return False
 
 
 def http(path,token=None,data=None):
@@ -63,6 +90,7 @@ def queue(db,order_id):
     if not order or order["payment_method"]!="invoice" or order["status"]!="pending":
         raise ValueError("Anmodningen afventer ikke fakturering.")
     if not ready(): raise ValueError("Uniconta er endnu ikke tilsluttet.")
+    item_for_plan(order["plan_id"])
     if order["ean"]:
         raise ValueError("EAN-fakturering kræver særskilt kontrol i Uniconta.")
     if not re.fullmatch(r"[0-9]{8}",order["cvr"]) or not db.execute("SELECT 1 FROM billing_invoice_details WHERE order_id=?",(order_id,)).fetchone():
@@ -119,9 +147,11 @@ def ensure_debtor(api,order,details):
 
 
 def invoice(api,order,details,job):
-    item=os.environ["CANTELL_UNICONTA_ITEM"]
+    item=item_for_plan(order["plan_id"])
     items=[x for x in api.query("InvItemClient",Item=item) if str(x.get("Item"))==item]
-    if len(items)!=1 or items[0].get("Blocked") is not False or items[0].get("ItemType")!="Service":
+    if (len(items)!=1 or items[0].get("Blocked") is not False
+            or items[0].get("ItemType")!="Service"
+            or items[0].get("Group")!=os.environ["CANTELL_UNICONTA_ITEM_GROUP"]):
         raise ValueError("Dox-varenummeret kunne ikke bekræftes.")
     debtor=ensure_debtor(api,order,details)
     ref="DOX-"+job["id"]
