@@ -385,13 +385,19 @@ def request_order(db, user, data):
         raise ValueError("Angiv en gyldig faktura-e-mail.")
     if method == "invoice" and (not details[0] or not details[3]):
         raise ValueError("Angiv virksomhed og faktura-e-mail.")
+    if commercial_enabled() and method == "card" and (not details[0] or not details[3]):
+        raise ValueError("Angiv navn eller virksomhed samt faktura-e-mail.")
     if plan["allowance"] * quantity > 1_000_000:
         raise ValueError("Den ønskede dokumentmængde er for stor.")
     account = account_for(db, *target[:2], create=True)
-    existing = db.execute("SELECT account_id FROM billing_orders WHERE id=?", (order_id,)).fetchone()
+    existing = db.execute("SELECT * FROM billing_orders WHERE id=?", (order_id,)).fetchone()
     if existing:
         if existing["account_id"] != account["id"]:
             raise ValueError("Ugyldig anmodning.")
+        if (existing["plan_id"] != plan["id"] or existing["quantity"] != quantity
+                or existing["payment_method"] != method
+                or tuple(existing[k] for k in ("company","cvr","ean","invoice_email","reference")) != tuple(details)):
+            raise ValueError("Bestillingen er allerede registreret med andre oplysninger. Gå tilbage til dine bestillinger.")
         return
     db.execute("INSERT INTO billing_orders(id,account_id,plan_id,plan_name,kind,allowance,price_ore,quantity,payment_method,"
                "company,cvr,ean,invoice_email,reference,status,created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

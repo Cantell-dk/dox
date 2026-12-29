@@ -85,6 +85,69 @@ class PortalTest(unittest.TestCase):
                 browser.close()
 
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_checkout_responsive_and_accounting_details(self):
+        from playwright.sync_api import sync_playwright, expect
+        plans=[{"id":"basis","name":"Basis","kind":"subscription","allowance":10,"price_ore":19900},
+               {"id":"single","name":"Enkeltkøb","kind":"credit","allowance":1,"price_ore":4900}]
+        model={"account":{"scope":"user","name":"Test","mode":"pending","canManage":True,"exempt":False,"totalUsed":0,"creditBalance":0},
+               "plans":plans,"orders":[],"cardConnected":True,"invoiceConnected":True}
+        with sync_playwright() as pw:
+            for engine in os.environ.get("CANTELL_LOGIN_ENGINES","chromium").split(","):
+                opts={"executable_path":os.environ["CANTELL_CHROMIUM_PATH"]} if engine=="chromium" and os.environ.get("CANTELL_CHROMIUM_PATH") else {}
+                browser=getattr(pw,engine).launch(**opts)
+                for width in (320,375,430,768,1366):
+                    with self.subTest(engine=engine,width=width):
+                        page=browser.new_page(base_url=self.origin,viewport={"width":width,"height":812},has_touch=width<500,is_mobile=width<500)
+                        requests=[]
+                        page.route("**/api/session",lambda route:route.fulfill(json={"user":{"role":"user","email":"buyer@example.com","name":"Test Test"}}))
+                        def fake_billing(route):
+                            if route.request.method=="GET":return route.fulfill(json=model)
+                            data=route.request.post_data_json; requests.append(data)
+                            if data["action"]=="checkout":return route.fulfill(json={"checkoutUrl":self.origin+"/fake-payment"})
+                            return route.fulfill(json={**model,"orders":[{"id":data["requestId"],"status":"approved","payment_method":data["paymentMethod"],"kind":"subscription","plan_name":"Basis","quantity":1,"allowance":10,"price_ore":19900,"created":1735000000}]})
+                        page.route("**/api/billing",fake_billing)
+                        page.route("**/fake-payment",lambda route:route.fulfill(body="Test betalingsside",status=200))
+                        page.goto("/abonnement")
+                        page.locator('[data-billing-plan="basis"]').click()
+                        dialog=page.locator("#modal")
+                        expect(dialog).to_be_visible()
+                        def fits():
+                            return dialog.evaluate("""d => {const r=d.getBoundingClientRect();return d.scrollWidth<=d.clientWidth+1 && r.left>=0 && r.right<=innerWidth+1 && [...d.querySelectorAll('input:not([type=hidden]),button')].filter(e=>e.getClientRects().length).every(e=>{let b=e.getBoundingClientRect();return b.left>=r.left-1&&b.right<=r.right+1})}""")
+                        self.assertTrue(fits())
+                        expect(dialog.locator('#checkout-total')).to_contain_text("248,75")
+                        expect(dialog.locator('input[name=address]')).to_be_visible()
+                        expect(dialog.locator('input[name=invoiceEmail]')).to_have_value("buyer@example.com")
+                        dialog.locator('input[value=invoice]').check()
+                        expect(dialog.locator('input[name=cvr]')).to_have_attribute("required","")
+                        expect(dialog.get_by_role("button",name="Bestil med faktura")).to_be_visible()
+                        self.assertTrue(fits())
+                        dialog.locator('input[value=card]').check()
+                        expect(dialog.locator('input[name=cvr]')).not_to_have_attribute("required","")
+                        self.assertTrue(fits())
+                        # Complete both flows in the mock, with real browser
+                        # validation and Dox's own request serialization.
+                        if width in (375,1366):
+                            if width==1366:dialog.locator('input[value=invoice]').check()
+                            for key,value in {"company":"Test ApS","cvr":"12345678","address":"Fakturavej 2","postcode":"1234","city":"Fakturaby","reference":"PO-1"}.items():
+                                dialog.locator(f'input[name={key}]').fill(value)
+                            dialog.locator('input[name=acceptOrder]').check()
+                            dialog.locator('button[type=submit]').click()
+                            if width==375:page.wait_for_url("**/fake-payment")
+                            else:expect(dialog).not_to_be_visible()
+                            self.assertEqual(requests[0]["paymentMethod"],"card" if width==375 else "invoice")
+                            self.assertTrue(requests[0]["acceptOrder"])
+                            self.assertEqual((requests[0]["address"],requests[0]["postcode"],requests[0]["city"],requests[0]["country"]),("Fakturavej 2","1234","Fakturaby","DK"))
+                            self.assertEqual(len(requests),2 if width==375 else 1)
+                        else:
+                            dialog.get_by_role("button",name="Luk vindue").click()
+                            page.locator('[data-billing-plan="single"]').click()
+                            dialog.locator('input[name=quantity]').fill("3")
+                            expect(dialog.locator('#checkout-total')).to_contain_text("183,75")
+                            self.assertTrue(fits())
+                        page.close()
+                browser.close()
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
     def test_liquid_conversion_and_imdg_flashpoint(self):
         from playwright.sync_api import sync_playwright, expect
         with sync_playwright() as pw:

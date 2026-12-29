@@ -221,6 +221,49 @@ class PaymentsTest(unittest.TestCase):
             sale.assert_called_once()
             self.assertEqual(handler.json.call_args.args[1]["account"]["remaining"],10)
 
+    def test_card_checkout_persists_billing_info_and_uses_it_for_sales_order(self):
+        @contextmanager
+        def database():
+            with self.db.connection:
+                yield self.db
+        handler=object.__new__(server.Handler)
+        handler.user=Mock(return_value=self.user(2))
+        handler.server=Mock(origin="https://example.com")
+        handler.json=Mock()
+        req={"action":"request","planId":"single","quantity":2,"paymentMethod":"card",
+             "requestId":secrets.token_hex(16),"acceptOrder":True,"company":"Test ApS",
+             "cvr":"12345678","invoiceEmail":"billing@example.com","address":"Fakturavej 2",
+             "postcode":"1234","city":"Fakturaby","country":"DK","reference":"PO-1"}
+        with patch.dict(os.environ,{"CANTELL_COMMERCIAL_ENABLED":"1","CANTELL_STRIPE_MODE":"test","CANTELL_STRIPE_TAX_RATE_ID":"txr_test"}),patch.object(server,"database",database),patch.object(uniconta_integration,"ready",return_value=True),patch.object(payments,"stripe_ready",return_value=True),patch.object(payments,"stripe_api",return_value={"id":"cs_test_123","url":"https://checkout.stripe.com/test"}) as stripe:
+            for invalid in ({**req,"address":""},{**req,"company":""},{**req,"invoiceEmail":""},{**req,"country":"SE"},{**req,"postcode":"123"}):
+                with self.assertRaises(ValueError):
+                    handler.post("/api/billing",invalid)
+            self.assertEqual(self.db.execute("SELECT COUNT(*) AS n FROM billing_orders").fetchone()["n"],0)
+            handler.post("/api/billing",req)
+            handler.post("/api/billing",req)
+            with self.assertRaisesRegex(ValueError,"anden fakturaadresse"):
+                handler.post("/api/billing",{**req,"address":"Anden vej"})
+            with self.assertRaisesRegex(ValueError,"andre oplysninger"):
+                handler.post("/api/billing",{**req,"quantity":3})
+            saved=self.db.execute("SELECT * FROM billing_invoice_details WHERE order_id=?",(req["requestId"],)).fetchone()
+            self.assertEqual((saved["address"],saved["postcode"],saved["city"]),("Fakturavej 2","1234","Fakturaby"))
+            self.assertEqual(self.db.execute("SELECT COUNT(*) AS n FROM billing_orders").fetchone()["n"],1)
+            self.assertEqual(self.db.execute("SELECT COUNT(*) AS n FROM billing_sales_order_jobs").fetchone()["n"],0)
+            handler.post("/api/billing",{"action":"checkout","id":req["requestId"]})
+            self.assertEqual(stripe.call_args.args[1]["customer_email"],"billing@example.com")
+            self.assertEqual(stripe.call_args.args[1]["billing_address_collection"],"required")
+            order=payments.order_by_id(self.db,req["requestId"])
+            event={"id":"evt_card_checkout_test","livemode":False,"type":"checkout.session.completed","data":{"object":{
+                "id":"cs_test_123","metadata":{"dox_order":order["id"]},"client_reference_id":order["id"],
+                "currency":"dkk","amount_subtotal":9800,"amount_total":12250,"total_details":{"amount_tax":2450},
+                "mode":"payment","payment_status":"paid","payment_intent":"pi_test_checkout",
+                "customer_details":{"name":"Cardholder","email":"holder@example.com","address":{"country":"DK","line1":"Kortvej 3","postal_code":"4321","city":"Kortby"}}}}}
+            payments.apply_stripe_event(self.db,event)
+            job=self.db.execute("SELECT * FROM billing_sales_order_jobs").fetchone()
+            self.assertEqual((job["state"],job["name"],job["email"],job["address"],job["postcode"],job["city"]),
+                             ("queued","Test ApS","billing@example.com","Fakturavej 2","1234","Fakturaby"))
+            self.assertEqual(billing.current(self.db,self.user(2))["creditBalance"],2)
+
     def test_material_document_identity(self):
         before=json.dumps({"sender":"A","recipient":"B","rows":[{"id":"1090-1","amount":"50"}],"issuerName":"X"})
         after=json.dumps({"issuerName":"Y","rows":[{"amount":"50","id":"1090-1"}],"recipient":"B","sender":"A"})

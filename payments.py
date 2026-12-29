@@ -146,7 +146,7 @@ def checkout_start(db, user, order_id, origin):
     # Reserve durably before calling provider. Stripe's idempotency key protects
     # a retry if the request reached Stripe but the response was lost.
     db.commit()
-    session = stripe_api("checkout/sessions", checkout_fields(order,user["email"],origin), "dox-"+order_id)
+    session = stripe_api("checkout/sessions", checkout_fields(order,order["invoice_email"] or user["email"],origin), "dox-"+order_id)
     session_id, url = session.get("id",""), session.get("url","")
     parsed = urlsplit(url)
     if not PROVIDER_ID.fullmatch(session_id) or not session_id.startswith("cs_") or parsed.scheme != "https" or parsed.hostname != "checkout.stripe.com":
@@ -220,10 +220,18 @@ def queue_stripe_sale(db, order, receipt, period, name, email, address):
     details leave an explicit review job, not a lost paid sale."""
     address=address or {}
     name=str(order["company"] or name or "").strip()[:150]
-    email=str(email or order["invoice_email"] or "").strip()[:250]
-    street=" ".join(str(address.get(k) or "").strip() for k in ("line1","line2")).strip()[:150]
-    postcode=str(address.get("postal_code") or "").strip()
-    city=str(address.get("city") or "").strip()[:100]
+    # The customer's confirmed Dox billing address is independent from the
+    # cardholder's Stripe address. Earlier orders did not capture it; preserve
+    # the signed Stripe fallback for those already in progress.
+    saved=db.execute("SELECT * FROM billing_invoice_details WHERE order_id=?",(order["id"],)).fetchone()
+    if saved:
+        email=str(order["invoice_email"] or "").strip()[:250]
+        street,postcode,city=(saved[k] for k in ("address","postcode","city"))
+    else:
+        email=str(email or order["invoice_email"] or "").strip()[:250]
+        street=" ".join(str(address.get(k) or "").strip() for k in ("line1","line2")).strip()[:150]
+        postcode=str(address.get("postal_code") or "").strip()
+        city=str(address.get("city") or "").strip()[:100]
     valid=bool(name and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email) and street
                and re.fullmatch(r"[0-9]{4}",postcode) and city and address.get("country")=="DK")
     db.execute("INSERT INTO billing_sales_order_jobs(id,order_id,source,receipt,period,state,created,name,email,address,postcode,city,detail) "
