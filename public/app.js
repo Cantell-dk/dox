@@ -136,7 +136,7 @@ const registrationProfiles = {
   "/admin": {profile:"admin", title:"Opret administrator", domain:"cantell.dk"}
 };
 
-function showRegistration() {
+async function showRegistration() {
   const confirm = location.pathname === "/opret/bekraeft";
   const token = location.hash.slice(1);
   if (confirm && !/^[A-Za-z0-9_-]{43}$/.test(token)) {
@@ -144,6 +144,11 @@ function showRegistration() {
     return;
   }
   const {profile, title, domain} = registrationProfiles[location.pathname] || {};
+  let verifyEmail=false;
+  if(!confirm && !domain) {
+    try {verifyEmail=(await api("/api/registration-policy")).verifyEmail===true;}
+    catch(e){accessPage("Opret bruger",'<p>Brugeroprettelse er midlertidigt utilgængelig. Prøv igen.</p><a href="/">Log ind</a>');return;}
+  }
   accessPage(confirm ? "Færdiggør brugeroprettelsen" : title, `
     ${domain ? `<p class="muted">Vi sender et bekræftelseslink til din arbejdsmail på @${domain}.</p>` : ""}
     <form class="stack" id="register">
@@ -161,7 +166,7 @@ function showRegistration() {
   const email = form.elements.email;
   function paint() {
     const emailDomain = email?.value.trim().toLowerCase().split("@")[1];
-    const verify = !confirm && (domain || Object.values(registrationProfiles).some(p => p.domain && p.domain === emailDomain));
+    const verify = !confirm && (verifyEmail || domain || Object.values(registrationProfiles).some(p => p.domain && p.domain === emailDomain));
     details.disabled = details.hidden = Boolean(verify);
     submit.textContent = verify ? "Send bekræftelseslink" : "Opret bruger";
   }
