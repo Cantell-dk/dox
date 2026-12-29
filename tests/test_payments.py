@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import secrets
+from contextlib import contextmanager
 
 import billing
 import payments
@@ -69,8 +70,10 @@ class PaymentsTest(unittest.TestCase):
         self.db.execute("INSERT INTO billing_checkouts(order_id,session_id,created) VALUES (?,?,?)",(order["id"],"cs_test_abc",stamp))
         event={"id":"evt_test_1","livemode":False,"type":"checkout.session.completed","data":{"object":{
             "id":"cs_test_abc","metadata":{"dox_order":order["id"]},"client_reference_id":order["id"],
-            "currency":"dkk","amount_subtotal":order["price_ore"],"mode":"payment","payment_status":"paid",
-            "payment_intent":"pi_test_abc","customer_details":{"address":{"country":"DK"}}}}}
+            "currency":"dkk","amount_subtotal":order["price_ore"],"amount_total":payments.expected_gross(order),
+            "total_details":{"amount_tax":payments.expected_gross(order)-order["price_ore"]},"mode":"payment","payment_status":"paid",
+            "payment_intent":"pi_test_abc","customer_details":{"name":"Test","email":"test@example.com",
+                "address":{"country":"DK","line1":"Testvej 1","postal_code":"1234","city":"Testby"}}}}}
         raw=json.dumps(event).encode()
         sig=hmac.new(secret.encode(),str(stamp).encode()+b"."+raw,hashlib.sha256).hexdigest()
         with self.assertRaises(ValueError): payments.verified_event(raw+b" ",f"t={stamp},v1={sig}",secret)
@@ -82,6 +85,9 @@ class PaymentsTest(unittest.TestCase):
             payments.apply_stripe_event(self.db,event)
         self.assertEqual(billing.current(self.db,self.user(2))["creditBalance"],1)
         self.assertEqual(payments.order_by_id(self.db,order["id"])["payment_state"],"paid")
+        jobs=self.db.execute("SELECT * FROM billing_sales_order_jobs").fetchall()
+        self.assertEqual(len(jobs),1)
+        self.assertEqual((jobs[0]["source"],jobs[0]["receipt"],jobs[0]["state"]),("stripe","pi_test_abc","queued"))
 
     def test_stripe_subscription_renewal_requires_receipt(self):
         order=self.order("basis")
@@ -90,8 +96,11 @@ class PaymentsTest(unittest.TestCase):
         self.db.execute("INSERT INTO billing_checkouts(order_id,created) VALUES (?,?)",(order["id"],start))
         event={"id":"evt_sub_1","livemode":False,"type":"invoice.paid","data":{"object":{
             "id":"in_test_1","subscription":"sub_test_1","subscription_details":{"metadata":{"dox_order":order["id"]}},
-            "paid":True,"status":"paid","currency":"dkk","amount_paid":order["price_ore"],
-            "customer_address":{"country":"DK"},"lines":{"data":[{"amount":order["price_ore"],"period":{"start":start,"end":end}}]}}}}
+            "paid":True,"status":"paid","currency":"dkk","amount_paid":payments.expected_gross(order),
+            "subtotal":order["price_ore"],"total":payments.expected_gross(order),
+            "customer_name":"Test","customer_email":"test@example.com",
+            "customer_address":{"country":"DK","line1":"Testvej 1","postal_code":"1234","city":"Testby"},
+            "lines":{"data":[{"amount":order["price_ore"],"period":{"start":start,"end":end}}]}}}}
         with patch.dict(os.environ,{"CANTELL_STRIPE_MODE":"test","CANTELL_COMMERCIAL_ENABLED":"1"}):
             self.assertEqual(billing.current(self.db,self.user(2))["mode"],"pending")
             payments.apply_stripe_event(self.db,event)
@@ -105,8 +114,9 @@ class PaymentsTest(unittest.TestCase):
                 event["data"]["object"]["lines"]["data"][0]["period"]={"start":end,"end":end+30*86400}
                 payments.apply_stripe_event(self.db,event)
                 self.assertEqual(billing.current(self.db,self.user(2))["remaining"],10)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) AS n FROM billing_sales_order_jobs WHERE source='stripe'").fetchone()["n"],2)
 
-    def test_invoicing_entitlement_requires_verified_receipt(self):
+    def test_invoice_access_activates_on_confirmed_sales_order(self):
         order=self.order("basis","invoice")
         period=billing.billing_month()[0]
         self.db.execute("INSERT INTO billing_invoice_details VALUES (?,?,?,?)",(order["id"],"Testvej 1","1234","Testby"))
@@ -115,12 +125,20 @@ class PaymentsTest(unittest.TestCase):
                 billing.resolve_order(self.db,{"action":"approve","id":order["id"]})
             uniconta_integration.queue(self.db,order["id"])
             uniconta_integration.queue(self.db,order["id"])
-            self.assertEqual(self.db.execute("SELECT COUNT(*) AS n FROM billing_invoice_jobs").fetchone()["n"],1)
+            self.assertEqual(self.db.execute("SELECT COUNT(*) AS n FROM billing_sales_order_jobs").fetchone()["n"],1)
             self.assertEqual(billing.current(self.db,self.user(2))["mode"],"pending")
-            start,end=uniconta_integration.monthly_bounds(period)
-            payments.activate(self.db,order,"uniconta","test-invoice-1",start,end)
+            self.db.commit()
+            @contextmanager
+            def database():
+                with self.db.connection:
+                    yield self.db
+            with patch.object(uniconta_integration,"API",return_value=Mock()),patch.object(uniconta_integration,"sales_order",return_value=("TEST-CUSTOMER","987")) as sale:
+                self.assertTrue(uniconta_integration.process_one(database,order["id"]))
+                self.assertFalse(uniconta_integration.process_one(database,order["id"]))
+                sale.assert_called_once()
             self.assertEqual(billing.current(self.db,self.user(2))["remaining"],10)
-            self.assertEqual(payments.order_by_id(self.db,order["id"])["payment_state"],"invoiced")
+            self.assertEqual(payments.order_by_id(self.db,order["id"])["payment_state"],"ordered")
+            self.assertEqual(self.db.execute("SELECT sales_order_number FROM billing_sales_order_jobs").fetchone()["sales_order_number"],"987")
 
     def test_uniconta_distinct_item_for_every_plan(self):
         mapping={plan[0]:"TEST-"+str(i) for i,plan in enumerate(billing.DEFAULT_PLANS)}
@@ -131,23 +149,77 @@ class PaymentsTest(unittest.TestCase):
                 api.query.return_value=[{"Item":item,"Blocked":False,"ItemType":"Service","Group":"TEST-GROUP"}]
                 with patch.object(uniconta_integration,"ensure_debtor",side_effect=ValueError("test stop")):
                     with self.assertRaisesRegex(ValueError,"test stop"):
-                        uniconta_integration.invoice(api,{"plan_id":plan_id},{},{})
+                        uniconta_integration.sales_order(api,{"plan_id":plan_id},{},{})
                 api.query.assert_called_once_with("InvItemClient",Item=item)
                 api.post.assert_not_called()
             api=Mock()
             with self.assertRaises(ValueError):
-                uniconta_integration.invoice(api,{"plan_id":"unmapped"},{},{})
+                uniconta_integration.sales_order(api,{"plan_id":"unmapped"},{},{})
             api.query.assert_not_called()
             api.post.assert_not_called()
             api=Mock()
             api.query.return_value=[{"Item":mapping["basis"],"Blocked":False,"ItemType":"Service","Group":"WRONG"}]
             with self.assertRaises(ValueError):
-                uniconta_integration.invoice(api,{"plan_id":"basis"},{},{})
+                uniconta_integration.sales_order(api,{"plan_id":"basis"},{},{})
             api.post.assert_not_called()
         for invalid in ("", "[]", '{"basis":123}', '{"basis":"A","erhverv":"A"}'):
             with patch.dict(os.environ,{"CANTELL_UNICONTA_ITEM_MAP":invalid}):
                 with self.assertRaises(ValueError):
                     uniconta_integration.item_for_plan("basis")
+
+    def test_uniconta_sales_only_and_paid_marking(self):
+        order=dict(self.order())
+        job={"id":"a"*32,"source":"stripe","receipt":"pi_paid_123","period":"single"}
+        api=Mock()
+        ref="DOX-ST-"+job["id"]
+        details={"name":"Test","email":"test@example.com","address":"Testvej 1","postcode":"1234","city":"Testby"}
+        api.query.side_effect=[[{"Item":"TEST-SINGLE","Blocked":False,"ItemType":"Service","Group":"TEST"}],
+                               [],[{"Remark":ref,"Account":"D1","OrderNumber":456}],
+                               [{"Item":"TEST-SINGLE","Qty":1,"Price":49,"Discount":0,"DiscountPct":0,
+                                 "Text":"BETALT VIA STRIPE pi_paid_123"}]]
+        with patch.dict(os.environ,{"CANTELL_UNICONTA_ITEM_MAP":'{"single":"TEST-SINGLE"}',"CANTELL_UNICONTA_ITEM_GROUP":"TEST"}),patch.object(uniconta_integration,"ensure_debtor",return_value="D1"):
+            self.assertEqual(uniconta_integration.sales_order(api,order,details,job),("D1","456"))
+        path,body=api.post.call_args.args
+        self.assertEqual(path,"Crud/InsertMasterAndDetails/DebtorOrderClient/DebtorOrderLineClient")
+        self.assertEqual(api.post.call_count,1)
+        self.assertIn("BETALT VIA STRIPE",body["Details"][0]["Text"])
+        self.assertIn(job["receipt"],body["Details"][0]["Text"])
+        # A future caller cannot accidentally reintroduce automatic posting.
+        with patch.object(uniconta_integration,"http") as http:
+            instance=object.__new__(uniconta_integration.API)
+            with self.assertRaises(ValueError): instance.post("Invoice/GenerateDebtorInvoice",{})
+            http.assert_not_called()
+
+    def test_launch_grandfathers_every_prelaunch_account_once(self):
+        with patch.dict(os.environ,{"CANTELL_COMMERCIAL_ENABLED":"1","CANTELL_GRANDFATHER_ON_LAUNCH":"1"}):
+            billing.init(self.db)
+            self.assertEqual(billing.free_profile(self.db,2),"existing")
+            self.db.execute("INSERT INTO users VALUES (7,'Efter lancering','later@example.com','user')")
+            billing.init(self.db)
+            self.assertIsNone(billing.free_profile(self.db,7))
+
+    def test_customer_invoice_request_returns_active_access_without_admin(self):
+        @contextmanager
+        def database():
+            with self.db.connection:
+                yield self.db
+        handler=object.__new__(server.Handler)
+        handler.user=Mock(return_value=self.user(2))
+        handler.server=Mock(origin="https://example.com")
+        handler.json=Mock()
+        request={"action":"request","planId":"basis","quantity":1,"paymentMethod":"invoice",
+                 "requestId":secrets.token_hex(16),"acceptOrder":True,"company":"Test ApS",
+                 "cvr":"12345678","invoiceEmail":"test@example.com","address":"Testvej 1",
+                 "postcode":"1234","city":"Testby"}
+        with patch.dict(os.environ,{"CANTELL_COMMERCIAL_ENABLED":"1","CANTELL_UNICONTA_ITEM_MAP":'{"basis":"TEST-BASIS"}'}),patch.object(server,"database",database),patch.object(uniconta_integration,"ready",return_value=True),patch.object(uniconta_integration,"API",return_value=Mock()),patch.object(uniconta_integration,"sales_order",return_value=("TEST-CUSTOMER","987")) as sale:
+            handler.post("/api/billing",request)
+            code,body=handler.json.call_args.args
+            self.assertEqual(code,200)
+            self.assertEqual(body["account"]["remaining"],10)
+            self.assertEqual(body["orders"][0]["payment_state"],"ordered")
+            handler.post("/api/billing",request)
+            sale.assert_called_once()
+            self.assertEqual(handler.json.call_args.args[1]["account"]["remaining"],10)
 
     def test_material_document_identity(self):
         before=json.dumps({"sender":"A","recipient":"B","rows":[{"id":"1090-1","amount":"50"}],"issuerName":"X"})
