@@ -52,8 +52,8 @@ async function billingCustomer() {
       ${a.canManage&&model.orders.some(o=>o.kind==="subscription"&&o.status==="approved"&&o.provider&&o.payment_state!=="cancelled")?'<button type="button" class="button secondary" id="manage-subscription">Administrer eller opsig abonnement</button>':""}
       ${a.canManage?"":'<p class="muted">Teamets ejer administrerer den fælles dokumentkvote og kan anmode om køb.</p>'}
       <div class="billing-plans">${model.plans.map(p=>`<article class="surface billing-plan${a.planId===p.id?" current":""}"><h3>${clean(p.name)}</h3><div class="billing-price">${billingMoney(p.price_ore)}<small>${p.kind==="subscription"?"/ måned":"/ køb"}</small></div><p>${p.allowance} ${p.allowance===1?"dokument":"dokumenter"}${p.kind==="subscription"?" pr. måned":""}</p>
-       ${a.canManage&&(!a.exempt||a.scope==="team")?`<button type="button" class="button ${a.planId===p.id?"secondary":""}" data-billing-plan="${clean(p.id)}">${a.planId===p.id?"Anmod om igen":"Anmod om "+(p.kind==="subscription"?"abonnement":"køb")}</button>`:""}</article>`).join("")}</div>
-       ${a.canManage?`<header class="billing-section-heading"><h2>Mine anmodninger</h2></header><section class="surface">${billingOrderTable(model.orders,false,model.cardConnected)}</section>`:""}`;
+       ${a.canManage&&(!a.exempt||a.scope==="team")?`<button type="button" class="button ${a.planId===p.id?"secondary":""}" data-billing-plan="${clean(p.id)}">${a.planId===p.id?"Vælg igen":(model.cardConnected||model.invoiceConnected?(p.kind==="subscription"?"Vælg abonnement":"Køb dokumenter"):"Send anmodning")}</button>`:""}</article>`).join("")}</div>
+       ${a.canManage?`<header class="billing-section-heading"><h2>${model.cardConnected||model.invoiceConnected?"Mine bestillinger":"Mine anmodninger"}</h2></header><section class="surface">${billingOrderTable(model.orders,false,model.cardConnected)}</section>`:""}`;
     const manage=body.querySelector("#manage-subscription");
     if(manage)manage.onclick=async()=>{
       if(a.paymentMethod==="invoice"&&!confirm("Vil du stoppe kommende fakturafornyelser? Du beholder den nuværende periode."))return;
@@ -76,43 +76,83 @@ async function billingCustomer() {
   }
   await render();
 }
+// A checkout uses the same durable order ID for retries. Card data belongs
+// exclusively to Stripe; Dox collects the accounting address for both methods.
+const checkoutIcons = {
+  card:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><path d="M3 9h18M6 15h4m3 0h3"/></svg>',
+  invoice:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l2 1.5L9 3l3 1.5L15 3l2 1.5L19 3v18l-2-1.5L15 21l-3-1.5L9 21l-2-1.5L5 21zM9 9h6m-6 4h6m-6 4h3"/></svg>',
+  lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>'
+};
 function orderModal(p,a,render,cardConnected=false,invoiceConnected=false) {
-  const id=billingRequestId(), live=cardConnected||invoiceConnected;
-  openModal(p.name,`<form class="stack"><p class="muted">${live?"Kortbetaling sker hos Stripe. Ved fakturakøb opretter Dox straks en salgsordre i Uniconta; adgang aktiveres, når den er bekræftet.":"Anmodningen er ikke bindende. Cantell behandler den manuelt; ingen automatisk betaling."}</p>
-    ${p.kind==="credit"?'<label class="field">Antal pakker<input class="control" type="number" min="1" max="100" step="1" name="quantity" value="1" required></label>':""}
-    <p id="billing-order-total"></p>
-    <label class="field">Betalingsmetode<select class="control" name="paymentMethod">${cardConnected||!live?`<option value="card">Betalingskort${cardConnected?"":" (senere)"}</option>`:""}${invoiceConnected||!live?`<option value="invoice">Faktura${invoiceConnected?"":" (senere)"}</option>`:""}</select></label>
-    <div class="stack" id="billing-company">
-      <label class="field">Virksomhed<input class="control" maxlength="150" name="company" value="${a.scope==="team"?clean(a.name):""}"></label>
-      <label class="field">CVR<input class="control" inputmode="numeric" name="cvr" pattern="[0-9]{8}" maxlength="8"></label>
-    </div>
-    <div class="stack" id="billing-invoice" hidden>
-      ${invoiceConnected?'<label class="field">Fakturaadresse<input class="control" name="address" maxlength="150"></label><label class="field">Postnummer<input class="control" name="postcode" inputmode="numeric" pattern="[0-9]{4}" maxlength="4"></label><label class="field">By<input class="control" name="city" maxlength="100"></label><p class="muted">Kun danske fakturaadresser. Kontakt Cantell ved EAN-fakturering.</p>':'<label class="field">EAN (valgfrit)<input class="control" inputmode="numeric" name="ean" pattern="[0-9]{13}" maxlength="13"></label>'}
-      <label class="field">Faktura-e-mail<input class="control" type="email" name="invoiceEmail" maxlength="250" value="${clean(currentUser.email)}"></label>
-      <label class="field">Rekvisition (valgfrit)<input class="control" maxlength="150" name="reference"></label>
-    </div>${live?`<label class="check"><input type="checkbox" name="acceptOrder" required> Jeg bekræfter købet og er bemyndiget til at bestille. ${p.kind==="subscription"?"Abonnementet fornyes hver måned, indtil det opsiges.":""}</label>`:""}${billingError}<button type="submit" class="button">${live?"Bestil":"Send anmodning"}</button></form>`);
-  const form=modal.querySelector("form"), fields=form.querySelector("#billing-invoice"), company=form.querySelector("#billing-company");
+  const id=billingRequestId(), live=cardConnected||invoiceConnected, monthly=p.kind==="subscription";
+  const methods=[
+    ...(cardConnected||!live?[{id:"card",title:"Betalingskort",description:live?"Betal sikkert med Stripe":"Kortbetaling senere"}]:[]),
+    ...(invoiceConnected||!live?[{id:"invoice",title:"Faktura",description:live?"Bestil nu – betal efter faktura":"Fakturering senere"}]:[])
+  ];
+  openModal("Bestilling",`<form class="checkout-form">
+    <aside class="checkout-summary" aria-label="Ordreoversigt">
+      <h3>Din bestilling</h3>
+      <div class="checkout-product"><div class="checkout-product-icon" aria-hidden="true">${checkoutIcons.invoice}</div><div><strong>${clean(p.name)}</strong><span id="checkout-documents" class="muted"></span></div></div>
+      ${monthly?"":'<label class="field checkout-quantity">Antal dokumentpakker<input class="control" type="number" min="1" max="100" step="1" name="quantity" value="1" required></label>'}
+      <dl class="checkout-prices"><div><dt>Subtotal</dt><dd id="checkout-subtotal"></dd></div><div><dt>Moms (25 %)</dt><dd id="checkout-vat"></dd></div><div class="checkout-total"><dt>I alt inkl. moms</dt><dd id="checkout-total"></dd></div></dl>
+      ${monthly?'<p class="checkout-renewal">Pr. måned · fornyes indtil opsigelse</p>':''}
+    </aside>
+    <div class="checkout-main">
+      <fieldset class="checkout-methods"><legend>Betalingsmetode</legend><div class="checkout-method-grid">${methods.map((m,i)=>`<label class="checkout-method"><input type="radio" name="paymentMethod" value="${m.id}" ${i===0?"checked":""} required><span class="checkout-method-icon">${checkoutIcons[m.id]}</span><span class="checkout-method-copy"><strong>${m.title}</strong><small>${m.description}</small></span></label>`).join("")}</div></fieldset>
+      <div class="checkout-method-info" id="checkout-card-info" hidden><div class="checkout-card-brands" aria-label="Eksempler på betalingskort"><span>VISA</span><span>Mastercard</span><span>Visa/Dankort</span><span>Amex</span></div><p>Kortnummer, udløbsdato og CVC indtastes på Stripes betalingsside.</p></div>
+      <p class="checkout-method-info" id="checkout-invoice-info" hidden>Du får adgang, så snart din salgsordre er oprettet. Fakturaen sendes efterfølgende af Cantell.</p>
+      <p class="checkout-method-info" id="checkout-manual-info" ${live?"hidden":""}>Anmodningen er ikke bindende. Cantell behandler den manuelt.</p>
+      <section class="checkout-details" aria-labelledby="checkout-details-title"><h3 id="checkout-details-title">Fakturaoplysninger</h3>
+      <div class="checkout-fields">
+        <label class="field checkout-full"><span id="checkout-company-label">Navn / virksomhed</span><input class="control" name="company" maxlength="150" autocomplete="organization" value="${a.scope==="team"?clean(a.name):""}" required></label>
+        <label class="field"><span id="checkout-cvr-label">CVR (valgfrit)</span><input class="control" inputmode="numeric" name="cvr" pattern="[0-9]{8}" maxlength="8" placeholder="8 cifre"></label>
+        <label class="field">Faktura-e-mail<input class="control" type="email" name="invoiceEmail" maxlength="250" autocomplete="email" value="${clean(currentUser.email)}" required></label>
+        ${live?`<label class="field checkout-full">Adresse<input class="control" name="address" maxlength="150" autocomplete="street-address" required></label>
+        <label class="field">Postnummer<input class="control" name="postcode" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="postal-code" required></label>
+        <label class="field">By<input class="control" name="city" maxlength="100" autocomplete="address-level2" required></label>
+        <label class="field">Land<input class="control checkout-country" value="Danmark" readonly><input type="hidden" name="country" value="DK"></label>`:'<label class="field" id="checkout-ean">EAN (valgfrit)<input class="control" inputmode="numeric" name="ean" pattern="[0-9]{13}" maxlength="13"></label>'}
+        <label class="field">Rekvisition (valgfrit)<input class="control" name="reference" maxlength="150"></label>
+      </div>
+      <p class="checkout-help" id="checkout-invoice-help" hidden>Kontakt Cantell ved EAN-fakturering.</p>
+      </section>
+      ${live?`<label class="checkout-consent"><input type="checkbox" name="acceptOrder" required><span>Jeg bekræfter købet og er bemyndiget til at bestille.${monthly?" Abonnementet fornyes hver måned, indtil det opsiges.":""}</span></label>`:""}
+      ${billingError}<button type="submit" class="button checkout-pay">${live?"Bestil":"Send anmodning"}</button>
+      <p class="checkout-security" id="checkout-security" hidden>${checkoutIcons.lock}<span>Sikker betaling via Stripe · Dox gemmer ikke dine kortoplysninger</span></p>
+    </div></form>`,false,true);
+  const form=modal.querySelector("form");
   const change=()=>{
-    const invoice=form.elements.paymentMethod.value==="invoice";
-    fields.hidden=!invoice; fields.querySelectorAll("input").forEach(i=>i.disabled=!invoice);
-    company.hidden=!invoice&&!cardConnected; company.querySelectorAll("input").forEach(i=>i.disabled=company.hidden);
-    form.elements.company.required=invoice;form.elements.invoiceEmail.required=invoice;
-    form.elements.cvr.required=invoice&&invoiceConnected;
-    if(invoiceConnected)for(const key of ["address","postcode","city"])form.elements[key].required=invoice;
-    const qty=Number(form.elements.quantity?.value||1), subtotal=p.price_ore*qty;
-    form.querySelector("#billing-order-total").textContent=`${p.allowance*qty} dokumenter${p.kind==="subscription"?" pr. måned":""} · ${billingMoney(subtotal)} ekskl. moms · ${billingMoney(Math.round(subtotal*1.25))} inkl. moms`;
-    form.querySelector('[type="submit"]').textContent=live?(invoice?"Bestil med faktura":"Gå til kortbetaling"):"Send anmodning";
+    const invoice=form.elements.paymentMethod.value==="invoice" || (methods.length===1&&methods[0].id==="invoice");
+    form.querySelector("#checkout-company-label").textContent=invoice?"Virksomhed":"Navn / virksomhed";
+    form.querySelector("#checkout-cvr-label").textContent=invoice&&live?"CVR":"CVR (ved erhvervskøb)";
+    form.elements.cvr.required=invoice&&live;
+    if(form.elements.ean){form.elements.ean.disabled=!invoice;form.querySelector("#checkout-ean").hidden=!invoice;}
+    form.querySelector("#checkout-card-info").hidden=!live||invoice;
+    form.querySelector("#checkout-invoice-info").hidden=!live||!invoice;
+    form.querySelector("#checkout-invoice-help").hidden=!live||!invoice;
+    form.querySelector("#checkout-security").hidden=!live||invoice;
+    const raw=Number(form.elements.quantity?.value||1),qty=Number.isInteger(raw)&&raw>=1&&raw<=100?raw:1;
+    const subtotal=p.price_ore*qty,vat=Math.round(subtotal*.25),total=subtotal+vat;
+    form.querySelector("#checkout-documents").textContent=`${p.allowance*qty} ${p.allowance*qty===1?"dokument":"dokumenter"}${monthly?" pr. måned":""}`;
+    form.querySelector("#checkout-subtotal").textContent=billingMoney(subtotal);
+    form.querySelector("#checkout-vat").textContent=billingMoney(vat);
+    form.querySelector("#checkout-total").textContent=billingMoney(total);
+    form.querySelector('[type="submit"]').textContent=live?(invoice?"Bestil med faktura":"Fortsæt til kortbetaling"):"Send anmodning";
   };
   form.addEventListener("input",change);change();
   bindForm(form,async data=>{
     const model=await api("/api/billing",{...data,acceptOrder:data.acceptOrder==="on",action:"request",planId:p.id,requestId:id,quantity:Number(data.quantity||1)});
+    if(cardConnected&&data.paymentMethod==="card"){
+      // Leave the checkout visible if the next API call fails, so a retry uses
+      // the original order ID and the user never loses their details.
+      const response=await api("/api/billing",{action:"checkout",id});location.assign(response.checkoutUrl);return;
+    }
     modal.close();await render(model);
-    if(cardConnected&&data.paymentMethod==="card"){const response=await api("/api/billing",{action:"checkout",id});location.assign(response.checkoutUrl);}
-    else if(invoiceConnected&&data.paymentMethod==="invoice"){
+    if(invoiceConnected&&data.paymentMethod==="invoice"){
       const o=model.orders.find(o=>o.id===id);
       if(o?.status==="approved")notify("Salgsordren er oprettet. Du har nu adgang.");
+      else if(o?.payment_state==="order_review")notify("Bestillingen kræver kontrol hos Cantell. Bestil ikke igen.");
       else {notify("Salgsordren behandles. Vent på bekræftelse; bestil ikke igen.");
-        for(let n=0;n<12;n++){await new Promise(r=>setTimeout(r,3000));const fresh=await api("/api/billing");await render(fresh);if(fresh.orders.find(x=>x.id===id)?.status==="approved"){notify("Salgsordren er oprettet. Du har nu adgang.");break;}}
+        for(let n=0;n<12;n++){await new Promise(r=>setTimeout(r,3000));const fresh=await api("/api/billing");await render(fresh);const updated=fresh.orders.find(x=>x.id===id);if(updated?.status==="approved"){notify("Salgsordren er oprettet. Du har nu adgang.");break;}if(updated?.payment_state==="order_review"){notify("Bestillingen kræver kontrol hos Cantell. Bestil ikke igen.");break;}}
       }
     }else notify("Anmodningen er sendt.");
   });
