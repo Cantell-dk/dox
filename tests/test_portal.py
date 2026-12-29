@@ -39,26 +39,50 @@ class PortalTest(unittest.TestCase):
     def test_password_eye_toggle(self):
         from playwright.sync_api import sync_playwright, expect
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
-            page = browser.new_page(base_url=self.origin, viewport={"width":375,"height":812})
-            page.goto("/")
-            password = page.locator("#login-password")
-            toggle = page.get_by_role("button", name="Vis adgangskode")
-            expect(password).to_have_attribute("type","password")
-            password.fill("demo-test-password")
-            toggle.click()
-            expect(password).to_have_attribute("type","text")
-            expect(password).to_have_value("demo-test-password")
-            expect(toggle).to_have_attribute("aria-pressed","true")
-            toggle.press("Enter")
-            expect(password).to_have_attribute("type","password")
-            expect(toggle).to_have_attribute("aria-pressed","false")
-            field_box = page.locator(".password-wrap").bounding_box()
-            icon_box = toggle.bounding_box()
-            self.assertGreaterEqual(icon_box["x"],field_box["x"])
-            self.assertLessEqual(icon_box["x"]+icon_box["width"],field_box["x"]+field_box["width"])
-            self.assertLessEqual(icon_box["y"]+icon_box["height"],field_box["y"]+field_box["height"])
-            browser.close()
+            engines = os.environ.get("CANTELL_LOGIN_ENGINES","chromium").split(",")
+            for engine in engines:
+                options = {"executable_path":os.environ["CANTELL_CHROMIUM_PATH"]} if engine == "chromium" and os.environ.get("CANTELL_CHROMIUM_PATH") else {}
+                browser = getattr(pw, engine).launch(**options)
+                for width in (320,375,430,1366):
+                    with self.subTest(engine=engine,width=width):
+                        page = browser.new_page(base_url=self.origin, viewport={"width":width,"height":812},has_touch=width<500,is_mobile=width<500)
+                        page.goto("/")
+                        password = page.locator("#login-password")
+                        toggle = page.get_by_role("button", name="Vis adgangskode")
+                        expect(password).to_have_attribute("type","password")
+                        password.fill("demo-test-password")
+                        # Simulate a password manager inserting an extra in-flow
+                        # sibling and overlaying its own affordance on the input.
+                        page.locator(".password-wrap").evaluate("""wrap => {
+                            const inserted = document.createElement('span');
+                            inserted.style.cssText = 'display:block;width:28px;height:28px';
+                            wrap.insertBefore(inserted,wrap.querySelector('#show-password'));
+                            const accessory=document.createElement('span');
+                            accessory.id='test-manager-icon';
+                            accessory.style.cssText='position:absolute;right:10px;top:50%;transform:translateY(-50%);width:20px;height:20px';
+                            wrap.querySelector('.password-input-area').append(accessory);
+                        }""")
+                        email_box = page.locator('input[name="email"]').bounding_box()
+                        field_box = page.locator(".password-wrap").bounding_box()
+                        input_box = password.bounding_box()
+                        icon_box = toggle.bounding_box()
+                        manager_box = page.locator("#test-manager-icon").bounding_box()
+                        # Not merely inside the wrapper: enforce one row, right
+                        # alignment, the same height as email, and no overlap.
+                        self.assertAlmostEqual(field_box["height"],email_box["height"],delta=2)
+                        self.assertAlmostEqual(input_box["y"]+input_box["height"]/2,icon_box["y"]+icon_box["height"]/2,delta=2)
+                        self.assertAlmostEqual(icon_box["x"]+icon_box["width"],field_box["x"]+field_box["width"],delta=2)
+                        self.assertLessEqual(manager_box["x"]+manager_box["width"],icon_box["x"])
+                        self.assertLessEqual(field_box["x"]+field_box["width"],width+1)
+                        toggle.click()
+                        expect(password).to_have_attribute("type","text")
+                        expect(password).to_have_value("demo-test-password")
+                        expect(toggle).to_have_attribute("aria-pressed","true")
+                        toggle.press("Enter")
+                        expect(password).to_have_attribute("type","password")
+                        expect(toggle).to_have_attribute("aria-pressed","false")
+                        page.close()
+                browser.close()
 
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
     def test_liquid_conversion_and_imdg_flashpoint(self):

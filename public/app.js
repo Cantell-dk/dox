@@ -94,7 +94,9 @@ function showLogin() {
           <div class="field">
             <label for="login-password">Adgangskode</label>
             <div class="password-wrap">
-              <input class="control" id="login-password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+              <div class="password-input-area">
+                <input class="control" id="login-password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+              </div>
               <button type="button" class="password-toggle" id="show-password" aria-controls="login-password" aria-label="Vis adgangskode" aria-pressed="false" title="Vis adgangskode">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
                   <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/>

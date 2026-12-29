@@ -41,11 +41,15 @@ button {cursor:pointer}
 .field {display:grid; gap:6px; font-weight:650; color:var(--ink); font-size:.94rem}
 .control {width:100%; min-height:45px; border:1px solid #cbd2dd; border-radius:9px; padding:10px 12px; color:var(--ink); background:#fff}
 select.control {appearance:none; padding-right:34px; background:linear-gradient(45deg,transparent 50%,var(--blue) 50%) calc(100% - 17px) 50%/6px 6px no-repeat,linear-gradient(135deg,var(--blue) 50%,transparent 50%) calc(100% - 11px) 50%/6px 6px no-repeat,#fff}
-.password-wrap {display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:stretch;border:1px solid #cbd2dd;border-radius:9px;background:#fff}
-.password-wrap .control {min-width:0;border:0;border-radius:8px 0 0 8px;background:transparent;font-weight:400}
+/* Keep the password reveal out of normal flow. Password-manager extensions
+   can insert extra elements next to the input; they must never create a row. */
+#login .control {font-size:1rem;font-weight:400}
+.password-wrap {position:relative;display:block;font-size:1rem;height:max(45px,calc(1.55em + 22px));border:1px solid #cbd2dd;border-radius:9px;background:#fff}
+.password-input-area {position:absolute;inset:0 44px 0 0;min-width:0}
+.password-wrap .control {display:block;width:100%;height:100%;min-width:0;min-height:0;border:0;border-radius:8px 0 0 8px;background:transparent}
 .password-wrap:focus-within {outline:3px solid var(--blue);outline-offset:2px}
 .password-wrap .control:focus-visible {outline:none}
-.password-toggle {display:grid;place-items:center;min-height:44px;padding:0;border:0;border-radius:0 8px 8px 0;background:transparent;color:var(--muted)}
+.password-toggle {position:absolute;top:0;right:0;bottom:0;width:44px;z-index:1;display:grid;place-items:center;padding:0;border:0;border-radius:0 8px 8px 0;background:transparent;color:var(--muted)}
 .password-toggle:hover {color:var(--blue-deep);background:#edf0f5}
 .password-toggle:focus-visible {outline-offset:-4px}
 .password-toggle svg {width:19px;height:19px}

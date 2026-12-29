@@ -64,3 +64,17 @@ jobs:
             --retry-max-time 30 --max-time 3 http://127.0.0.1:8000/api/session)
           printf '%s\n' "$response" | python -c \
             'import json, sys; assert json.load(sys.stdin) == {"user": None}'
+
+  login-layout:
+    runs-on: ubuntu-latest
+    env:
+      CANTELL_BROWSER_TESTS: '1'
+      CANTELL_LOGIN_ENGINES: chromium,webkit
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.62.0
+      - run: python -m playwright install --with-deps chromium webkit
+      - run: python -m unittest discover -s tests -p test_portal.py -k password_eye_toggle -v
