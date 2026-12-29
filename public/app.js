@@ -91,11 +91,17 @@ function showLogin() {
   accessPage("Log ind", `<p class="muted">Brug din konto til Cantell Dox.</p>
         <form class="stack" id="login">
           <label class="field">E-mail<input class="control" name="email" type="email" autocomplete="username" required></label>
-          <div class="stack">
-            <label class="field" for="login-password">Adgangskode</label>
+          <div class="field">
+            <label for="login-password">Adgangskode</label>
             <div class="password-wrap">
               <input class="control" id="login-password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
-              <button type="button" class="button small secondary" id="show-password" aria-controls="login-password" aria-pressed="false">Vis</button>
+              <button type="button" class="password-toggle" id="show-password" aria-controls="login-password" aria-label="Vis adgangskode" aria-pressed="false" title="Vis adgangskode">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                  <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                  <path class="password-eye-slash" d="M4 4l16 16"/>
+                </svg>
+              </button>
             </div>
           </div>
           <p class="error" hidden role="alert"></p>
@@ -103,13 +109,20 @@ function showLogin() {
         </form>
         <p><a href="/opret">Opret bruger</a></p>`);
   const password = document.querySelector("#login-password");
-  document.querySelector("#show-password").addEventListener("click", event => {
-    const visible = password.type === "password";
+  const toggle = document.querySelector("#show-password");
+  const login = document.querySelector("#login");
+  let revealTimer;
+  function setPasswordVisible(visible) {
+    clearTimeout(revealTimer);
     password.type = visible ? "text" : "password";
-    event.currentTarget.textContent = visible ? "Skjul" : "Vis";
-    event.currentTarget.setAttribute("aria-pressed", String(visible));
-  });
-  bindForm(document.querySelector("#login"), async data => {
+    toggle.setAttribute("aria-pressed", String(visible));
+    toggle.title = visible ? "Skjul adgangskode" : "Vis adgangskode";
+    if (visible) revealTimer = setTimeout(() => setPasswordVisible(false), 20000);
+  }
+  toggle.addEventListener("click", () => setPasswordVisible(password.type === "password"));
+  window.addEventListener("blur", () => setPasswordVisible(false));
+  login.addEventListener("submit", () => setPasswordVisible(false));
+  bindForm(login, async data => {
     await api("/api/login", data);
     location.reload();
   });

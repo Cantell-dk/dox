@@ -204,7 +204,6 @@ function paintLiquids() {
     if (invalid) hints.push("Kontrollér densiteten i kg/L.");
     else if (automatic) hints.push("Rent stof ved 20 °C · Kontrollér mod sikkerhedsdatabladet.");
     else if (rho) hints.push("Produktspecifik densitet");
-    let missingForPoints = false;
     for (const [i,line] of [model,...model.packages].entries()) {
       const unit = line === model ? line.unit : line.roadUnit;
       const target = unit === "L" ? "kg" : "L";
@@ -212,13 +211,9 @@ function paintLiquids() {
       if (other && mode !== "multimodal") {
         hints.push((model.packages.length ? "Linje " + (i+1) + " · " : "") +
           "≈ " + Number(other).toLocaleString("da-DK",{maximumSignificantDigits:7}) + " " + target + (line.perPackage ? " pr. kolli" : " i alt"));
-      } else if (mode === "adr" && unit === "kg" && positive(line.amount) && !rho && !model.bulk && !model.lq) {
-        hints.push("Ingen frimængdeberegning uden liter eller densitet.");
-        missingForPoints = true;
-        break;
       }
     }
-    panel.classList.toggle("density-warning",invalid || missingForPoints);
+    panel.classList.toggle("density-warning",invalid);
     panel.querySelector(".density-hints").textContent = hints.join("  ·  ");
   }
 }

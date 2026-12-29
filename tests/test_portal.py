@@ -36,6 +36,31 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(data["1090-1:0"]["cc"],-20)
 
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_password_eye_toggle(self):
+        from playwright.sync_api import sync_playwright, expect
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin, viewport={"width":375,"height":812})
+            page.goto("/")
+            password = page.locator("#login-password")
+            toggle = page.get_by_role("button", name="Vis adgangskode")
+            expect(password).to_have_attribute("type","password")
+            password.fill("demo-test-password")
+            toggle.click()
+            expect(password).to_have_attribute("type","text")
+            expect(password).to_have_value("demo-test-password")
+            expect(toggle).to_have_attribute("aria-pressed","true")
+            toggle.press("Enter")
+            expect(password).to_have_attribute("type","password")
+            expect(toggle).to_have_attribute("aria-pressed","false")
+            field_box = page.locator(".password-wrap").bounding_box()
+            icon_box = toggle.bounding_box()
+            self.assertGreaterEqual(icon_box["x"],field_box["x"])
+            self.assertLessEqual(icon_box["x"]+icon_box["width"],field_box["x"]+field_box["width"])
+            self.assertLessEqual(icon_box["y"]+icon_box["height"],field_box["y"]+field_box["height"])
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
     def test_liquid_conversion_and_imdg_flashpoint(self):
         from playwright.sync_api import sync_playwright, expect
         with sync_playwright() as pw:
@@ -98,7 +123,8 @@ class PortalTest(unittest.TestCase):
             self.assertIsNone(result())
             density_panel.locator("summary").click()
             expect(field("density")).not_to_be_visible()
-            expect(density_panel.locator("summary")).to_contain_text("Ingen frimængdeberegning")
+            expect(density_panel.locator("summary")).to_have_text("Angiv densitet")
+            self.assertIsNone(result())
             pick("1203")
             expect(field("density")).to_have_value("")
             self.assertIsNone(result())
