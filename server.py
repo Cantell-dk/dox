@@ -1205,26 +1205,39 @@ class Handler(BaseHTTPRequestHandler):
                            (user["id"], token_hash(self.session_token())))
             elif path == "/api/billing":
                 if data.get("action") == "request":
+                    method=data.get("paymentMethod")
+                    details=None
                     if billing.commercial_enabled():
                         if data.get("acceptOrder") is not True:
                             raise ValueError("Bekræft købet og betalingsvilkårene.")
-                        if data.get("paymentMethod")=="invoice" and not uniconta_integration.ready():
+                        if method=="invoice" and not uniconta_integration.ready():
                             raise ValueError("Fakturakøb er endnu ikke tilgængeligt.")
-                        if data.get("paymentMethod")=="card" and not (payments.stripe_ready() and uniconta_integration.ready()):
+                        if method=="card" and not (payments.stripe_ready() and uniconta_integration.ready()):
                             raise ValueError("Kortbetaling er endnu ikke tilgængelig.")
+                        if method in ("invoice","card"):
+                            # Collect the accounting address in Dox before either
+                            # payment method. Stripe still collects its own payment
+                            # details; the address used for ERP is the one confirmed here.
+                            address=billing.short(data.get("address",""),"adresse",150,True)
+                            postcode=billing.short(data.get("postcode",""),"postnummer",4,True)
+                            city=billing.short(data.get("city",""),"by",100,True)
+                            if data.get("country","DK")!="DK" or not re.fullmatch(r"[0-9]{4}",postcode):
+                                raise ValueError("Angiv en dansk fakturaadresse og et dansk postnummer.")
+                            if method=="invoice" and not re.fullmatch(r"[0-9]{8}",billing.short(data.get("cvr",""),"CVR",8,True)):
+                                raise ValueError("Angiv dansk CVR ved fakturakøb.")
+                            details=(address,postcode,city)
                     billing.request_order(db,user,data)
-                    if data.get("paymentMethod")=="invoice" and uniconta_integration.ready():
-                        address=billing.short(data.get("address",""),"adresse",150,True)
-                        postcode=billing.short(data.get("postcode",""),"postnummer",4,True)
-                        city=billing.short(data.get("city",""),"by",100,True)
-                        if not re.fullmatch(r"[0-9]{4}",postcode) or not re.fullmatch(r"[0-9]{8}",data.get("cvr","")):
-                            raise ValueError("Angiv dansk postnummer og CVR.")
-                        db.execute("INSERT INTO billing_invoice_details VALUES (?,?,?,?) ON CONFLICT(order_id) DO NOTHING",
-                                   (data["requestId"],address,postcode,city))
+                    if details is not None:
                         order=payments.order_by_id(db,data["requestId"])
-                        if not order or order["payment_method"]!="invoice":
+                        if not order or order["payment_method"]!=method:
                             raise ValueError("Bestillingen matcher ikke betalingsmetoden.")
-                        if order["status"]=="pending":
+                        saved=db.execute("SELECT * FROM billing_invoice_details WHERE order_id=?",(order["id"],)).fetchone()
+                        if saved and tuple(saved[k] for k in ("address","postcode","city"))!=details:
+                            raise ValueError("Bestillingen er allerede registreret med en anden fakturaadresse.")
+                        if not saved:
+                            db.execute("INSERT INTO billing_invoice_details VALUES (?,?,?,?) ON CONFLICT(order_id) DO NOTHING",
+                                       (order["id"],*details))
+                        if method=="invoice" and order["status"]=="pending":
                             uniconta_integration.queue(db,order["id"])
                             # The job is durable and claims are serialized. The
                             # foreground request attempts this order immediately;
