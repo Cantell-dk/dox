@@ -2,7 +2,7 @@ import os
 import sqlite3
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 from datetime import datetime
 import hashlib
 import hmac
@@ -110,7 +110,7 @@ class PaymentsTest(unittest.TestCase):
         order=self.order("basis","invoice")
         period=billing.billing_month()[0]
         self.db.execute("INSERT INTO billing_invoice_details VALUES (?,?,?,?)",(order["id"],"Testvej 1","1234","Testby"))
-        with patch.dict(os.environ,{"CANTELL_COMMERCIAL_ENABLED":"1"}),patch.object(uniconta_integration,"ready",return_value=True):
+        with patch.dict(os.environ,{"CANTELL_COMMERCIAL_ENABLED":"1","CANTELL_UNICONTA_ITEM_MAP":'{"basis":"TEST-BASIS"}'}),patch.object(uniconta_integration,"ready",return_value=True):
             with self.assertRaises(ValueError):
                 billing.resolve_order(self.db,{"action":"approve","id":order["id"]})
             uniconta_integration.queue(self.db,order["id"])
@@ -121,6 +121,33 @@ class PaymentsTest(unittest.TestCase):
             payments.activate(self.db,order,"uniconta","test-invoice-1",start,end)
             self.assertEqual(billing.current(self.db,self.user(2))["remaining"],10)
             self.assertEqual(payments.order_by_id(self.db,order["id"])["payment_state"],"invoiced")
+
+    def test_uniconta_distinct_item_for_every_plan(self):
+        mapping={plan[0]:"TEST-"+str(i) for i,plan in enumerate(billing.DEFAULT_PLANS)}
+        env={"CANTELL_UNICONTA_ITEM_MAP":json.dumps(mapping),"CANTELL_UNICONTA_ITEM_GROUP":"TEST-GROUP"}
+        with patch.dict(os.environ,env):
+            for plan_id,item in mapping.items():
+                api=Mock()
+                api.query.return_value=[{"Item":item,"Blocked":False,"ItemType":"Service","Group":"TEST-GROUP"}]
+                with patch.object(uniconta_integration,"ensure_debtor",side_effect=ValueError("test stop")):
+                    with self.assertRaisesRegex(ValueError,"test stop"):
+                        uniconta_integration.invoice(api,{"plan_id":plan_id},{},{})
+                api.query.assert_called_once_with("InvItemClient",Item=item)
+                api.post.assert_not_called()
+            api=Mock()
+            with self.assertRaises(ValueError):
+                uniconta_integration.invoice(api,{"plan_id":"unmapped"},{},{})
+            api.query.assert_not_called()
+            api.post.assert_not_called()
+            api=Mock()
+            api.query.return_value=[{"Item":mapping["basis"],"Blocked":False,"ItemType":"Service","Group":"WRONG"}]
+            with self.assertRaises(ValueError):
+                uniconta_integration.invoice(api,{"plan_id":"basis"},{},{})
+            api.post.assert_not_called()
+        for invalid in ("", "[]", '{"basis":123}', '{"basis":"A","erhverv":"A"}'):
+            with patch.dict(os.environ,{"CANTELL_UNICONTA_ITEM_MAP":invalid}):
+                with self.assertRaises(ValueError):
+                    uniconta_integration.item_for_plan("basis")
 
     def test_material_document_identity(self):
         before=json.dumps({"sender":"A","recipient":"B","rows":[{"id":"1090-1","amount":"50"}],"issuerName":"X"})
