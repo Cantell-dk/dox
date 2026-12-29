@@ -58,17 +58,23 @@ function bindForm(form, submit) {
   });
 }
 
-function openModal(title, content, preview = false) {
+function openModal(title, content, preview = false, checkout = false) {
   releasePreview();
   modal.classList.toggle("preview", preview);
+  modal.classList.toggle("checkout-dialog", checkout);
   modal.innerHTML = `<header class="dialog-head"><h2 id="modal-title">${clean(title)}</h2>
-    <button class="button secondary small" type="button" aria-label="Luk vindue">Luk</button></header>${content}`;
+    <button class="button secondary small${checkout?" checkout-close":""}" type="button" aria-label="Luk vindue">${checkout?'<span aria-hidden="true">×</span>':"Luk"}</button></header>${content}`;
   modal.querySelector("header button").addEventListener("click", () => modal.close());
+  if (checkout) modal.setAttribute("tabindex","-1");
+  else modal.removeAttribute("tabindex");
   if (!modal.open) modal.showModal();
+  if (checkout) modal.focus({preventScroll:true});
 }
 modal.addEventListener("close", () => {
   releasePreview();
   modal.replaceChildren();
+  modal.classList.remove("checkout-dialog");
+  modal.removeAttribute("tabindex");
 });
 
 function accessPage(title, content) {
