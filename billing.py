@@ -3,7 +3,7 @@
 All writes are made inside the caller's serialized database transaction. No payment
 provider is contacted; an approved request is a manual entitlement, not a payment receipt.
 """
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 import re
 import os
 import secrets
@@ -33,6 +33,40 @@ def billing_month(timestamp=None):
     month = date.strftime("%Y-%m")
     renewal = f"{date.year + (date.month == 12):04d}-{date.month % 12 + 1:02d}-01"
     return month, renewal
+
+
+def calendar_bounds(timestamp=None, card=False):
+    zone=timezone.utc if card else ZoneInfo("Europe/Copenhagen")
+    date=datetime.fromtimestamp(now() if timestamp is None else timestamp,zone)
+    start=datetime(date.year,date.month,1,tzinfo=zone)
+    end=datetime(date.year+(date.month==12),date.month%12+1,1,tzinfo=zone)
+    return int(start.timestamp()),int(end.timestamp())
+
+
+def prorated_ore(price, timestamp, card=False):
+    start,end=calendar_bounds(timestamp,card)
+    if not card:
+        day=datetime.fromtimestamp(timestamp,ZoneInfo("Europe/Copenhagen"))
+        # Invoice quotes are stable for the whole purchase date (whole days).
+        days=(datetime.fromtimestamp(end,ZoneInfo("Europe/Copenhagen")).date()-day.date()).days
+        total=(datetime.fromtimestamp(end,ZoneInfo("Europe/Copenhagen")).date()-datetime.fromtimestamp(start,ZoneInfo("Europe/Copenhagen")).date()).days
+        return (price*days+total//2)//total
+    # The card amount is finalized by the payment provider at checkout. Both
+    # methods charge proportionally to the remaining time, never per seat.
+    return max(0,min(price,(price*(end-timestamp)+(end-start)//2)//(end-start)))
+
+
+def end_date(timestamp):
+    return (datetime.fromtimestamp(timestamp,ZoneInfo("Europe/Copenhagen")).date()-timedelta(days=1)).isoformat()
+
+
+def subscription_order(db,account_id):
+    return db.execute("SELECT o.* FROM billing_orders o WHERE o.account_id=? AND o.kind='subscription' "
+                      "AND o.status='approved' AND o.provider IS NOT NULL ORDER BY o.resolved DESC,o.created DESC LIMIT 1",(account_id,)).fetchone()
+
+
+def cancellation(db,order_id):
+    return db.execute("SELECT * FROM billing_subscription_cancellations WHERE order_id=?",(order_id,)).fetchone()
 
 
 def init(db):
@@ -92,6 +126,12 @@ def init(db):
       UNIQUE(provider,provider_ref)
     );
     CREATE INDEX IF NOT EXISTS billing_orders_account ON billing_orders(account_id,created);
+    CREATE TABLE IF NOT EXISTS billing_subscription_cancellations (
+      order_id TEXT PRIMARY KEY REFERENCES billing_orders(id), effective_at BIGINT NOT NULL, requested BIGINT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS billing_calendar_subscriptions (
+      order_id TEXT PRIMARY KEY REFERENCES billing_orders(id), anchor BIGINT NOT NULL, quoted_at BIGINT NOT NULL
+    );
     """
     for statement in schema.split(";"):
         if statement.strip():
@@ -204,6 +244,34 @@ def mark_managed(db, kind, subject):
         db.execute("INSERT INTO billing_managed_users(user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING", (subject,))
 
 
+def create_team_account(db, owner):
+    # The purchaser can create a team afterwards. Move the stable account ID,
+    # including paid periods, pending purchases and usage, not the credit values.
+    db.execute("UPDATE billing_accounts SET user_id=NULL,team_id=? WHERE user_id=?",(owner,owner))
+
+
+def prevent_hidden_personal_purchase(db, owner):
+    account=account_for(db,"user",owner)
+    if not account:
+        return
+    view=account_view(db,("user",owner,""),account)
+    open_order=db.execute("SELECT 1 FROM billing_orders WHERE account_id=? AND (status='pending' OR "
+                          "(kind='subscription' AND status='approved' AND provider IS NOT NULL AND "
+                          "payment_state NOT IN ('cancelled','expired'))) LIMIT 1",(account["id"],)).fetchone()
+    if view["creditBalance"] or view["mode"]=="monthly" or open_order:
+        raise ValueError("Du har et personligt abonnement, en saldo eller en uafsluttet bestilling. Opret dit eget team, eller kontakt Cantell før du tilslutter dig et andet team.")
+
+
+def dissolve_team_account(db, owner):
+    account=account_for(db,"team",owner)
+    if not account:
+        return
+    # The last member retains the same balance/renewal and can still cancel.
+    # Never silently merge independent account ledgers or strand a subscription.
+    if account_for(db,"user",owner):
+        raise ValueError("Kontakt Cantell for at lukke teamet og bevare dine kontooplysninger.")
+    db.execute("UPDATE billing_accounts SET user_id=?,team_id=NULL WHERE team_id=?",(owner,owner))
+
 def joined_team(db, user_id):
     kind, subject, _ = scope(db, user_id)
     if kind != "team":
@@ -258,14 +326,14 @@ def account_view(db, target, account=None, actor=None):
     month, renewal = billing_month()
     mode = account["mode"] if account else "pilot"
     paid_period = None
+    order=subscription_order(db,account_id) if account_id else None
+    scheduled=cancellation(db,order["id"]) if order else None
     if mode == "monthly" and account and account["payment_method"] in ("card","invoice"):
-        order = db.execute("SELECT id,provider,payment_state FROM billing_orders WHERE account_id=? AND kind='subscription' "
-                           "AND status='approved' AND provider IS NOT NULL ORDER BY resolved DESC LIMIT 1", (account_id,)).fetchone()
         if order:
             paid_period = db.execute("SELECT period_start,period_end FROM billing_period_receipts WHERE order_id=? "
                                      "AND period_start<=? AND period_end>? ORDER BY period_end DESC LIMIT 1",
                                      (order["id"],now(),now())).fetchone()
-            if paid_period and order["payment_state"] not in ("review",):
+            if paid_period and order["payment_state"] not in ("review",) and (not scheduled or now()<scheduled["effective_at"]):
                 month = "paid:" + str(paid_period["period_start"])
                 renewal = datetime.fromtimestamp(paid_period["period_end"], ZoneInfo("Europe/Copenhagen")).date().isoformat()
             else:
@@ -298,7 +366,15 @@ def account_view(db, target, account=None, actor=None):
     free = free_profile(db, actor["id"] if actor else subject) if actor or kind == "user" else None
     exempt = bool(free)
     can_manage = not actor or actor["id"] == subject
-    return {"id": account_id, "scope": kind, "subject": subject, "name": name,
+    cancel_date=end_date(scheduled["effective_at"]) if scheduled else None
+    if order and not scheduled and paid_period:
+        cancel_on=end_date(paid_period["period_end"])
+    else:
+        cancel_on=end_date(calendar_bounds()[1])
+    return {"subscriptionOrderId":order["id"] if order else None,
+            "canCancel":bool(can_manage and order and not scheduled and order["payment_state"] not in ("cancelled","expired")),
+            "cancelDate":cancel_date,"cancelOn":cancel_on,
+            "id": account_id, "scope": kind, "subject": subject, "name": name,
             "mode": mode, "configuredMode": account["mode"] if account else "pilot",
             "planId": account["plan_id"] if account else None, "planName": account["plan_name"] if account else "",
             "priceOre": account["price_ore"] if account and mode == "monthly" else 0,
@@ -399,6 +475,8 @@ def request_order(db, user, data):
                 or tuple(existing[k] for k in ("company","cvr","ean","invoice_email","reference")) != tuple(details)):
             raise ValueError("Bestillingen er allerede registreret med andre oplysninger. Gå tilbage til dine bestillinger.")
         return
+    if plan["kind"]=="subscription" and commercial_enabled() and account_view(db,target,account,actor=user)["mode"]=="monthly":
+        raise ValueError("Du har allerede et abonnement i den aktuelle periode.")
     db.execute("INSERT INTO billing_orders(id,account_id,plan_id,plan_name,kind,allowance,price_ore,quantity,payment_method,"
                "company,cvr,ean,invoice_email,reference,status,created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                (order_id,account["id"],plan["id"],plan["name"],plan["kind"],plan["allowance"],plan["price_ore"],quantity,
@@ -410,7 +488,9 @@ def list_orders(db, account_id=None, admin=False):
         return []
     where = "" if admin else "WHERE o.account_id=?"
     return [dict(row) for row in db.execute(
-        "SELECT o.*,COALESCE(t.name,u.name,'Tidligere konto') AS account_name FROM billing_orders o "
+        "SELECT o.*,COALESCE((SELECT b.price_ore FROM billing_sales_order_jobs j JOIN billing_sales_order_amounts b ON b.job_id=j.id "
+        "WHERE j.order_id=o.id ORDER BY j.created,j.id LIMIT 1),o.price_ore) AS initial_price_ore, "
+        "COALESCE(t.name,u.name,'Tidligere konto') AS account_name FROM billing_orders o "
         "JOIN billing_accounts a ON a.id=o.account_id LEFT JOIN users u ON a.user_id=u.id "
         "LEFT JOIN teams t ON a.team_id=t.owner_id " + where +
         " ORDER BY CASE WHEN o.status='pending' THEN 0 ELSE 1 END,o.created DESC LIMIT 300",
@@ -434,9 +514,9 @@ def resolve_order(db, data, user=None, verified=False):
     active_invoice = (db.execute("SELECT 1 FROM billing_invoice_jobs WHERE order_id=?", (order["id"],)).fetchone()
                       or db.execute("SELECT 1 FROM billing_sales_order_jobs WHERE order_id=?",(order["id"],)).fetchone())
     if not verified and active_invoice:
-        raise ValueError("Salgsordren behandles i Uniconta. Kontakt Cantell.")
+        raise ValueError("Bestillingen behandles. Kontakt Cantell.")
     if not verified and active_checkout:
-        raise ValueError("Betalingsforløbet skal afsluttes i Stripe.")
+        raise ValueError("Betalingsforløbet skal afsluttes eller udløbe, før bestillingen kan annulleres.")
     if action == "approve" and commercial_enabled() and not verified:
         raise ValueError("Kommercielle køb aktiveres først efter bekræftet betaling eller salgsordre.")
     if action == "approve" and not user:
@@ -467,7 +547,14 @@ def resolve_order(db, data, user=None, verified=False):
 
 def customer_page(db, user):
     view = current(db, user)
-    return {"account":view,"plans":plan_list(db, True),
+    plans=plan_list(db,True)
+    stamp=now()
+    if commercial_enabled():
+        for p in plans:
+            if p["kind"]=="subscription":
+                p.update(firstInvoiceOre=prorated_ore(p["price_ore"],stamp),firstCardOre=prorated_ore(p["price_ore"],stamp,True),
+                         firstPeriodEnd=end_date(calendar_bounds(stamp)[1]))
+    return {"account":view,"plans":plans,
             "orders":list_orders(db,view["id"]) if view["canManage"] else [],
             "paymentsConnected":False}
 
