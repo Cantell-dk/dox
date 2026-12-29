@@ -278,7 +278,14 @@ dialog::backdrop {background:#293547b5}
 #segregation ul {padding-left:1.25rem;margin:6px 0}
 #segregation li + li,#segregation p {margin-top:5px}
 
-.liquid-info {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.liquid-info label {width:9rem}
-.liquid-info small,.flashpoint small {font-size:.84rem;line-height:1.45;color:#34546a}
-.liquid-info small {flex:1 1 14rem}
+.liquid-info {min-width:0;margin:0 10px}
+.liquid-info summary {color:var(--muted);font-size:.84rem;line-height:1.45;cursor:pointer;padding:4px 0;overflow-wrap:anywhere}
+.liquid-info .density-summary {font-weight:600;color:var(--blue)}
+.liquid-info summary:hover .density-summary {text-decoration:underline}
+.liquid-info .density-hints:not(:empty)::before {content:" · ";white-space:pre}
+.liquid-info .density-hints {font-size:inherit;color:inherit}
+.liquid-info.density-warning .density-hints {color:#915023}
+.density-editor {display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:6px 0 4px 15px}
+.density-editor label {width:9rem;max-width:100%;font-size:.84rem}
+.density-editor small,.flashpoint small {font-size:.84rem;line-height:1.45;color:#34546a}
+.density-editor small {flex:1 1 14rem}

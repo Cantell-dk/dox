@@ -188,13 +188,23 @@ function paintLiquids() {
     const model = cards.get(card);
     const panel = card.querySelector(".liquid-info");
     panel.hidden = mode === "iata" || model.empty || !allowsSeaLitres(model);
-    if (panel.hidden) continue;
+    if (panel.hidden) {
+      panel.open = false;
+      continue;
+    }
     const input = panel.querySelector("input");
     const rho = density(model);
     if (input !== document.activeElement) input.value = model.densityEdited ? model.density : (rho ?? "");
     const automatic = !model.densityEdited && !model.density && rho;
-    const hints = [model.density && !rho ? "Kontrollér densiteten i kg/L." : automatic ? "Rent stof ved 20 °C · Kontrollér mod sikkerhedsdatabladet." :
-      rho ? "Produktspecifik densitet" : "Angiv densitet for at omregne mellem kg og liter."];
+    const invalid = Boolean(model.density && !rho);
+    panel.querySelector(".density-summary").textContent = rho ?
+      "Densitet: " + Number(rho).toLocaleString("da-DK",{maximumSignificantDigits:15}) + " kg/L" :
+      model.density ? "Ret densitet" : "Angiv densitet";
+    const hints = [];
+    if (invalid) hints.push("Kontrollér densiteten i kg/L.");
+    else if (automatic) hints.push("Rent stof ved 20 °C · Kontrollér mod sikkerhedsdatabladet.");
+    else if (rho) hints.push("Produktspecifik densitet");
+    let missingForPoints = false;
     for (const [i,line] of [model,...model.packages].entries()) {
       const unit = line === model ? line.unit : line.roadUnit;
       const target = unit === "L" ? "kg" : "L";
@@ -204,10 +214,12 @@ function paintLiquids() {
           "≈ " + Number(other).toLocaleString("da-DK",{maximumSignificantDigits:7}) + " " + target + (line.perPackage ? " pr. kolli" : " i alt"));
       } else if (mode === "adr" && unit === "kg" && positive(line.amount) && !rho && !model.bulk && !model.lq) {
         hints.push("Ingen frimængdeberegning uden liter eller densitet.");
+        missingForPoints = true;
         break;
       }
     }
-    panel.querySelector("small").textContent = hints.join("  ·  ");
+    panel.classList.toggle("density-warning",invalid || missingForPoints);
+    panel.querySelector(".density-hints").textContent = hints.join("  ·  ");
   }
 }
 const category = row => (row.c["15"] || "").match(/^[0-4](?=\s|$)/)?.[0];

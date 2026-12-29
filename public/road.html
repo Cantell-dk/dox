@@ -178,7 +178,6 @@
         <label>Resternes klasser og sekundærfarer, fx 3, 6.1, 8<input data-field="residue" maxlength="60"></label>
       </div>
       <label class="check sea-liquid-choice" hidden><input type="checkbox" data-field="seaLiquid"> Godset er flydende</label>
-      <div class="liquid-info" hidden><label>Densitet (kg/L)<input data-field="density" type="text" maxlength="16" inputmode="decimal" placeholder="Fra SDS"></label><small aria-live="polite"></small></div>
       <div class="tank-amounts amounts" hidden></div>
       <div class="package-table">
         <div class="package-header package-grid" aria-hidden="true">
@@ -213,6 +212,13 @@
         <div class="extra-packages"></div>
         <div hidden><button type="button" class="package-icon" data-add-package aria-label="Tilføj emballagelinje" title="Tilføj emballagelinje">+</button></div>
       </div>
+      <details class="liquid-info" hidden>
+        <summary><span class="density-summary">Angiv densitet</span><small class="density-hints" aria-live="polite"></small></summary>
+        <div class="density-editor">
+          <label>Densitet (kg/L)<input data-field="density" type="text" maxlength="16" inputmode="decimal" placeholder="Fra SDS"></label>
+          <small>Brug produktets densitet fra sikkerhedsdatabladet.</small>
+        </div>
+      </details>
       <section class="road-radiation" aria-label="Klasse 7-oplysninger" hidden></section>
       <div class="columns adr-net" hidden></div>
       <details class="multimodal-details" data-multimodal hidden>
