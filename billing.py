@@ -101,6 +101,12 @@ def init(db):
     if not db.execute("SELECT 1 FROM billing_migrations WHERE name='grandfather-v1'").fetchone():
         db.execute("INSERT INTO billing_grandfathered(user_id) SELECT id FROM users WHERE 1=1 ON CONFLICT(user_id) DO NOTHING")
         db.execute("INSERT INTO billing_migrations VALUES ('grandfather-v1',?)", (now(),))
+    # All accounts created before the first actual commercial launch keep the
+    # same permanent free access. Never repeat the launch snapshot.
+    if commercial_enabled() and os.getenv("CANTELL_GRANDFATHER_ON_LAUNCH")=="1" and not db.execute(
+            "SELECT 1 FROM billing_migrations WHERE name='grandfather-launch-v1'").fetchone():
+        db.execute("INSERT INTO billing_grandfathered(user_id) SELECT id FROM users WHERE 1=1 ON CONFLICT(user_id) DO NOTHING")
+        db.execute("INSERT INTO billing_migrations VALUES ('grandfather-launch-v1',?)",(now(),))
     for plan in DEFAULT_PLANS:
         db.execute("INSERT INTO billing_plans VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING", plan)
 
@@ -419,13 +425,14 @@ def resolve_order(db, data, user=None, verified=False):
     if order["status"] != "pending":
         raise ValueError("Anmodningen er allerede behandlet.")
     active_checkout = db.execute("SELECT 1 FROM billing_checkouts WHERE order_id=?", (order["id"],)).fetchone()
-    active_invoice = db.execute("SELECT 1 FROM billing_invoice_jobs WHERE order_id=?", (order["id"],)).fetchone()
+    active_invoice = (db.execute("SELECT 1 FROM billing_invoice_jobs WHERE order_id=?", (order["id"],)).fetchone()
+                      or db.execute("SELECT 1 FROM billing_sales_order_jobs WHERE order_id=?",(order["id"],)).fetchone())
     if not verified and active_invoice:
-        raise ValueError("Fakturaanmodningen behandles i Uniconta. Kontakt Cantell.")
+        raise ValueError("Salgsordren behandles i Uniconta. Kontakt Cantell.")
     if not verified and active_checkout:
         raise ValueError("Betalingsforløbet skal afsluttes i Stripe.")
     if action == "approve" and commercial_enabled() and not verified:
-        raise ValueError("Kommercielle køb aktiveres først efter bekræftet betaling eller fakturering.")
+        raise ValueError("Kommercielle køb aktiveres først efter bekræftet betaling eller salgsordre.")
     if action == "approve" and not user:
         if order["team_id"] is not None:
             target = account_target(db, "team", order["team_id"])

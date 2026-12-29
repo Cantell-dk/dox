@@ -925,6 +925,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(410,{"error":"PDF-generering foregår på serveren."})
             if asset.is_file():
                 return self.file(asset)
+        if path=="/api/registration-policy":
+            return self.json(200,{"verifyEmail":billing.commercial_enabled()})
         with database() as db:
             user = self.user(db)
             if path == "/api/session":
@@ -938,7 +940,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/admin/billing":
                 if user["role"] != "admin":
                     return self.json(403, {"error":"Kræver administratoradgang."})
-                return self.json(200, {**billing.admin_page(db), "cardConnected": payments.stripe_ready(), "invoiceConnected":uniconta_integration.ready(), "invoiceJobs":[dict(r) for r in db.execute("SELECT * FROM billing_invoice_jobs ORDER BY created DESC LIMIT 300").fetchall()]})
+                return self.json(200, {**billing.admin_page(db), "cardConnected": payments.stripe_ready() and uniconta_integration.ready(), "invoiceConnected":uniconta_integration.ready(), "salesOrderJobs":[dict(r) for r in db.execute("SELECT j.id,j.order_id,j.source,j.receipt,j.period,j.state,j.created,j.debtor,j.sales_order_number,j.detail,o.plan_name,o.price_ore,o.quantity FROM billing_sales_order_jobs j JOIN billing_orders o ON o.id=j.order_id ORDER BY j.created DESC LIMIT 300").fetchall()]})
             if path == "/api/team":
                 return self.json(200, team_details(db,user["id"]))
             shared = re.fullmatch(r"/api/team/([1-9][0-9]{0,9})/documents(?:/([a-f0-9]{32})/pdf)?",path)
@@ -1100,7 +1102,7 @@ class Handler(BaseHTTPRequestHandler):
         self.json(200,{"token":token,"id":docid,"name":name,"pages":previews})
 
     def billing_page(self,db,user):
-        return {**billing.customer_page(db,user),"cardConnected":payments.stripe_ready(),"serverPdf":server_render.enabled(),"invoiceConnected":uniconta_integration.ready()}
+        return {**billing.customer_page(db,user),"cardConnected":payments.stripe_ready() and uniconta_integration.ready(),"serverPdf":server_render.enabled(),"invoiceConnected":uniconta_integration.ready()}
 
     def stripe_webhook(self):
         if not payments.stripe_ready():
@@ -1203,6 +1205,13 @@ class Handler(BaseHTTPRequestHandler):
                            (user["id"], token_hash(self.session_token())))
             elif path == "/api/billing":
                 if data.get("action") == "request":
+                    if billing.commercial_enabled():
+                        if data.get("acceptOrder") is not True:
+                            raise ValueError("Bekræft købet og betalingsvilkårene.")
+                        if data.get("paymentMethod")=="invoice" and not uniconta_integration.ready():
+                            raise ValueError("Fakturakøb er endnu ikke tilgængeligt.")
+                        if data.get("paymentMethod")=="card" and not (payments.stripe_ready() and uniconta_integration.ready()):
+                            raise ValueError("Kortbetaling er endnu ikke tilgængelig.")
                     billing.request_order(db,user,data)
                     if data.get("paymentMethod")=="invoice" and uniconta_integration.ready():
                         address=billing.short(data.get("address",""),"adresse",150,True)
@@ -1212,9 +1221,22 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError("Angiv dansk postnummer og CVR.")
                         db.execute("INSERT INTO billing_invoice_details VALUES (?,?,?,?) ON CONFLICT(order_id) DO NOTHING",
                                    (data["requestId"],address,postcode,city))
+                        order=payments.order_by_id(db,data["requestId"])
+                        if not order or order["payment_method"]!="invoice":
+                            raise ValueError("Bestillingen matcher ikke betalingsmetoden.")
+                        if order["status"]=="pending":
+                            uniconta_integration.queue(db,order["id"])
+                            # The job is durable and claims are serialized. The
+                            # foreground request attempts this order immediately;
+                            # the background worker can safely claim it first.
+                            db.commit()
+                            uniconta_integration.process_one(database,order["id"])
+                            db.lock_for_write()
                 elif data.get("action") == "cancel":
                     billing.resolve_order(db,data,user)
                 elif data.get("action") == "checkout":
+                    if billing.commercial_enabled() and not uniconta_integration.ready():
+                        raise ValueError("Kortbetaling er endnu ikke tilgængelig.")
                     result["checkoutUrl"] = payments.checkout_start(db,user,data.get("id"),self.server.origin)
                 elif data.get("action") == "manageSubscription":
                     result.update(payments.manage_subscription(db,user,self.server.origin))
@@ -1321,7 +1343,7 @@ class Handler(BaseHTTPRequestHandler):
         email = registration_email(data.get("email"))
         domain = email.rpartition("@")[2]
         if profile == "standard":
-            if domain not in REGISTRATION_DOMAINS.values():
+            if not billing.commercial_enabled() and domain not in REGISTRATION_DOMAINS.values():
                 raise ValueError("Brug den almindelige brugeroprettelse.")
         elif not isinstance(profile, str) or profile not in REGISTRATION_DOMAINS:
             raise ValueError("Ukendt brugerprofil.")
@@ -1370,8 +1392,8 @@ class Handler(BaseHTTPRequestHandler):
                 email, profile = link["email"], link["profile"]
             else:
                 email = registration_email(data["email"])
-                if email.rpartition("@")[2] in REGISTRATION_DOMAINS.values():
-                    return self.json(400, {"error": "Bekræft din arbejdsmail for at oprette en bruger."})
+                if billing.commercial_enabled() or email.rpartition("@")[2] in REGISTRATION_DOMAINS.values():
+                    return self.json(400, {"error": "Bekræft din e-mail for at oprette en bruger."})
             if db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
                 return self.json(409, {"error": "E-mailadressen er allerede i brug."})
             self.create_user(db, {**data, "email": email}, "admin" if profile == "admin" else "user",
@@ -1807,7 +1829,7 @@ def main():
         print(f"Cantell Dox · {origin}", flush=True)
         if uniconta_integration.ready() or server_render.enabled():
             import threading
-            def invoice_worker():
+            def sales_order_worker():
                 while True:
                     try:
                         with database() as db:
@@ -1818,7 +1840,7 @@ def main():
                     except Exception:
                         pass
                     time.sleep(60)
-            threading.Thread(target=invoice_worker,daemon=True,name="billing-invoices").start()
+            threading.Thread(target=sales_order_worker,daemon=True,name="billing-sales-orders").start()
         server.serve_forever()
 
 if __name__ == "__main__":

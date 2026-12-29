@@ -1,14 +1,14 @@
-"""Uniconta Web API invoice queue, with exactly-once reservation semantics.
-Initial credit orders are reviewed by Cantell; monthly renewals of verified
-invoice subscriptions are queued automatically. Uncertain writes are NOT retried.
+"""Uniconta sales-order queue. Never generate, post or send invoices.
+Verified Stripe receipts and approved credit orders are transferred once.
+Uncertain writes are NOT retried; accounting posts and reconciles manually.
 """
+import hashlib
 import json
 import os
 import re
 import secrets
 from datetime import datetime
 from decimal import Decimal
-from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 import billing
@@ -46,7 +46,8 @@ def ready():
                        "CANTELL_UNICONTA_PAYMENT_TERMS"))):
         return False
     try:
-        return all(plan[0] in item_map() for plan in billing.DEFAULT_PLANS)
+        mapping=item_map()
+        return all(plan[0] in mapping for plan in billing.DEFAULT_PLANS)
     except ValueError:
         return False
 
@@ -75,6 +76,8 @@ class API:
         return rows
 
     def post(self,path,body):
+        if path not in ("Crud/Insert/DebtorClient","Crud/InsertMasterAndDetails/DebtorOrderClient/DebtorOrderLineClient"):
+            raise ValueError("Dox må kun oprette debitorer og salgsordrer, aldrig fakturaer.")
         return http(path,self.token,body)
 
 
@@ -88,7 +91,7 @@ def monthly_bounds(period):
 def queue(db,order_id):
     order=payments.order_by_id(db,order_id)
     if not order or order["payment_method"]!="invoice" or order["status"]!="pending":
-        raise ValueError("Anmodningen afventer ikke fakturering.")
+        raise ValueError("Anmodningen afventer ikke en salgsordre.")
     if not ready(): raise ValueError("Uniconta er endnu ikke tilsluttet.")
     item_for_plan(order["plan_id"])
     if order["ean"]:
@@ -98,21 +101,31 @@ def queue(db,order_id):
     if order["kind"]=="subscription":
         conflict=db.execute("SELECT 1 FROM billing_orders WHERE account_id=? AND id<>? AND kind='subscription' "
                             "AND (status='approved' AND payment_state NOT IN ('cancelled','expired') "
-                            "OR status='pending' AND payment_state='invoice_queued')",(order["account_id"],order["id"])).fetchone()
+                            "OR status='pending' AND payment_state IN ('invoice_queued','order_queued','order_review'))",(order["account_id"],order["id"])).fetchone()
         if conflict: raise ValueError("Kontoen har allerede et abonnement eller en ordre under behandling.")
+        if db.execute("SELECT 1 FROM billing_orders o JOIN billing_checkouts c ON o.id=c.order_id "
+                      "WHERE o.account_id=? AND o.id<>? AND o.kind='subscription' AND o.status='pending' "
+                      "AND o.payment_state NOT IN ('cancelled','expired')",(order["account_id"],order["id"])).fetchone():
+            raise ValueError("Kontoen har allerede en kortbetaling under behandling.")
     period=billing.billing_month()[0] if order["kind"]=="subscription" else "single"
-    db.execute("INSERT INTO billing_invoice_jobs(id,order_id,period,state,created) VALUES (?,?,?,'queued',?) "
-               "ON CONFLICT(order_id,period) DO NOTHING",(secrets.token_hex(16),order_id,period,billing.now()))
-    db.execute("UPDATE billing_orders SET payment_state='invoice_queued' WHERE id=?",(order_id,))
+    if db.execute("SELECT 1 FROM billing_invoice_jobs WHERE order_id=?",(order_id,)).fetchone():
+        raise ValueError("Tidligere fakturakø kræver manuel kontrol.")
+    if db.execute("SELECT 1 FROM billing_sales_order_jobs WHERE order_id=?",(order_id,)).fetchone():
+        return
+    db.execute("INSERT INTO billing_sales_order_jobs(id,order_id,source,receipt,period,state,created) VALUES (?,?,'uniconta',?,?,'queued',?) "
+               "ON CONFLICT(source,order_id,receipt) DO NOTHING",(secrets.token_hex(16),order_id,period,period,billing.now()))
+    db.execute("UPDATE billing_orders SET payment_state='order_queued' WHERE id=?",(order_id,))
 
 
 def queue_renewals(db):
     period=billing.billing_month()[0]
     for order in db.execute("SELECT o.* FROM billing_orders o JOIN billing_accounts a ON a.id=o.account_id "
                             "WHERE o.kind='subscription' AND o.provider='uniconta' AND o.status='approved' "
-                            "AND o.payment_state='invoiced' AND a.mode='monthly' AND a.payment_method='invoice'").fetchall():
-        db.execute("INSERT INTO billing_invoice_jobs(id,order_id,period,state,created) VALUES (?,?,?,'queued',?) "
-                   "ON CONFLICT(order_id,period) DO NOTHING",(secrets.token_hex(16),order["id"],period,billing.now()))
+                            "AND o.payment_state IN ('ordered','invoiced') AND a.mode='monthly' AND a.payment_method='invoice'").fetchall():
+        if db.execute("SELECT 1 FROM billing_invoice_jobs WHERE order_id=? AND period=?",(order["id"],period)).fetchone():
+            continue
+        db.execute("INSERT INTO billing_sales_order_jobs(id,order_id,source,receipt,period,state,created) VALUES (?,?,'uniconta',?,?,'queued',?) "
+                   "ON CONFLICT(source,order_id,receipt) DO NOTHING",(secrets.token_hex(16),order["id"],period,period,billing.now()))
 
 
 def decimal_ore(value):
@@ -121,19 +134,30 @@ def decimal_ore(value):
 
 def ensure_debtor(api,order,details):
     cvr=order["cvr"]
-    candidates=[d for d in api.query("DebtorClient",CompanyRegNo=cvr) if str(d.get("CompanyRegNo",""))==cvr]
+    card=order["payment_method"]=="card"
+    email=details.get("email") if card else order["invoice_email"]
+    name=details.get("name") if card else order["company"]
+    if not name or not email or not details.get("address") or not details.get("city") or not re.fullmatch(r"[0-9]{4}",details.get("postcode","")):
+        raise ValueError("Fakturaoplysninger mangler.")
+    if cvr and not re.fullmatch(r"[0-9]{8}",cvr):
+        raise ValueError("Ugyldigt dansk CVR.")
+    if not cvr and not card:
+        raise ValueError("Fakturakøb kræver CVR.")
+    account="DOX-"+cvr if cvr else "DOXC-"+hashlib.sha256(order["account_id"].encode()).hexdigest()[:12]
+    candidates=([d for d in api.query("DebtorClient",CompanyRegNo=cvr) if str(d.get("CompanyRegNo",""))==cvr]
+                if cvr else [d for d in api.query("DebtorClient",Account=account) if str(d.get("Account"))==account])
     if len(candidates)>1: raise ValueError("Flere debitorer har samme CVR.")
     if not candidates:
         # Deterministic account number ensures an interrupted create cannot be
         # duplicated. Group/terms/item are approved configuration, not guesses.
-        account="DOX-"+cvr
         if api.query("DebtorClient",Account=account):
             raise ValueError("Kontonummeret er allerede i brug.")
-        api.post("Crud/Insert/DebtorClient",{"Account":account,"Name":order["company"],"CompanyRegNo":cvr,
+        api.post("Crud/Insert/DebtorClient",{"Account":account,"Name":name,"CompanyRegNo":cvr,
                    "Address1":details["address"],"ZipCode":details["postcode"],"City":details["city"],
                    "Country":"Denmark","Currency":"DKK","VatZone":"Domestic","Group":os.environ["CANTELL_UNICONTA_DEBTOR_GROUP"],
-                   "PaymentTerms":os.environ["CANTELL_UNICONTA_PAYMENT_TERMS"],"InvoiceEmail":order["invoice_email"]})
-        candidates=[d for d in api.query("DebtorClient",Account=account) if str(d.get("Account"))==account and str(d.get("CompanyRegNo"))==cvr]
+                   "PaymentTerms":os.environ["CANTELL_UNICONTA_PAYMENT_TERMS"],"InvoiceEmail":email})
+        candidates=[d for d in api.query("DebtorClient",Account=account) if str(d.get("Account"))==account
+                    and str(d.get("CompanyRegNo") or "")==cvr]
     if len(candidates)!=1: raise ValueError("Debitoren kunne ikke bekræftes.")
     d=candidates[0]
     if (d.get("Blocked") is not False or d.get("CountryName")!="Denmark" or d.get("VatZone")!="Domestic"
@@ -141,12 +165,12 @@ def ensure_debtor(api,order,details):
             or d.get("InvoiceAccount") not in (None,"",d.get("Account")) or d.get("EndDiscountPct") or d.get("LineDiscountPct")):
         raise ValueError("Debitorens moms, valuta eller kreditvilkår kræver kontrol.")
     # Do not silently overwrite an existing customer's master data or email.
-    if str(d.get("InvoiceEmail") or "").strip().lower()!=order["invoice_email"].lower():
+    if str(d.get("InvoiceEmail") or "").strip().lower()!=email.lower():
         raise ValueError("Faktura-e-mail matcher ikke debitorens stamdata.")
     return str(d["Account"])
 
 
-def invoice(api,order,details,job):
+def sales_order(api,order,details,job):
     item=item_for_plan(order["plan_id"])
     items=[x for x in api.query("InvItemClient",Item=item) if str(x.get("Item"))==item]
     if (len(items)!=1 or items[0].get("Blocked") is not False
@@ -154,70 +178,72 @@ def invoice(api,order,details,job):
             or items[0].get("Group")!=os.environ["CANTELL_UNICONTA_ITEM_GROUP"]):
         raise ValueError("Dox-varenummeret kunne ikke bekræftes.")
     debtor=ensure_debtor(api,order,details)
-    ref="DOX-"+job["id"]
-    def matching(table):
-        return [r for r in api.query(table,Remark=ref) if r.get("Remark")==ref and str(r.get("Account"))==debtor]
-    # Recovery from an already posted invoice is read-only and must uniquely
-    # match verified debtor and total. Never create an additional invoice.
-    previous=matching("DebtorInvoiceClient")
-    if len(previous)>1: raise ValueError("Mulige dubletfakturaer.")
-    if previous:
-        created=previous[0]
-    else:
-        existing=matching("DebtorOrderClient")
-        if len(existing)>1: raise ValueError("Mulige dubletordrer.")
-        if not existing:
-            api.post("Crud/InsertMasterAndDetails/DebtorOrderClient/DebtorOrderLineClient",{
-                "Master":{"Account":debtor,"Remark":ref,"Requisition":order["reference"],"PricesInclVat":False},
-                "Details":[{"Item":item,"Qty":order["quantity"],"Price":order["price_ore"]/100,"Discount":0,
-                            "DiscountPct":0,"Text":"Cantell Dox – "+order["plan_name"]+" · "+job["period"]}]})
-            existing=matching("DebtorOrderClient")
-        if len(existing)!=1: raise ValueError("Salgsordren kunne ikke bekræftes.")
-        number=existing[0].get("OrderNumber")
-        if not str(number).isdigit(): raise ValueError("Ugyldigt ordrenummer.")
-        lines=api.query("DebtorOrderLineClient",OrderNumber=number)
-        if (len(lines)!=1 or str(lines[0].get("Item"))!=item or Decimal(str(lines[0].get("Qty")))!=order["quantity"]
-                or decimal_ore(lines[0].get("Price"))!=order["price_ore"] or lines[0].get("DiscountPct") or lines[0].get("Discount")):
-            raise ValueError("Varelinjen afviger fra det aftalte beløb.")
-        api.post("Invoice/GenerateDebtorInvoice",{"OrderNumber":int(number),"Date":datetime.now(DK).isoformat(),
-                                               "Simulate":False,"SendEmail":True,"SendXML":False})
-        previous=matching("DebtorInvoiceClient")
-        if len(previous)!=1: raise ValueError("Faktura kunne ikke genfindes efter postering.")
-        created=previous[0]
-    number=created.get("InvoiceNumber")
-    if decimal_ore(created.get("Amount", "-1")) != order["price_ore"]*order["quantity"]:
-        raise ValueError("Posteret beløb kunne ikke verificeres.")
-    if not str(number or "").isdigit():
-        raise ValueError("Fakturanummer kunne ikke verificeres.")
+    card=job["source"]=="stripe"
+    if card and (order["payment_method"]!="card" or not payments.PROVIDER_ID.fullmatch(job["receipt"])):
+        raise ValueError("Kortbetalingen kunne ikke verificeres.")
+    ref=("DOX-ST-" if card else "DOX-")+job["id"]
+    text="Cantell Dox – "+order["plan_name"]+" · "+job["period"]
+    if card:
+        text="BETALT VIA STRIPE – MÅ IKKE OPKRÆVES IGEN. "+text+" · Stripe-ref: "+job["receipt"]
+    def matching():
+        return [r for r in api.query("DebtorOrderClient",Remark=ref) if r.get("Remark")==ref and str(r.get("Account"))==debtor]
+    existing=matching()
+    if len(existing)>1: raise ValueError("Mulige dubletordrer.")
+    if not existing:
+        api.post("Crud/InsertMasterAndDetails/DebtorOrderClient/DebtorOrderLineClient",{
+            "Master":{"Account":debtor,"Remark":ref,"Requisition":order["reference"],"PricesInclVat":False},
+            "Details":[{"Item":item,"Qty":order["quantity"],"Price":order["price_ore"]/100,"Discount":0,
+                        "DiscountPct":0,"Text":text}]})
+        existing=matching()
+    if len(existing)!=1: raise ValueError("Salgsordren kunne ikke bekræftes.")
+    number=existing[0].get("OrderNumber")
+    if not str(number or "").isdigit(): raise ValueError("Ugyldigt ordrenummer.")
+    lines=api.query("DebtorOrderLineClient",OrderNumber=number)
+    if (len(lines)!=1 or str(lines[0].get("Item"))!=item or Decimal(str(lines[0].get("Qty")))!=order["quantity"]
+            or decimal_ore(lines[0].get("Price"))!=order["price_ore"] or lines[0].get("DiscountPct") or lines[0].get("Discount")
+            or (card and ("BETALT VIA STRIPE" not in str(lines[0].get("Text","")) or job["receipt"] not in str(lines[0].get("Text",""))))):
+        raise ValueError("Varelinjen afviger fra det aftalte beløb eller betalingsstatus.")
     return debtor,str(number)
 
 
-def process_one(database):
+def process_one(database,order_id=None):
     """Claim a job durably before any external write. A timeout is review,
     never an automatic retry, because an ERP may commit before responding."""
     if not ready(): return False
     with database() as db:
         db.lock_for_write()
         queue_renewals(db)
-        row=db.execute("SELECT * FROM billing_invoice_jobs WHERE state='queued' ORDER BY created LIMIT 1").fetchone()
+        row=db.execute("SELECT * FROM billing_sales_order_jobs WHERE state='queued' "+
+                       ("AND order_id=? " if order_id else "")+"ORDER BY created LIMIT 1",
+                       (order_id,) if order_id else ()).fetchone()
         if not row: return False
         job=dict(row)
         order=dict(payments.order_by_id(db,job["order_id"]))
         ds=db.execute("SELECT * FROM billing_invoice_details WHERE order_id=?",(order["id"],)).fetchone()
-        details=dict(ds) if ds else {}
-        db.execute("UPDATE billing_invoice_jobs SET state='processing' WHERE id=?",(job["id"],))
+        details=job if job["source"]=="stripe" else (dict(ds) if ds else {})
+        if job["source"]=="uniconta" and order["payment_state"]=="cancelled":
+            db.execute("UPDATE billing_sales_order_jobs SET state='cancelled' WHERE id=?",(job["id"],))
+            return True
+        if job["source"]=="stripe" and not db.execute("SELECT 1 FROM billing_period_receipts WHERE order_id=? AND provider='stripe' AND receipt=?",(order["id"],job["receipt"])).fetchone():
+            db.execute("UPDATE billing_sales_order_jobs SET state='review',detail=? WHERE id=?",("Stripe-kvittering mangler.",job["id"]))
+            return True
+        db.execute("UPDATE billing_sales_order_jobs SET state='processing' WHERE id=?",(job["id"],))
     try:
-        debtor,number=invoice(API(),order,details,job)
-        start,end=monthly_bounds(job["period"]) if order["kind"]=="subscription" else (0,0)
+        debtor,number=sales_order(API(),order,details,job)
         with database() as db:
             db.lock_for_write()
-            current=payments.order_by_id(db,order["id"])
-            payments.activate(db,current,"uniconta",number,start,end)
-            db.execute("UPDATE billing_invoice_jobs SET state='invoiced',debtor=?,invoice_number=? WHERE id=?",
+            if job["source"]=="uniconta":
+                start,end=monthly_bounds(job["period"]) if order["kind"]=="subscription" else (0,0)
+                current=payments.order_by_id(db,order["id"])
+                payments.activate(db,current,"uniconta","order-"+number,start,end)
+            db.execute("UPDATE billing_sales_order_jobs SET state='ordered',debtor=?,sales_order_number=? WHERE id=?",
                        (debtor,number,job["id"]))
     except Exception:
         with database() as db:
             db.lock_for_write()
-            db.execute("UPDATE billing_invoice_jobs SET state='review',detail=? WHERE id=?",
-                       ("Uniconta-resultatet kunne ikke verificeres. Kontrollér DOX-"+job["id"]+" før videre behandling.",job["id"]))
+            marker=("DOX-ST-" if job["source"]=="stripe" else "DOX-")+job["id"]
+            db.execute("UPDATE billing_sales_order_jobs SET state='review',detail=? WHERE id=?",
+                       ("Salgsordren kunne ikke verificeres. Kontrollér "+marker+" før videre behandling.",job["id"]))
+            if job["source"]=="uniconta" and order["status"]=="pending":
+                db.execute("UPDATE billing_orders SET payment_state='order_review' WHERE id=?",(order["id"],))
     return True

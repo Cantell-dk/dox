@@ -7,7 +7,10 @@ import hmac
 import json
 import os
 import re
+import secrets
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from urllib.error import URLError
@@ -51,6 +54,15 @@ def init(db):
         """CREATE TABLE IF NOT EXISTS billing_invoice_details (
           order_id TEXT PRIMARY KEY REFERENCES billing_orders(id), address TEXT NOT NULL,
           postcode TEXT NOT NULL, city TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS billing_sales_order_jobs (
+          id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES billing_orders(id),
+          source TEXT NOT NULL CHECK(source IN ('stripe','uniconta')),
+          receipt TEXT NOT NULL, period TEXT NOT NULL, state TEXT NOT NULL,
+          created BIGINT NOT NULL, debtor TEXT, sales_order_number TEXT,
+          name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+          address TEXT NOT NULL DEFAULT '', postcode TEXT NOT NULL DEFAULT '',
+          city TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '',
+          UNIQUE(source,order_id,receipt))""",
     ):
         db.execute(sql)
 
@@ -117,7 +129,7 @@ def checkout_start(db, user, order_id, origin):
     if order["kind"] == "subscription":
         other=db.execute("SELECT 1 FROM billing_orders WHERE account_id=? AND id<>? AND kind='subscription' "
                          "AND (status='approved' AND payment_state NOT IN ('cancelled','expired') "
-                         "OR status='pending' AND payment_state='invoice_queued')",(account["id"],order_id)).fetchone()
+                         "OR status='pending' AND payment_state IN ('invoice_queued','order_queued','order_review'))",(account["id"],order_id)).fetchone()
         if other: raise ValueError("Der findes allerede et abonnement eller en fakturaanmodning under behandling.")
         conflict = db.execute(
             "SELECT 1 FROM billing_orders o JOIN billing_checkouts c ON o.id=c.order_id "
@@ -194,7 +206,30 @@ def activate(db, order, provider, receipt, start, end):
     elif order["status"] != "approved":
         raise ValueError("Betalingen knytter sig til en afsluttet ordre. Kontakt Cantell.")
     db.execute("UPDATE billing_orders SET payment_state=?,provider=? WHERE id=?",
-               ("invoiced" if provider=="uniconta" else "paid",provider,order["id"]))
+               ("ordered" if provider=="uniconta" else "paid",provider,order["id"]))
+
+
+def expected_gross(order):
+    subtotal=order["price_ore"]*order["quantity"]
+    return subtotal+(subtotal*25+50)//100
+
+
+def queue_stripe_sale(db, order, receipt, period, name, email, address):
+    """Durably record every verified Stripe payment, including renewals.
+    No ERP call in the webhook and no automatic posting. Missing customer
+    details leave an explicit review job, not a lost paid sale."""
+    address=address or {}
+    name=str(order["company"] or name or "").strip()[:150]
+    email=str(email or order["invoice_email"] or "").strip()[:250]
+    street=" ".join(str(address.get(k) or "").strip() for k in ("line1","line2")).strip()[:150]
+    postcode=str(address.get("postal_code") or "").strip()
+    city=str(address.get("city") or "").strip()[:100]
+    valid=bool(name and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email) and street
+               and re.fullmatch(r"[0-9]{4}",postcode) and city and address.get("country")=="DK")
+    db.execute("INSERT INTO billing_sales_order_jobs(id,order_id,source,receipt,period,state,created,name,email,address,postcode,city,detail) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,order_id,receipt) DO NOTHING",
+               (secrets.token_hex(16),order["id"],"stripe",receipt,period,"queued" if valid else "review",billing.now(),
+                name,email,street,postcode[:12],city,"" if valid else "Kortbetalt – manglende fakturaoplysninger. Kontrollér Stripe-betalingen manuelt."))
 
 
 def apply_stripe_event(db,event):
@@ -219,10 +254,13 @@ def apply_stripe_event(db,event):
                 db.execute("INSERT INTO billing_stripe_customers VALUES (?,?) ON CONFLICT(order_id) DO NOTHING",(order["id"],customer))
             if order["kind"]=="credit" and obj.get("mode")=="payment" and obj.get("payment_status")=="paid":
                 intent=obj.get("payment_intent","")
-                if not PROVIDER_ID.fullmatch(str(intent)):
+                if (not PROVIDER_ID.fullmatch(str(intent)) or obj.get("amount_total")!=expected_gross(order)
+                        or obj.get("total_details",{}).get("amount_tax")!=expected_gross(order)-order["price_ore"]*order["quantity"]):
                     raise ValueError("Betaling kunne ikke verificeres.")
                 db.execute("UPDATE billing_checkouts SET session_id=?,payment_intent=? WHERE order_id=?", (obj["id"],intent,order["id"]))
                 activate(db,order,"stripe",intent,0,0)
+                customer_details=obj.get("customer_details") or {}
+                queue_stripe_sale(db,order,intent,"single",customer_details.get("name"),customer_details.get("email"),customer_details.get("address"))
             elif order["kind"]=="subscription" and obj.get("mode")=="subscription":
                 sub=obj.get("subscription","")
                 if not PROVIDER_ID.fullmatch(str(sub)):
@@ -238,7 +276,10 @@ def apply_stripe_event(db,event):
             c=db.execute("SELECT * FROM billing_checkouts WHERE order_id=?", (order["id"],)).fetchone()
             if not c or (c["subscription_id"] and c["subscription_id"]!=subscription) or order["kind"]!="subscription" or order["payment_method"]!="card":
                 raise ValueError("Stripe abonnement matcher ikke.")
-            if obj.get("status")!="paid" or not obj.get("paid") or obj.get("currency")!="dkk" or obj.get("amount_paid",0)<=0 or not PROVIDER_ID.fullmatch(str(subscription)):
+            if (obj.get("status")!="paid" or not obj.get("paid") or obj.get("currency")!="dkk"
+                    or obj.get("amount_paid")!=expected_gross(order) or obj.get("total")!=expected_gross(order)
+                    or obj.get("subtotal")!=order["price_ore"]*order["quantity"]
+                    or not PROVIDER_ID.fullmatch(str(subscription)) or not PROVIDER_ID.fullmatch(str(obj.get("id","")))):
                 raise ValueError("Fakturaen er ikke betalt.")
             # Invoices can arrive before checkout.session.completed; require
             # independent invoice address and immutable order metadata.
@@ -250,6 +291,9 @@ def apply_stripe_event(db,event):
                 db.execute("INSERT INTO billing_stripe_customers VALUES (?,?) ON CONFLICT(order_id) DO NOTHING",(order["id"],customer))
             db.execute("UPDATE billing_checkouts SET subscription_id=? WHERE order_id=?",(subscription,order["id"]))
             activate(db,order,"stripe",obj["id"],start,end)
+            zone=ZoneInfo("Europe/Copenhagen")
+            period=f"{datetime.fromtimestamp(start,zone):%d-%m-%Y} – {datetime.fromtimestamp(end,zone):%d-%m-%Y}"
+            queue_stripe_sale(db,order,obj["id"],period,obj.get("customer_name"),obj.get("customer_email"),obj.get("customer_address"))
     elif event_type=="checkout.session.expired":
         order=order_by_id(db,obj.get("metadata",{}).get("dox_order"))
         if order and order["status"]=="pending":
