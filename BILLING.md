@@ -50,30 +50,36 @@ The following switches are deliberately separate:
 - Uniconta requires commercial mode, `CANTELL_UNICONTA_ENABLED=1`,
   `CANTELL_UNICONTA_USERNAME`, `CANTELL_UNICONTA_PASSWORD`,
   `CANTELL_UNICONTA_COMPANY`, `CANTELL_UNICONTA_ITEM_MAP` (JSON mapping the
-  stable Dox plan IDs to distinct Uniconta service item numbers),
-  `CANTELL_UNICONTA_ITEM_GROUP` (approved service item group),
-  `CANTELL_UNICONTA_DEBTOR_GROUP`, `CANTELL_UNICONTA_PAYMENT_TERMS`.
-  The map must contain all four default plan IDs. An unmapped new plan fails
-  closed and does not create invoices. Keep the actual tenant's item mapping
-  in its deployment configuration, not the public source code.
-  Initial invoice requests are reviewed by an administrator. The worker uses
-  a unique order marker, verifies a Danish debtor and the configured service
-  item for the specific plan and its group, creates an order and posts an invoice via Uniconta Web API. Entitlement
-  begins only after the invoice is independently queried and confirmed. At
-  calendar month rollover previously approved invoice subscriptions renew until
-  cancelled. Ambiguous writes are reserved for manual review (never auto-retry).
-  EAN, non-Danish VAT and currency, or conflicting debtor data require manual
-  review. The Uniconta field mappings, tenant-specific configuration, actual
-  posting and mail delivery MUST be validated in a test company before enabling
-  production. Stripe payment settlement/accounting reconciliation with Uniconta
-  is not implemented by the invoice queue; decide this with Cantell accounting.
+  stable Dox plan IDs to distinct Uniconta service items), item group,
+  debtor group, and payment terms. The approved map is held in deployment
+  configuration. Both card purchases and invoice purchases create **sales
+  orders only**, including each confirmed recurring monthly payment or credit
+  renewal. Dox never generates, posts, or sends Uniconta invoices. The write
+  boundary permits only debtor creation and sales-order creation; the
+  Uniconta user requires no journal-posting or item-creation rights.
+  A credit purchase is submitted directly, without admin approval, and
+  receives its entitlement only after Uniconta independently confirms the
+  order and exact item, quantity, and price. Card entitlement is granted by
+  the signed verified Stripe receipt; that same transaction durably queues
+  the corresponding order, including each renewal. Card orders include a
+  prominent paid-via-Stripe note and receipt reference. The accounting team
+  invoices manually and reconciles the already-received Stripe payment;
+  Dox never posts payments or attempts a second charge. Ambiguous writes,
+  missing or conflicting debtor data, and EAN require manual review; never
+  blindly retry a provider write. Danish addresses, DKK and 25% exclusive VAT
+  apply. The actual tenant permissions, debtor/order field values, payment
+  marker and tax must be confirmed before commercial launch.
+- At the first commercial launch, explicitly set
+  `CANTELL_GRANDFATHER_ON_LAUNCH=1` to preserve all prelaunch accounts once.
+  New standard registrations require e-mail verification when commercial
+  mode is enabled. Existing, police, administrators and Pilot are exempt.
 
 Store all secrets as Azure Key Vault-backed Container App secret references.
 Do not place secrets in the repository, documentation, shell history, or logs.
 Use narrowly scoped provider credentials and verify the actual company and
-Stripe mode. Test actual Checkout and signed test webhooks, invoice creation,
+Stripe mode. Test actual Checkout and signed test webhooks, sales-order creation,
 mail, monthly rollover, cancellations/refunds and reconciliation before enabling
-live charging. This phase is gated; absent configuration no funds are charged
+live charging. Never test by posting a real invoice or charging a real card. This phase is gated; absent configuration no funds are charged
 and no invoices are posted. Do not equate mocked provider tests with production
 provider acceptance.
 
