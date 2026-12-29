@@ -641,7 +641,9 @@ def manage_team(db, actor, data):
             db.execute("INSERT INTO teams(owner_id,name,invite) VALUES(?,?,?)",
                        (actor,name.strip(),secrets.token_urlsafe(24)))
             team_id = actor
+            billing.create_team_account(db, actor)
         else:
+            billing.prevent_hidden_personal_purchase(db, actor)
             key = data.get("key")
             team = db.execute("SELECT owner_id FROM teams WHERE invite=?", (key.strip(),)).fetchone() if isinstance(key,str) else None
             if not team:
@@ -714,6 +716,7 @@ def transfer_team(db, owner, preferred):
         db.execute("UPDATE team_members SET team_id=? WHERE team_id=?",(successor,owner))
         db.execute("UPDATE official_cantell_team SET team_id=? WHERE team_id=?",(successor,owner))
     else:
+        billing.dissolve_team_account(db, owner)
         db.execute("DELETE FROM team_members WHERE team_id=?", (owner,))
         db.execute("DELETE FROM official_cantell_team WHERE team_id=?", (owner,))
     db.execute("DELETE FROM teams WHERE owner_id=?", (owner,))
@@ -1251,6 +1254,8 @@ class Handler(BaseHTTPRequestHandler):
                     if billing.commercial_enabled() and not uniconta_integration.ready():
                         raise ValueError("Kortbetaling er endnu ikke tilgængelig.")
                     result["checkoutUrl"] = payments.checkout_start(db,user,data.get("id"),self.server.origin)
+                elif data.get("action") == "cancelSubscription":
+                    result.update(payments.cancel_subscription(db,user))
                 elif data.get("action") == "manageSubscription":
                     result.update(payments.manage_subscription(db,user,self.server.origin))
                 else:
