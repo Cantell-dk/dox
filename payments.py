@@ -9,7 +9,7 @@ import os
 import re
 import secrets
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -63,6 +63,8 @@ def init(db):
           address TEXT NOT NULL DEFAULT '', postcode TEXT NOT NULL DEFAULT '',
           city TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '',
           UNIQUE(source,order_id,receipt))""",
+        """CREATE TABLE IF NOT EXISTS billing_sales_order_amounts (
+          job_id TEXT PRIMARY KEY REFERENCES billing_sales_order_jobs(id), price_ore INTEGER NOT NULL CHECK(price_ore>=0))""",
     ):
         db.execute(sql)
 
@@ -83,10 +85,10 @@ def stripe_api(path, fields=None, idempotency=None):
             return json.load(result)
     except (URLError, OSError, ValueError):
         # Never log keys, request payloads or Stripe's potentially sensitive responses.
-        raise RuntimeError("Kunne ikke kontakte Stripe. Prøv igen via den eksisterende anmodning.") from None
+        raise RuntimeError("Betalingssystemet kunne ikke kontaktes. Prøv igen.") from None
 
 
-def checkout_fields(order, email, origin):
+def checkout_fields(order, email, origin, calendar=None):
     subscription = order["kind"] == "subscription"
     order_id = order["id"]
     prefix = "line_items[0][price_data]"
@@ -111,6 +113,11 @@ def checkout_fields(order, email, origin):
     if subscription:
         result[prefix+"[recurring][interval]"] = "month"
         result["subscription_data[metadata][dox_order]"] = order_id
+        if calendar:
+            result["subscription_data[billing_cycle_anchor]"] = str(calendar["anchor"])
+            result["subscription_data[proration_behavior]"] = "create_prorations"
+            # Never keep a session open beyond the quoted calendar period.
+            result["expires_at"]=str(min(calendar["quoted_at"]+23*3600,calendar["anchor"]-1))
     else:
         result["payment_intent_data[metadata][dox_order]"] = order_id
     return result
@@ -135,22 +142,33 @@ def checkout_start(db, user, order_id, origin):
             "SELECT 1 FROM billing_orders o JOIN billing_checkouts c ON o.id=c.order_id "
             "WHERE o.account_id=? AND o.id<>? AND o.kind='subscription' "
             "AND o.status IN ('pending','approved') AND o.payment_state NOT IN ('cancelled','expired')", (account["id"],order_id)).fetchone()
-        if conflict or account["mode"] == "monthly":
+        if conflict or billing.current(db,user)["mode"] == "monthly":
             raise ValueError("Der findes allerede et abonnement eller en åbent betalingsforløb. Kontakt Cantell ved ændring.")
     checkout = db.execute("SELECT * FROM billing_checkouts WHERE order_id=?", (order_id,)).fetchone()
     if checkout and checkout["checkout_url"]:
         return checkout["checkout_url"]
     if checkout and billing.now() - checkout["created"] > 23*3600:
         raise ValueError("Betalingsforløbet er udløbet; kontakt Cantell, før der forsøges igen.")
+    calendar=None
+    if order["kind"]=="subscription" and billing.commercial_enabled():
+        calendar=db.execute("SELECT * FROM billing_calendar_subscriptions WHERE order_id=?",(order_id,)).fetchone()
+        if not calendar:
+            stamp=billing.now()
+            _,anchor=billing.calendar_bounds(stamp,True)
+            # Stripe enforces a minimum checkout lifetime and a minimum charge.
+            if anchor-stamp<31*60 or expected_gross(order,billing.prorated_ore(order["price_ore"],stamp,True))<250:
+                raise ValueError("Det resterende beløb for måneden er for lille til kortbetaling. Vælg faktura eller bestil ved månedsskiftet.")
+            db.execute("INSERT INTO billing_calendar_subscriptions VALUES (?,?,?)",(order_id,anchor,stamp))
+            calendar=db.execute("SELECT * FROM billing_calendar_subscriptions WHERE order_id=?",(order_id,)).fetchone()
     db.execute("INSERT INTO billing_checkouts(order_id,created) VALUES (?,?) ON CONFLICT(order_id) DO NOTHING",(order_id,billing.now()))
     # Reserve durably before calling provider. Stripe's idempotency key protects
     # a retry if the request reached Stripe but the response was lost.
     db.commit()
-    session = stripe_api("checkout/sessions", checkout_fields(order,order["invoice_email"] or user["email"],origin), "dox-"+order_id)
+    session = stripe_api("checkout/sessions", checkout_fields(order,order["invoice_email"] or user["email"],origin,calendar), "dox-"+order_id)
     session_id, url = session.get("id",""), session.get("url","")
     parsed = urlsplit(url)
     if not PROVIDER_ID.fullmatch(session_id) or not session_id.startswith("cs_") or parsed.scheme != "https" or parsed.hostname != "checkout.stripe.com":
-        raise RuntimeError("Stripe returnerede ikke en gyldig betalingsside.")
+        raise RuntimeError("Betalingssiden kunne ikke åbnes. Kontakt Cantell.")
     db.lock_for_write()
     db.execute("UPDATE billing_checkouts SET session_id=?,checkout_url=? WHERE order_id=?", (session_id,url,order_id))
     return url
@@ -180,18 +198,36 @@ def order_by_id(db, order_id):
     return db.execute("SELECT * FROM billing_orders WHERE id=?", (order_id,)).fetchone() if ORDER.fullmatch(str(order_id)) else None
 
 
-def invoice_period(invoice, order):
-    # API version is fixed for this endpoint. Only the exact subscription line
-    # belonging to this Dox order grants access; no prorated/unknown items.
-    lines = invoice.get("lines",{}).get("data",[])
+def invoice_period(invoice, order, calendar=None):
+    # A signed invoice must have exactly the quoted subscription line. New
+    # calendar subscriptions permit a partial first period, never an unknown
+    # or discounted renewal. The actual validated amount is sent to accounting.
+    lines=invoice.get("lines",{}).get("data",[])
     if invoice.get("lines",{}).get("has_more") or len(lines)!=1:
         raise ValueError("Fakturaens abonnementslinje kunne ikke verificeres.")
-    item = lines[0]
-    start, end = item.get("period",{}).get("start"), item.get("period",{}).get("end")
-    if (item.get("proration") or item.get("amount")!=order["price_ore"]
-            or type(start) is not int or type(end) is not int or not 27*86400 <= end-start <= 32*86400):
+    item=lines[0]
+    start,end=item.get("period",{}).get("start"),item.get("period",{}).get("end")
+    amount=item.get("amount")
+    if type(start) is not int or type(end) is not int or end<=start or type(amount) is not int:
         raise ValueError("Fakturaperiode eller beløb kunne ikke verificeres.")
-    return start,end
+    if calendar:
+        price=item.get("price") or {}
+        if (price.get("unit_amount")!=order["price_ore"] or price.get("currency")!="dkk"
+                or (price.get("recurring") or {}).get("interval")!="month" or item.get("quantity")!=1
+                or item.get("discount_amounts")):
+            raise ValueError("Abonnementets pris kunne ikke verificeres.")
+        if end==calendar["anchor"]:
+            first_start=billing.calendar_bounds(calendar["quoted_at"],True)[0]
+            # Stripe calculates prorations in seconds, with currency rounding.
+            expected=(order["price_ore"]*(end-start)+(end-first_start)//2)//(end-first_start)
+            if not first_start<=start<end or start<calendar["quoted_at"]-120 or abs(amount-expected)>2:
+                raise ValueError("Beløbet for første måned kunne ikke verificeres.")
+        elif (start<calendar["anchor"] or billing.calendar_bounds(start,True)!=(start,end)
+                or item.get("proration") or amount!=order["price_ore"]):
+            raise ValueError("Fornyelsen svarer ikke til den aftalte kalendermåned.")
+    elif item.get("proration") or amount!=order["price_ore"] or not 27*86400<=end-start<=32*86400:
+        raise ValueError("Fakturaperiode eller beløb kunne ikke verificeres.")
+    return start,end,amount
 
 
 def activate(db, order, provider, receipt, start, end):
@@ -205,16 +241,16 @@ def activate(db, order, provider, receipt, start, end):
         billing.resolve_order(db,{"action":"approve","id":order["id"]}, verified=True)
     elif order["status"] != "approved":
         raise ValueError("Betalingen knytter sig til en afsluttet ordre. Kontakt Cantell.")
-    db.execute("UPDATE billing_orders SET payment_state=?,provider=? WHERE id=?",
-               ("ordered" if provider=="uniconta" else "paid",provider,order["id"]))
+    state="cancelled" if billing.cancellation(db,order["id"]) else ("ordered" if provider=="uniconta" else "paid")
+    db.execute("UPDATE billing_orders SET payment_state=?,provider=? WHERE id=?",(state,provider,order["id"]))
 
 
-def expected_gross(order):
-    subtotal=order["price_ore"]*order["quantity"]
+def expected_gross(order, amount=None):
+    subtotal=order["price_ore"]*order["quantity"] if amount is None else amount
     return subtotal+(subtotal*25+50)//100
 
 
-def queue_stripe_sale(db, order, receipt, period, name, email, address):
+def queue_stripe_sale(db, order, receipt, period, name, email, address, price_ore=None):
     """Durably record every verified Stripe payment, including renewals.
     No ERP call in the webhook and no automatic posting. Missing customer
     details leave an explicit review job, not a lost paid sale."""
@@ -234,10 +270,12 @@ def queue_stripe_sale(db, order, receipt, period, name, email, address):
         city=str(address.get("city") or "").strip()[:100]
     valid=bool(name and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email) and street
                and re.fullmatch(r"[0-9]{4}",postcode) and city and address.get("country")=="DK")
-    db.execute("INSERT INTO billing_sales_order_jobs(id,order_id,source,receipt,period,state,created,name,email,address,postcode,city,detail) "
-               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,order_id,receipt) DO NOTHING",
+    job=db.execute("INSERT INTO billing_sales_order_jobs(id,order_id,source,receipt,period,state,created,name,email,address,postcode,city,detail) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,order_id,receipt) DO NOTHING RETURNING id",
                (secrets.token_hex(16),order["id"],"stripe",receipt,period,"queued" if valid else "review",billing.now(),
-                name,email,street,postcode[:12],city,"" if valid else "Kortbetalt – manglende fakturaoplysninger. Kontrollér Stripe-betalingen manuelt."))
+                name,email,street,postcode[:12],city,"" if valid else "Kortbetalt – manglende fakturaoplysninger. Kontrollér Stripe-betalingen manuelt.")).fetchone()
+    if job and price_ore is not None:
+        db.execute("INSERT INTO billing_sales_order_amounts VALUES (?,?)",(job["id"],price_ore))
 
 
 def apply_stripe_event(db,event):
@@ -253,7 +291,7 @@ def apply_stripe_event(db,event):
             c=db.execute("SELECT * FROM billing_checkouts WHERE order_id=?", (order["id"],)).fetchone()
             if (not c or order["payment_method"]!="card" or (c["session_id"] and c["session_id"]!=obj.get("id"))
                     or obj.get("client_reference_id")!=order["id"] or obj.get("currency")!="dkk"
-                    or obj.get("amount_subtotal")!=order["price_ore"]*order["quantity"]):
+                    or (order["kind"]=="credit" and obj.get("amount_subtotal")!=order["price_ore"]*order["quantity"])):
                 raise ValueError("Stripe Checkout matcher ikke bestillingen.")
             if obj.get("customer_details",{}).get("address",{}).get("country")!="DK":
                 raise ValueError("Kun danske fakturaadresser er understøttet.")
@@ -284,16 +322,17 @@ def apply_stripe_event(db,event):
             c=db.execute("SELECT * FROM billing_checkouts WHERE order_id=?", (order["id"],)).fetchone()
             if not c or (c["subscription_id"] and c["subscription_id"]!=subscription) or order["kind"]!="subscription" or order["payment_method"]!="card":
                 raise ValueError("Stripe abonnement matcher ikke.")
+            calendar=db.execute("SELECT * FROM billing_calendar_subscriptions WHERE order_id=?",(order["id"],)).fetchone()
+            start,end,amount=invoice_period(obj,order,calendar)
             if (obj.get("status")!="paid" or not obj.get("paid") or obj.get("currency")!="dkk"
-                    or obj.get("amount_paid")!=expected_gross(order) or obj.get("total")!=expected_gross(order)
-                    or obj.get("subtotal")!=order["price_ore"]*order["quantity"]
+                    or obj.get("amount_paid")!=expected_gross(order,amount) or obj.get("total")!=expected_gross(order,amount)
+                    or obj.get("subtotal")!=amount
                     or not PROVIDER_ID.fullmatch(str(subscription)) or not PROVIDER_ID.fullmatch(str(obj.get("id","")))):
                 raise ValueError("Fakturaen er ikke betalt.")
             # Invoices can arrive before checkout.session.completed; require
             # independent invoice address and immutable order metadata.
             if (obj.get("customer_address") or {}).get("country")!="DK":
                 raise ValueError("Kun danske fakturaadresser er understøttet.")
-            start,end=invoice_period(obj,order)
             customer=obj.get("customer")
             if isinstance(customer,str) and customer.startswith("cus_"):
                 db.execute("INSERT INTO billing_stripe_customers VALUES (?,?) ON CONFLICT(order_id) DO NOTHING",(order["id"],customer))
@@ -301,7 +340,7 @@ def apply_stripe_event(db,event):
             activate(db,order,"stripe",obj["id"],start,end)
             zone=ZoneInfo("Europe/Copenhagen")
             period=f"{datetime.fromtimestamp(start,zone):%d-%m-%Y} – {datetime.fromtimestamp(end,zone):%d-%m-%Y}"
-            queue_stripe_sale(db,order,obj["id"],period,obj.get("customer_name"),obj.get("customer_email"),obj.get("customer_address"))
+            queue_stripe_sale(db,order,obj["id"],period,obj.get("customer_name"),obj.get("customer_email"),obj.get("customer_address"),amount)
     elif event_type=="checkout.session.expired":
         order=order_by_id(db,obj.get("metadata",{}).get("dox_order"))
         if order and order["status"]=="pending":
@@ -320,6 +359,37 @@ def apply_stripe_event(db,event):
                 # require manual reconciliation. Paid periods expire naturally.
     db.execute("INSERT INTO billing_provider_events VALUES ('stripe',?,?,?)", (event["id"],billing.now(),event_type))
 
+def cancel_subscription(db,user):
+    target=billing.scope(db,user["id"])
+    acct=billing.account_for(db,*target[:2])
+    if not acct or target[1]!=user["id"]:
+        raise ValueError("Kun kontoejeren kan opsige abonnementet.")
+    order=billing.subscription_order(db,acct["id"])
+    if not order:
+        raise ValueError("Der findes ikke et aktivt abonnement.")
+    scheduled=billing.cancellation(db,order["id"])
+    if scheduled:
+        return {"cancelled":True}
+    if order["payment_state"] in ("cancelled","expired"):
+        raise ValueError("Abonnementet er allerede afsluttet.")
+    if order["provider"]=="uniconta":
+        end=billing.calendar_bounds()[1]
+    elif order["provider"]=="stripe":
+        c=db.execute("SELECT c.subscription_id,u.customer_id FROM billing_checkouts c JOIN billing_stripe_customers u ON u.order_id=c.order_id WHERE c.order_id=?",(order["id"],)).fetchone()
+        if not c or not isinstance(c["subscription_id"],str) or not re.fullmatch(r"sub_[A-Za-z0-9_]{3,195}",c["subscription_id"]):
+            raise ValueError("Abonnementet kan ikke opsiges automatisk. Kontakt Cantell.")
+        sub=stripe_api("subscriptions/"+c["subscription_id"],{"cancel_at_period_end":"true"},"dox-cancel-"+order["id"])
+        end=sub.get("current_period_end")
+        if (sub.get("id")!=c["subscription_id"] or sub.get("customer")!=c["customer_id"]
+                or sub.get("cancel_at_period_end") is not True or type(end) is not int or end<=billing.now()):
+            raise ValueError("Opsigelsen kunne ikke bekræftes. Kontakt Cantell.")
+    else:
+        raise ValueError("Abonnementet kan ikke opsiges automatisk. Kontakt Cantell.")
+    db.execute("INSERT INTO billing_subscription_cancellations VALUES (?,?,?)",(order["id"],end,billing.now()))
+    db.execute("UPDATE billing_orders SET payment_state='cancelled' WHERE id=?",(order["id"],))
+    return {"cancelled":True}
+
+
 def manage_subscription(db,user,origin):
     target=billing.scope(db,user["id"])
     acct=billing.account_for(db,*target[:2])
@@ -330,11 +400,10 @@ def manage_subscription(db,user,origin):
                      "AND o.provider IS NOT NULL ORDER BY o.resolved DESC LIMIT 1",(acct["id"],)).fetchone()
     if not order: raise ValueError("Der findes ikke et aktivt betalingsabonnement.")
     if order["provider"]=="uniconta":
-        db.execute("UPDATE billing_orders SET payment_state='cancelled' WHERE id=?",(order["id"],))
-        return {"cancelled":True}
-    if not order["customer_id"] or not stripe_ready(): raise ValueError("Stripe-administration er endnu ikke klar. Kontakt Cantell.")
-    session=stripe_api("billing_portal/sessions",{"customer":order["customer_id"],"return_url":origin+"/abonnement"})
+        raise ValueError("Fakturaabonnementer har ikke et betalingskort.")
+    if not order["customer_id"] or not stripe_ready(): raise ValueError("Betalingsadministration er ikke tilgængelig. Kontakt Cantell.")
+    session=stripe_api("billing_portal/sessions",{"customer":order["customer_id"],"return_url":origin+"/abonnement","flow_data[type]":"payment_method_update","flow_data[after_completion][type]":"redirect","flow_data[after_completion][redirect][return_url]":origin+"/abonnement"})
     url=session.get("url","")
     parsed=urlsplit(url)
-    if parsed.scheme!="https" or parsed.hostname!="billing.stripe.com": raise RuntimeError("Stripe returnerede ikke en gyldig administrationsside.")
+    if parsed.scheme!="https" or parsed.hostname!="billing.stripe.com": raise RuntimeError("Betalingsadministrationen kunne ikke åbnes. Kontakt Cantell.")
     return {"checkoutUrl":url}
