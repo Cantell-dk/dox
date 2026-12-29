@@ -112,8 +112,13 @@ def queue(db,order_id):
         raise ValueError("Tidligere fakturakø kræver manuel kontrol.")
     if db.execute("SELECT 1 FROM billing_sales_order_jobs WHERE order_id=?",(order_id,)).fetchone():
         return
-    db.execute("INSERT INTO billing_sales_order_jobs(id,order_id,source,receipt,period,state,created) VALUES (?,?,'uniconta',?,?,'queued',?) "
-               "ON CONFLICT(source,order_id,receipt) DO NOTHING",(secrets.token_hex(16),order_id,period,period,billing.now()))
+    job=db.execute("INSERT INTO billing_sales_order_jobs(id,order_id,source,receipt,period,state,created) VALUES (?,?,'uniconta',?,?,'queued',?) "
+               "ON CONFLICT(source,order_id,receipt) DO NOTHING RETURNING id",(secrets.token_hex(16),order_id,period,period,billing.now())).fetchone()
+    if job and order["kind"]=="subscription" and billing.commercial_enabled():
+        stamp=billing.now()
+        _,end=monthly_bounds(period)
+        db.execute("INSERT INTO billing_calendar_subscriptions VALUES (?,?,?) ON CONFLICT(order_id) DO NOTHING",(order_id,end,stamp))
+        db.execute("INSERT INTO billing_sales_order_amounts VALUES (?,?)",(job["id"],billing.prorated_ore(order["price_ore"],stamp)))
     db.execute("UPDATE billing_orders SET payment_state='order_queued' WHERE id=?",(order_id,))
 
 
@@ -121,7 +126,9 @@ def queue_renewals(db):
     period=billing.billing_month()[0]
     for order in db.execute("SELECT o.* FROM billing_orders o JOIN billing_accounts a ON a.id=o.account_id "
                             "WHERE o.kind='subscription' AND o.provider='uniconta' AND o.status='approved' "
-                            "AND o.payment_state IN ('ordered','invoiced') AND a.mode='monthly' AND a.payment_method='invoice'").fetchall():
+                            "AND (o.payment_state IN ('ordered','invoiced') OR (o.payment_state='cancelled' AND EXISTS "
+                            "(SELECT 1 FROM billing_subscription_cancellations c WHERE c.order_id=o.id AND c.effective_at>?))) "
+                            "AND a.mode='monthly' AND a.payment_method='invoice'",(billing.now(),)).fetchall():
         if db.execute("SELECT 1 FROM billing_invoice_jobs WHERE order_id=? AND period=?",(order["id"],period)).fetchone():
             continue
         db.execute("INSERT INTO billing_sales_order_jobs(id,order_id,source,receipt,period,state,created) VALUES (?,?,'uniconta',?,?,'queued',?) "
@@ -222,8 +229,13 @@ def process_one(database,order_id=None):
         ds=db.execute("SELECT * FROM billing_invoice_details WHERE order_id=?",(order["id"],)).fetchone()
         details=job if job["source"]=="stripe" else (dict(ds) if ds else {})
         if job["source"]=="uniconta" and order["payment_state"]=="cancelled":
-            db.execute("UPDATE billing_sales_order_jobs SET state='cancelled' WHERE id=?",(job["id"],))
-            return True
+            scheduled=billing.cancellation(db,order["id"])
+            if not scheduled or job["period"]=="single" or monthly_bounds(job["period"])[0]>=scheduled["effective_at"]:
+                db.execute("UPDATE billing_sales_order_jobs SET state='cancelled' WHERE id=?",(job["id"],))
+                return True
+        amount=db.execute("SELECT price_ore FROM billing_sales_order_amounts WHERE job_id=?",(job["id"],)).fetchone()
+        if amount:
+            order["price_ore"]=amount["price_ore"]
         if job["source"]=="stripe" and not db.execute("SELECT 1 FROM billing_period_receipts WHERE order_id=? AND provider='stripe' AND receipt=?",(order["id"],job["receipt"])).fetchone():
             db.execute("UPDATE billing_sales_order_jobs SET state='review',detail=? WHERE id=?",("Stripe-kvittering mangler.",job["id"]))
             return True
