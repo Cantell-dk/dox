@@ -1630,6 +1630,10 @@ class PortalTest(unittest.TestCase):
             expect(group(first)).to_be_visible()
             expect(group(first)).to_have_value("")
             expect(group(first).locator("option")).to_have_count(20)
+            self.assertTrue(first.locator(".sgg-control").evaluate(
+                "e => e.scrollWidth <= e.clientWidth + 1"))
+            # The floating editor actions are intentionally hidden on mobile.
+            page.set_viewport_size({"width": 1280, "height": 850})
             first.locator("[data-field=techEn]").fill("Test acid mixture")
             self.assertEqual(len(errors_for_groups()),1)
             page.locator("[data-editor-action=pdf]").click()
