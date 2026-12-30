@@ -41,7 +41,7 @@ function applyIataRecord(model,record) {
 
 function clearIataSelection(model) {
   for (const line of [model.air,...model.packages]) Object.assign(line,radFields());
-  Object.assign(model,{id:"",search:"",productId:"",productName:""});
+  Object.assign(model,{id:"",search:"",productId:"",productName:"",segregationGroup:""});
   applyIataRecord(model,undefined);
   Object.assign(model.air,{number:"",classification:"",label:"",search:""});
 }
@@ -209,6 +209,7 @@ function restoreIataSelection(card,model) {
     row = matches[0].row;
     model.id = card.dataset.selectedId = row.id;
     model.name = matches[0].index;
+    model.segregationGroup = "";
     line.classification = row.id + ":" + model.name;
   }
   if (!row?.names[model.name]) return false;
@@ -236,7 +237,7 @@ function chooseIataReference(card,model,{record,label,sea}) {
       card.querySelector('[data-field="techDa"]').value = "";
       card.querySelector('[data-field="techEn"]').value = "";
     }
-    Object.assign(model,{id:"",name:0,productId:"",productName:"",source:"catalog",search:record.number});
+    Object.assign(model,{id:"",name:0,productId:"",productName:"",source:"catalog",search:record.number,segregationGroup:""});
     card.dataset.selectedId = card.dataset.productId = "";
   }
   applyIataRecord(model,record);

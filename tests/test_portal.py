@@ -1583,6 +1583,118 @@ class PortalTest(unittest.TestCase):
             self.assertNotIn("II-YELLOW", page.evaluate("window.render"))
             browser.close()
 
+    def test_segregation_group_fingerprint(self):
+        from server_render import fingerprint
+        previous = {"rows": [{"id": "1760-1"}]}
+        def with_group(value):
+            return json.dumps({"rows": [{"id": "1760-1", "segregationGroup": value}]})
+        self.assertEqual(fingerprint(json.dumps(previous), "multimodal"), fingerprint(with_group("none"), "multimodal"))
+        self.assertEqual(fingerprint(json.dumps(previous), "multimodal"), fingerprint(with_group(""), "multimodal"))
+        self.assertNotEqual(fingerprint(with_group("SGG1"), "multimodal"), fingerprint(with_group("SGG18"), "multimodal"))
+        self.assertEqual(fingerprint(with_group("SGG1"), "adr"), fingerprint(with_group("SGG18"), "adr"))
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_multimodal_segregation_groups(self):
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin, viewport={"width": 390, "height": 850})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            account = {"email": "sgg-check@example.com", "password": secrets.token_urlsafe(24)}
+            for endpoint, body in [("register", {**account, "name": "SGG Test"}), ("login", account)]:
+                self.assertTrue(page.request.post("/api/" + endpoint, headers={"Origin": self.origin}, data=body).ok)
+            page.goto("/dokument?version=multimodal")
+            editor = page.frame_locator("#editor")
+            cards = editor.locator(".goods-card")
+            first = cards.first
+            def pick(card,un):
+                card.locator(".search").click()
+                card.locator(".search").fill(un)
+                card.locator(".suggestions button").first.click()
+            def group(card):
+                return card.locator("[data-field=segregationGroup]")
+            def errors_for_groups():
+                return editor.locator("body").evaluate("""() => {
+                    const errors = [];
+                    validate((message,selector) => {if (selector.includes("segregationGroup")) errors.push(message)});
+                    return errors;
+                }""")
+            def pdf_rows():
+                return editor.locator("body").evaluate("""() => {
+                    const pdf = makeMultimodalPdf();
+                    return [...pdf.querySelectorAll(".imdg-goods tbody tr")].map(tr => tr.innerText);
+                }""")
+            expect(group(first)).to_be_hidden()
+            pick(first,"1760")
+            expect(group(first)).to_be_visible()
+            expect(group(first)).to_have_value("")
+            expect(group(first).locator("option")).to_have_count(20)
+            first.locator("[data-field=techEn]").fill("Test acid mixture")
+            self.assertEqual(len(errors_for_groups()),1)
+            page.locator("[data-editor-action=pdf]").click()
+            expect(group(first)).to_have_attribute("aria-invalid","true")
+            group(first).select_option("SGG1")
+            self.assertEqual(errors_for_groups(),[])
+            self.assertIn("IMDG Code segregation group SGG1",pdf_rows()[0])
+            first.locator(".sgg-more summary").click()
+            first.locator("[data-sgg-extra]").first.select_option("SGG7")
+            self.assertIn("IMDG Code segregation group SGG7",pdf_rows()[0])
+            first.locator("[data-sgg-extra]").first.select_option("")
+            self.assertNotIn("SGG7",pdf_rows()[0])
+            page.locator("[data-editor-action=add]").click()
+            second = cards.last
+            pick(second,"1760")
+            second.locator("[data-field=techEn]").fill("Test alkali mixture")
+            group(second).select_option("SGG18")
+            texts = pdf_rows()
+            self.assertIn("IMDG Code segregation group SGG1",texts[0])
+            self.assertNotIn("SGG18",texts[0])
+            self.assertIn("IMDG Code segregation group SGG18",texts[1])
+            self.assertNotRegex(texts[1],r"\bSGG1\b")
+            group(second).select_option("none")
+            self.assertNotIn("IMDG Code segregation group",pdf_rows()[1])
+            self.assertEqual(errors_for_groups(),[])
+            group(second).select_option("SGG18")
+            # A preassigned N.O.S. group is not a new declaration. Group
+            # membership still participates in the existing segregation check.
+            pick(first,"3264")
+            expect(group(first)).to_be_hidden()
+            self.assertNotIn("IMDG Code segregation group",pdf_rows()[0])
+            expect(editor.locator("#segregation")).to_contain_text("SGG18")
+            pick(first,"2742")
+            expect(group(first)).to_be_hidden()
+            pick(first,"1789")
+            expect(group(first)).to_be_hidden()
+            pick(first,"1993")
+            expect(group(first)).to_be_visible()
+            group(first).select_option("none")
+            page.locator('#document-mode label:has(input[value="adr"])').click()
+            expect(group(first)).to_be_hidden()
+            expect(group(second)).to_be_hidden()
+            self.assertNotIn("IMDG Code segregation group",editor.locator("body").evaluate("() => makePdfNode().textContent"))
+            page.locator('#document-mode label:has(input[value="rid"])').click()
+            expect(group(second)).to_be_hidden()
+            page.locator('#document-mode label:has(input[value="iata"])').click()
+            expect(group(second)).to_be_hidden()
+            page.locator('#document-mode label:has(input[value="multimodal"])').click()
+            expect(group(second)).to_have_value("SGG18")
+            second.locator("[data-field=techEn]").fill("Changed technical name")
+            expect(group(second)).to_have_value("")
+            group(second).select_option("SGG18")
+            # Verify sanitized snapshots used for saved drafts and the server renderer.
+            self.assertEqual(editor.locator("body").evaluate("""() => {
+                const restored = sanitizeDraft(JSON.parse(JSON.stringify(draft)));
+                return restored.rows.map(row => row.segregationGroup);
+            }"""), ["none","SGG18"])
+            self.assertEqual(editor.locator("body").evaluate("""() => sanitizeDraft({
+                rows:[{...draft.rows[1],segregationGroup:"SGG99"}]
+            }).rows[0].segregationGroup"""), "")
+            pick(second,"1760")
+            expect(group(second)).to_have_value("")
+            self.assertEqual(errors,[])
+            browser.close()
+
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
     def test_segregation_and_modal_lookup(self):
         from playwright.sync_api import expect, sync_playwright
