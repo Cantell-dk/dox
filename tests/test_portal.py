@@ -901,6 +901,110 @@ class PortalTest(unittest.TestCase):
                         self.assertIn("Total: 50 points",case["mixed"])
             browser.close()
 
+    @unittest.skipUnless(os.environ.get("CANTELL_SERVER_PDF")=="1" and os.environ.get("CANTELL_BROWSER_TESTS"),"Server PDF test is opt-in")
+    def test_server_pdf_protected_download_multipage_all_modes(self):
+        """Generate the real preview and print PDF for thirty synthetic rows."""
+        from playwright.sync_api import sync_playwright
+        import re
+        import shutil
+        from collections import Counter
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(base_url=self.origin)
+            creds = {"email":"multipage-layout@example.com","name":"Layout Test","password":secrets.token_urlsafe(24)}
+            for endpoint in ("register","login"):
+                self.assertTrue(page.request.post("/api/"+endpoint,headers={"Origin":self.origin},data=creds).ok)
+            page.goto("/dokument")
+            editor = page.frame_locator("#editor")
+            editor.locator("#sender").wait_for()
+            snapshot = editor.locator("body").evaluate("""() => {
+                const sample = initialDoc();
+                const originalEdition = draft.iataEdition;
+                draft.iataEdition = String(boot.iata.edition);
+                try {
+                    Object.assign(sample,{
+                        sender:"TEST SHIPPER - NOT FOR TRANSPORT\\nTest address\\nDenmark",
+                        recipient:"TEST CONSIGNEE\\nTest address\\nSweden",
+                        issuer:"Cantell Dox - layout test",
+                        issuerName:"Test Signatory",
+                        issuerPlace:"Test location",
+                        date:"2026-12-30",
+                        documentNumber:"TEST-MULTIPAGE",
+                        reference:"TEST-30-LINES",
+                        additional:"LAYOUT TEST - NOT FOR TRANSPORT",
+                        iataHandling:"LAYOUT TEST - NOT FOR TRANSPORT",
+                        iataEdition:draft.iataEdition,
+                        iataDeparture:"CPH",
+                        iataDestination:"ARN",
+                        loadingPort:"Test loading port",
+                        dischargePort:"Test discharge port",
+                        destination:"Test destination",
+                        carriageClause:true,
+                        iataCarriageClause:true,
+                        rows:Array.from({length:30},(_,index) => {
+                            const id = ["1088-1","1090-1"][index % 2];
+                            const qty = String((101+index)/100);
+                            const item = {...defaultRow(),id,name:0,count:"1",
+                                pack:index % 2 ? "1A1 Ståltromle(r)" : "3H1 Plastdunk(e)",
+                                amount:qty,unit:"L",perPackage:false,
+                                marks:"TEST-" + String(index+1).padStart(2,"0"),
+                                seaValues:{litres:qty,gross:"2.5"}};
+                            const record = adrIataMatches(byId.get(id),0,item)
+                                .find(entry => entry.options.some(option => option[0]==="pax" && option[3]==="L" && option[2]>=Number(qty)));
+                            if (!record) throw new Error("Missing test IATA record for " + id);
+                            applyIataRecord(item,record);
+                            Object.assign(item.air,{option:"pax",quantity:qty,unit:"L"});
+                            return item;
+                        })
+                    });
+                    return JSON.stringify(sample);
+                } finally {
+                    draft.iataEdition = originalEdition;
+                }
+            }""")
+            self.assertEqual(len(json.loads(snapshot)["rows"]),30)
+            for mode in ("adr","rid","multimodal","iata"):
+                with self.subTest(mode=mode):
+                    response = page.request.post("/api/documents/preview",
+                        headers={"Origin":self.origin},
+                        data={"mode":mode,"snapshot":snapshot},timeout=120000)
+                    self.assertTrue(response.ok,response.text())
+                    preview = response.json()
+                    self.check_preview_images(preview, "multipage-"+mode.upper())
+                    page_count = len(preview["pages"])
+                    self.assertGreater(page_count,1)
+                    with server.database() as db:
+                        row = db.execute("SELECT pdf,snapshot FROM billing_pdf_previews WHERE token=?",(preview["token"],)).fetchone()
+                        self.assertIsNotNone(row)
+                        pdf = bytes(row["pdf"])
+                        self.assertEqual(len(json.loads(row["snapshot"])["rows"]),30)
+                        self.assertEqual(db.execute("SELECT COUNT(*) AS n FROM documents WHERE id=?",(preview["id"],)).fetchone()["n"],0)
+                    self.assertTrue(pdf.startswith(b"%PDF-"))
+                    output = os.environ.get("CANTELL_PREVIEW_ARTIFACTS")
+                    if output:
+                        (Path(output) / ("multipage-"+mode.upper()+".pdf")).write_bytes(pdf)
+                    if shutil.which("pdftotext"):
+                        printed = subprocess.run(["pdftotext","-layout","-","-"],input=pdf,capture_output=True,check=True).stdout.decode()
+                        pdf_pages = [p for p in printed.split("\f") if p.strip()]
+                        self.assertEqual(len(pdf_pages),page_count)
+                        for i,p in enumerate(pdf_pages,1):
+                            self.assertRegex(p,rf"Page\s+{i}\s+of\s+{page_count}")
+                            self.assertRegex(p,r"UN\s+(?:1088|1090)")
+                            if mode == "multimodal":
+                                self.assertEqual("Continuation Sheet" in p,i>1)
+                        for index in range(30):
+                            qty = str((101+index)/100).rstrip("0").rstrip(".")
+                            self.assertRegex(printed,rf"(?<![\d.]){re.escape(qty)}\s*L\b",f"Missing quantity {qty} on {mode}")
+                        numbers = Counter(re.findall(r"UN\s+(1088|1090)\b",printed))
+                        expected = 30 if mode == "adr" else 15
+                        self.assertEqual(numbers,{"1088":expected,"1090":expected},f"UN references in {mode}")
+                        if mode == "multimodal":
+                            for i in range(1,31):
+                                self.assertIn(f"TEST-{i:02}",printed)
+                    print(f"MULTIPAGE {mode.upper()}: {page_count} pages / 30 goods lines / no document saved",flush=True)
+            browser.close()
+
     def test_invalid_credentials_return_unauthorized_on_repeated_attempts(self):
         browser = self.browser()
         credentials = {"email": "invalid-login@example.com", "password": "invalid-password"}
