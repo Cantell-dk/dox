@@ -98,12 +98,12 @@ def render(html,mode):
                      overlay.style.cssText="position:absolute;inset:0;pointer-events:none;z-index:10000;overflow:hidden;mix-blend-mode:multiply";
                      for(const top of [14,39,64,89]){
                        const text=document.createElement("div");
-                       text.textContent="FORHÅNDSVISNING · IKKE TIL TRANSPORT";
+                       text.textContent="FORHÅNDSVISNING";
                        text.style.cssText="position:absolute;left:2%;width:96%;text-align:center;top:"+top+"%;transform:rotate(-25deg);font:bold 23px Arial;color:rgba(143,25,25,.24);white-space:nowrap";
                        overlay.append(text);
                      }
                      const notice=document.createElement("div");
-                     notice.textContent="FORHÅNDSVISNING · IKKE TIL TRANSPORT";
+                     notice.textContent="FORHÅNDSVISNING";
                      notice.style.cssText="position:absolute;left:40px;right:40px;bottom:7px;text-align:center;font:bold 11px/14px Arial;color:#8f1919;white-space:nowrap";
                      overlay.append(notice);
                      paper.append(overlay);
