@@ -839,7 +839,7 @@ class PortalTest(unittest.TestCase):
                 self.assertIn("Total: 52.2 points",printed)
                 self.assertIn("IMDG Code segregation group SGG1",printed)
                 self.assertIn("(17.4 L)",printed)
-                self.assertNotIn("IKKE TIL TRANSPORT",printed)
+                self.assertNotIn("FORHÅNDSVISNING",printed)
             page.locator("#modal header button").first.click()
             page.locator('#document-mode label:has(input[value="adr"])').click()
             road = editor.locator("body").evaluate("() => makePdfNode().textContent")
