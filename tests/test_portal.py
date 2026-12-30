@@ -736,6 +736,80 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(other.request.post("/api/documents",headers={"Origin":self.origin},data={"previewToken":preview["token"]}).status,400)
             browser.close()
 
+
+    @unittest.skipUnless(os.environ.get("CANTELL_SERVER_PDF")=="1" and os.environ.get("CANTELL_BROWSER_TESTS"),"Server PDF test is opt-in")
+    def test_server_pdf_protected_download_multimodal_points(self):
+        from playwright.sync_api import sync_playwright, expect
+        import shutil
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(base_url=self.origin, viewport={"width":1280,"height":900})
+            creds = {"email":"multimodal-points@example.com","name":"Points Test","password":secrets.token_urlsafe(24)}
+            for endpoint in ("register","login"):
+                self.assertTrue(page.request.post("/api/"+endpoint,headers={"Origin":self.origin},data=creds).ok)
+            page.goto("/dokument?version=multimodal")
+            editor = page.frame_locator("#editor")
+            card = editor.locator(".goods-card").first
+            editor.locator("#sender").fill("Test shipper, Denmark")
+            editor.locator("#recipient").fill("Test consignee, Sweden")
+            card.locator(".search").click()
+            card.locator(".search").fill("1760")
+            card.locator(".suggestions button").filter(has_text="· 8 · II").first.click()
+            self.assertEqual(editor.locator("body").evaluate("() => draft.rows[0].id"),"1760-2")
+            card.locator("[data-field=techEn]").fill("Test acid mixture")
+            card.locator("[data-field=segregationGroup]").select_option("SGG1")
+            card.locator("[data-field=count]").fill("1")
+            card.locator("[data-field=pack]").fill("1H1 Plasttromle")
+            card.locator("[data-sea=net]").fill("20")
+            card.locator("[data-sea=gross]").fill("22")
+            # Kg alone cannot be used for a liquid's ADR small-load calculation.
+            self.assertEqual(editor.locator("body").evaluate("() => pointsEnglish()"),"")
+            expect(card.locator(".density-hints")).to_contain_text("ADR-frimængde: Angiv nettovolumen eller densitet.")
+            card.locator(".liquid-info summary").click()
+            card.locator("[data-field=density]").fill("1.15")
+            expect(card.locator(".density-hints")).not_to_contain_text("ADR-frimængde")
+            expected = "ADR transport category 2: 17.4 L · 52.2 points"
+            # Verify both automatic volume and intentional blank override,
+            # with no rounding of the eligibility calculation.
+            for blank in (False,True):
+                if blank:
+                    card.locator("[data-sea=litres]").fill("")
+                value = editor.locator("body").evaluate("() => pointsResult().sum")
+                self.assertAlmostEqual(value,20/1.15*3,places=10)
+                handling = editor.locator("body").evaluate("() => makeMultimodalPdf().querySelector('.imdg-handling').innerText")
+                self.assertIn(expected,handling)
+                self.assertIn("Total: 52.2 points",handling)
+            # Verify the real server renderer and stored temporary preview.
+            with page.expect_response(lambda r:r.url.endswith("/api/documents/preview"),timeout=60000) as response:
+                page.locator("[data-editor-action=pdf]").click()
+            self.assertTrue(response.value.ok,response.value.text())
+            preview = response.value.json()
+            self.assertTrue(preview["pages"])
+            with server.database() as db:
+                row = db.execute("SELECT pdf FROM billing_pdf_previews WHERE token=?",(preview["token"],)).fetchone()
+                self.assertIsNotNone(row)
+                pdf = bytes(row["pdf"])
+                self.assertTrue(pdf.startswith(b"%PDF-"))
+                self.assertEqual(db.execute("SELECT COUNT(*) AS n FROM documents WHERE id=?",(preview["id"],)).fetchone()["n"],0)
+            if shutil.which("pdftotext"):
+                printed = subprocess.run(["pdftotext","-","-"],input=pdf,capture_output=True,check=True).stdout.decode()
+                printed = " ".join(printed.split())
+                self.assertIn(expected,printed)
+                self.assertIn("Total: 52.2 points",printed)
+                self.assertIn("IMDG Code segregation group SGG1",printed)
+            page.locator("#modal header button").first.click()
+            page.locator('#document-mode label:has(input[value="adr"])').click()
+            road = editor.locator("body").evaluate("() => makePdfNode().textContent")
+            self.assertIn("17,4 L",road)
+            self.assertIn("52,2 point",road)
+            page.locator('#document-mode label:has(input[value="multimodal"])').click()
+            card.locator("[data-sea=litres]").fill("333")
+            self.assertIn("Total: 999 points",editor.locator("body").evaluate("() => pointsEnglish()"))
+            card.locator("[data-sea=litres]").fill("333.0001")
+            self.assertEqual(editor.locator("body").evaluate("() => pointsEnglish()"),"")
+            self.assertIn("333",editor.locator("body").evaluate("() => pointsResult().error"))
+            browser.close()
+
     def test_invalid_credentials_return_unauthorized_on_repeated_attempts(self):
         browser = self.browser()
         credentials = {"email": "invalid-login@example.com", "password": "invalid-password"}

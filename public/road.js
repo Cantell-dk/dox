@@ -206,6 +206,16 @@ function paintLiquids() {
     if (invalid) hints.push("Kontrollér densiteten i kg/L.");
     else if (automatic) hints.push("Rent stof ved 20 °C · Kontrollér mod sikkerhedsdatabladet.");
     else if (rho) hints.push("Produktspecifik densitet");
+    // IMDG accepts net mass, but ADR's small-load calculation for a liquid
+    // requires litres. Do not silently substitute kilograms for litres.
+    if (mode === "multimodal" && !rho && !model.bulk && !model.lq && model.id &&
+        ["1","2","3","4"].includes(category(byId.get(model.id) || {c:{}})) &&
+        [model,...model.packages].some(line => {
+          const sea = seaQuantities(model,line,true);
+          return positive(sea.net) && !positive(sea.litres);
+        })) {
+      hints.push("ADR-frimængde: Angiv nettovolumen eller densitet.");
+    }
     for (const [i,line] of [model,...model.packages].entries()) {
       const unit = line === model ? line.unit : line.roadUnit;
       const target = unit === "L" ? "kg" : "L";
@@ -1790,7 +1800,9 @@ function resetDocument() {
   save();
 }
 
-const formatPoint = value => value.toLocaleString("da-DK",{maximumFractionDigits:8});
+// Round the printed quantity/value only. Eligibility always uses the
+// original quantities and calculated points, including at the limits.
+const formatPoint = value => value.toLocaleString("da-DK",{maximumFractionDigits:1});
 function pointsResult() {
   const totals = new Map();
   let sum = 0;
@@ -1809,6 +1821,12 @@ function pointsResult() {
         amount = Number(model.air.quantity) * Number(model.count);
       } else {
         amount = Number(unit === "L" ? model.sea.litres : model.sea.net);
+        // A blank volume can be a deliberate sea-document field override.
+        // ADR can nevertheless calculate litres from a known mass/density.
+        if (mode === "multimodal" && unit === "L" && !model.sea.litres && positive(model.sea.net)) {
+          const rho = density(model);
+          if (rho) amount = Number(model.sea.net) / rho;
+        }
       }
     }
     // ADR 2027, 1.1.3.6.3. Calculate per packaging line before grouping.
@@ -1851,7 +1869,7 @@ const adrCarriageStatement = "Carriage in accordance with ADR 1.1.4.2.1";
 function pointsEnglish() {
   const result = pointsResult();
   if (!result.eligible) return "";
-  const format = value => value.toLocaleString("en-GB",{maximumFractionDigits:8});
+  const format = value => value.toLocaleString("en-GB",{maximumFractionDigits:1});
   return [...[...result.totals].sort().map(([tc,{quantities,points}]) =>
     `ADR transport category ${tc}: ${quantityText(quantities,format)} · ${format(points)} points`),
     `Total: ${format(result.sum)} points`].join("\n");
