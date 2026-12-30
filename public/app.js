@@ -725,7 +725,7 @@ async function editor() {
     if (historyId) params.set("history",historyId);
     if (copyId) params.set("copy",copyId);
     if (owner !== null) params.set("owner",owner);
-    for (const key of ["pick","pickProduct","pickAir"]) {
+    for (const key of ["pick","pickProduct","pickAir","pickAirEdition"]) {
       if (withSelection && query.has(key)) params.set(key,query.get(key));
     }
     frame.src = "/editor" + (params.size ? "?" + params : "");
@@ -751,10 +751,11 @@ async function editor() {
         ready = true;
         clearTimeout(loadTimeout);
         paintMode();
-        if (["pick","pickProduct","pickAir"].some(key => query.has(key))) {
+        if (["pick","pickProduct","pickAir","pickAirEdition"].some(key => query.has(key))) {
           query.delete("pick");
           query.delete("pickProduct");
           query.delete("pickAir");
+          query.delete("pickAirEdition");
           history.replaceState(null,"",location.pathname + (query.size ? "?" + query.toString() : ""));
         }
         status.textContent = "Kladden gemmes automatisk på din konto";
@@ -1217,7 +1218,7 @@ async function catalog() {
     </ul></details>`);
   const results = document.querySelector("#results");
   const count = document.querySelector("#count");
-  let rows, seaByUn, seaDefaults, seaCodes, airByNumber, edition;
+  let rows, seaByUn, seaDefaults, seaCodes, airByNumber, edition, iataDerived;
   try {
     const data = await api("/api/catalog?view=lookup");
     rows = [...data.rows];
@@ -1231,6 +1232,14 @@ async function catalog() {
       numbers.add("UN " + un);
     }
     edition = data.iata.edition;
+    iataDerived = Boolean(data.iata.catalogStatus && data.iata.verifiedAgainstDgr !== true);
+    if (iataDerived && data.iata.attribution) {
+      const sources = document.querySelector(".source-list ul");
+      const li = document.createElement("li");
+      li.textContent = [data.iata.attribution.BAM, data.iata.attribution.license, data.iata.attribution.dataset].filter(Boolean).join(" · ");
+      sources.append(li);
+    }
+
     airByNumber = new Map();
     for (const record of data.iata.entries) {
       if (!airByNumber.has(record.number)) airByNumber.set(record.number,[]);
@@ -1306,14 +1315,14 @@ async function catalog() {
       (seaFacts ? '<dl class="detail-grid">' + seaFacts + '</dl>' : ''),
       (sea ? sea.names.length : row.names.length && defaults) ? link("/dokument?version=multimodal&amp;pick=" + encodeURIComponent(sea?.id || row.id),"Brug i multimodalt dokument") : "") : "";
     const airInfo = air.length ? panel("IATA · Lufttransport · DGR " + clean(edition),
-      air.map(r => {
+      (iataDerived ? '<p class="note">Cantell-arbejdsdata baseret på ICAO 2027–2028; kontrollér mod IATA DGR 68.</p>' : "") + air.map(r => {
         const labels = {lq:"Begrænset mængde",pax:"Passager- og fragtfly",cao:"Kun fragtfly","cao-ia":"Kun fragtfly","cao-ib":"Kun fragtfly"};
         const instructions = r.options.map(([type,pi,max,unit,limit]) => fact(labels[type] || type,
           ["PI " + iataInstructionLabel(type,pi),max && unit ? max + " " + unit + " pr. kolli" : limit].filter(Boolean).join(" · "))).join("");
         return `<div class="lookup-variant"><strong>${clean(r.name)}</strong><p>Klasse ${clean(r.hazard)}${r.group ? " · PG " + clean(r.group) : ""}</p>
           ${r.note || r.allForbidden ? '<p class="note">' + clean(r.note || "Forbudt for passager- og fragtfly.") + '</p>' : ''}
           ${instructions ? '<dl class="detail-grid">' + instructions + '</dl>' : r.note || r.allForbidden ? '' : '<p>Ingen pakkeinstruktion angivet.</p>'}</div>`;
-      }).join(""),link("/dokument?version=iata&amp;" + (row.names.length ? "pick=" + encodeURIComponent(row.id) : "pickAir=" + encodeURIComponent(air[0].id)),"Vis i IATA-dokumentet")) : "";
+      }).join(""),link("/dokument?version=iata&amp;" + (row.names.length ? "pick=" + encodeURIComponent(row.id) : "pickAir=" + encodeURIComponent(air[0].id)) + "&amp;pickAirEdition=" + encodeURIComponent(edition),"Vis i IATA-dokumentet")) : "";
     openModal(`${number} · Klasse ${row.cl}`, `<div class="lookup-names"><strong>${clean(row.da)}</strong>
       ${row.en && row.en !== row.da ? '<p class="muted">' + clean(row.en) + '</p>' : ''}</div>${adrInfo}${seaInfo}${airInfo}`);
   });

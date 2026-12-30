@@ -62,7 +62,8 @@ function setPackagingDisabled(card, model, disabled) {
 }
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
-const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Copenhagen"}).format(new Date());
+const todayInCopenhagen = () => new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Copenhagen"}).format(new Date());
+const today = todayInCopenhagen();
 const multimodalFields = ["documentNumber","forwarder","emergencyPhone","vessel","loadingPort","dischargePort",
   "destination","container","seal","containerType","tare","totalGross","issuerPlace","issuerRole","carriageClause"];
 const common = ["sender","recipient","issuer","issuerName","date","reference","additional",...multimodalFields,...iataFields];
@@ -79,13 +80,13 @@ const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},innerPackages:[],packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
-const initialDoc = () => ({transportId:transportId(),iataTransportId:transportId(),ridTransportId:transportId(),iataOverpacks:[],sender:"", recipient:"", issuer:"", issuerName:"", date:today, reference:"",
+const initialDoc = () => ({transportId:transportId(),iataTransportId:transportId(),ridTransportId:transportId(),iataOverpacks:[],sender:"", recipient:"", issuer:"", issuerName:"", date:todayInCopenhagen(), reference:"",
   additional:"", logo:"", signature:"",
   iataAircraft:"pax", iataWaybill:"", iataDeparture:"", iataDestination:"",
-  iataEdition:String(Number(today.slice(0,4)) - 1959), iataHandling:"", iataCarriageClause:false,
+  iataEdition:defaultIataEdition(), iataHandling:"", iataCarriageClause:false,
   ...Object.fromEntries(multimodalFields.map(key => [key, key === "carriageClause" ? false : ""])), rows:[defaultRow()]});
 const userDefaults = boot.defaults || {};
-const newDocument = () => ({...initialDoc(),...userDefaults});
+const newDocument = () => ({...initialDoc(),...userDefaults,iataEdition:defaultIataEdition()});
 const load = (key, fallback) => {
   try {return JSON.parse(boot.draft[key]) ?? fallback;}
   catch {return fallback;}
@@ -102,6 +103,7 @@ function post(type, data) {
   parent.postMessage({type:"cantell:" + type,...data},"*");
 }
 function save() {
+  paintIataEditionStatus();
   paintLiquids();
   paintSegregation();
   paintMixedPackages();
@@ -1255,7 +1257,7 @@ function paintMode() {
   const multimodal = mode === "multimodal";
   document.body.classList.toggle("is-multimodal",multimodal);
   for (const field of document.querySelectorAll("[data-multimodal]")) field.hidden = !multimodal;
-  let seeded = false;
+  let seeded = air && ensureActiveIataEdition();
   for (const card of rowArea.children) {
     const model = cards.get(card);
     card.querySelector(".suggestions").hidden = true;
@@ -1279,6 +1281,7 @@ function paintMode() {
   paintLiquids();
   paintSegregation();
   paintMixedPackages();
+  paintIataEditionStatus();
   if (seeded) save();
 }
 function paintForm() {
@@ -2354,7 +2357,12 @@ function applyLinkedSelection() {
   const productId = search.get("pickProduct");
   const product = productId ? products.find(item => item.id === productId) : undefined;
   const row = documentRow(productId ? product?.classification : search.get("pick"));
-  const air = mode === "iata" && boot.iata.entries.find(entry => entry.id === search.get("pickAir"));
+  const pickEdition = search.get("pickAirEdition");
+  if (mode === "iata" && pickEdition && pickEdition !== defaultIataEdition()) {
+    status("Stofopslaget bruger en tidligere DGR-udgave. Foretag et nyt opslag i den gældende udgave.",true);
+    return;
+  }
+  const air = mode === "iata" && currentIataEntries().find(entry => entry.id === search.get("pickAir"));
   const nameIndex = product?.nameIndex ?? 0;
   if (productId && !row?.names[nameIndex]) {
     status("Produktet blev ikke fundet i din produktliste.",true);
@@ -2372,8 +2380,6 @@ function applyLinkedSelection() {
   }
   const card = rowArea.lastElementChild;
   if (air) {
-    draft.iataEdition = String(boot.iata.edition);
-    document.querySelector("#iataEdition").value = draft.iataEdition;
     const model = cards.get(card);
     const references = iataReferenceOptions().filter(item => item.record?.number === air.number);
     const choices = options.filter(item => "UN " + item.row.un === air.number);

@@ -175,3 +175,16 @@ Dox bruger ADR 2027, 1.1.3.6.3, til at beregne frimængden for væsker i liter. 
 - `kgL` er referencedensiteten i kg/L for det rene stof ved 20 °C. Kilde [Burdick & Jackson, Density, Louisiana State University](https://macro.lsu.edu/howto/solvents/Density%20.htm). Kontrollér temperatur, koncentration og densitet mod produktdata. Der er ingen temperaturkorrektion. Ved tvivl anvendes det faktiske volumen.
 - `cc` er flammepunktet i °C i lukket kop fra Cantells IMDG-dataark 42-24, feltet propertiesEn i imdg2025-card-data.json. Ved intervaller foreslås den laveste værdi og `max` viser den øverste. `below` bevarer en streng øvre grænse med tegnet <. Der udledes ingen lukket-kop-værdi af åben kop, emballagegruppe eller sammensætningsafhængige værdier. Kontrollér tabellen ved overgang til en ny IMDG-udgave.
 - Manuelle værdier har forrang og følger kladden. Affald og varer fra produktlisten får ingen automatisk referenceværdi. Ved skift af stof, variant, affaldsstatus eller produkt nulstilles de tidligere værdier. Kontrollér referenceværdierne mod sikkerhedsdatabladets punkt 9.
+
+
+### DGR 67 → 68 (arbejdsdata)
+Behold den normale 67-fil via `CANTELL_IATA_CATALOG`. Montér den separate, normaliserede
+Cantell 68-arbejdsfil uden for Git og angiv stien i `CANTELL_IATA_CATALOG_68`.
+Opslag vælger den tilsluttede udgave efter kalenderåret i Europe/Copenhagen.
+Kun gældende udgave vises i editoren, uden udgavevalg. Gemte PDF-filer ændres ikke. Ved åbning af en gammel kladde opdateres udgaven og tidligere pakkeinstruktioner og godkendelser nulstilles.
+Hvis 68-filen ikke er tilsluttet, anvendes den faktiske tidligere udgave med tydelig
+udgaveangivelse (ingen ommærkning). Arbejdsdata mærkes tydeligt og er ikke en officiel
+IATA-tabel eller et bevis for kontrol mod DGR 68. Kontroller forsendelser mod DGR,
+herunder pakkeregler, særlige bestemmelser, Q, segregation og operator-/statsvariationer.
+Bevar kildetilskrivning i den separate katalogfils metadata. Test både 67 og 68 uden
+at skifte produktionsvolumen eller udrulle et utestet katalog.

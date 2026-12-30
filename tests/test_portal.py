@@ -35,6 +35,69 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("1203-1:0",data)
         self.assertEqual(data["1090-1:0"]["cc"],-20)
 
+    @unittest.skipUnless(os.environ.get("CANTELL_TEST_IATA68"), "Dual-edition fixture is opt-in")
+    def test_iata_active_edition_http_entry_point(self):
+        import re
+        browser = self.browser()
+        self.assertEqual(self.login_admin(browser)[0], 200)
+        status, content, _ = self.fetch(browser, "/editor?mode=iata")
+        self.assertEqual(status, 200)
+        boot = json.loads(re.search(rb'<script type="application/json" id="bootstrap">(.*?)</script>', content, re.S)[1])
+        self.assertNotIn("iataCatalogs",boot)
+        status, lookup, _ = self.fetch(browser, "/api/catalog?view=lookup")
+        self.assertEqual(status, 200)
+        self.assertEqual(str(json.loads(lookup)["iata"]["edition"]),str(boot["iata"]["edition"]))
+        self.assertIn(b'id="iata-edition-status"',content)
+        self.assertIn(b'id="iata-edition-value"',content)
+        self.assertNotIn(b'<select id="iataEdition"',content)
+        if os.environ.get("CANTELL_TEST_IATA68_ACTIVE"):
+            self.assertEqual(str(boot["iata"]["edition"]),"68")
+            self.assertEqual(boot["iata"]["entries"][0]["options"][0][2],4)
+            self.assertFalse(boot["iata"]["verifiedAgainstDgr"])
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS") and os.environ.get("CANTELL_TEST_IATA68_ACTIVE"), "Active 68 browser test is opt-in")
+    def test_iata_active_edition_clears_legacy_pi_and_has_no_picker(self):
+        from playwright.sync_api import sync_playwright, expect
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            account = {"email":"active-air-test@example.com","password":secrets.token_urlsafe(24)}
+            for endpoint in ("register","login"):
+                self.assertTrue(page.request.post("/api/"+endpoint,headers={"Origin":self.origin},
+                    data={**account,"name":"IATA version test"}).ok)
+            page.goto("/dokument?version=iata")
+            ed=page.frame_locator("#editor")
+            ed.locator("#issuer-details summary").click()
+            ed.locator("#issuerName").fill("Test")
+            ed.locator("#sender").fill("Testafsender")
+            ed.locator("#recipient").fill("Testmodtager")
+            ed.locator("#iata-details summary").click()
+            expect(ed.locator("#iataEdition")).to_have_value("68")
+            expect(ed.locator("#iata-edition-value")).to_contain_text("68. udgave")
+            expect(ed.locator("select#iataEdition")).to_have_count(0)
+            card=ed.locator(".goods-card").first
+            card.locator(".search").fill("1088")
+            card.locator(".suggestions button").first.click()
+            pi=card.locator(".iata-pi")
+            expect(pi).to_contain_text("4 L")
+            expect(ed.locator("#iata-edition-status")).to_contain_text("Cantell-arbejdsdata")
+            pi.select_option("pax")
+            card.evaluate("() => { draft.iataEdition='67'; draft.rows[0].air.option='pax'; paintMode(); }")
+            expect(ed.locator("#iataEdition")).to_have_value("68")
+            expect(pi).to_have_value("")
+            pi.select_option("pax")
+            card.locator('[data-field=count]').fill("1")
+            card.locator('[data-field=pack]').fill("Papkasse")
+            card.locator('[data-air=quantity]').fill("5")
+            page.locator('[data-editor-action=pdf]').click()
+            expect(ed.locator("#editor-message")).to_contain_text("4 L")
+            card.locator('[data-air=quantity]').fill("4")
+            self.assertIn("4 L", card.evaluate("() => makeIataPdf().textContent"))
+            self.assertEqual(errors, [])
+            browser.close()
+
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
     def test_password_eye_toggle(self):
         from playwright.sync_api import sync_playwright, expect
@@ -364,7 +427,7 @@ class PortalTest(unittest.TestCase):
                 expect(ed.locator("body.is-iata")).to_have_count(int(name == "iata"))
             mode("iata")
             ed.locator("#iata-details summary").click()
-            ed.locator("#iataEdition").select_option("67")
+            expect(ed.locator("#iataEdition")).to_have_value("67")
             for card, un in [(first,"1088"),(second,"1950")]:
                 card.locator(".search").fill(un)
                 choices = card.locator(".suggestions button")
@@ -496,6 +559,17 @@ class PortalTest(unittest.TestCase):
             path = server.DATA / "test-air.json"
             path.write_text(json.dumps(catalog), encoding="utf-8")
             cls.enterClassContext(patch.dict(os.environ, {"CANTELL_IATA_CATALOG": str(path)}))
+        if os.environ.get("CANTELL_TEST_IATA68"):
+            # Entirely synthetic fixture: deliberately altered limit for regression,
+            # not a statement of the real 2027 regulatory value.
+            path68 = server.DATA / "test-air-68.json"
+            path68.write_text(json.dumps({"edition":"68","catalogStatus":"Synthetic derived data","verifiedAgainstDgr":False,
+                "entries":[{"id":"1088-acetal","number":"UN 1088","name":"Acetal","hazard":"3","group":"II",
+                            "options":[["pax","353",4,"L"]]}]}),encoding="utf-8")
+            if os.environ.get("CANTELL_TEST_IATA68_ACTIVE"):
+                cls.enterClassContext(patch.dict(os.environ,{"CANTELL_IATA_CATALOG":str(path68),"CANTELL_IATA_CATALOG_68":""}))
+            else:
+                cls.enterClassContext(patch.dict(os.environ,{"CANTELL_IATA_CATALOG_68":str(path68)}))
         cls.addClassCleanup(env.stop)
         server.init_db()
         cls.admin_password = secrets.token_urlsafe(24)
@@ -1657,7 +1731,7 @@ class PortalTest(unittest.TestCase):
 
             mode("iata")
             editor.locator("#iata-details summary").click()
-            editor.locator("#iataEdition").select_option("67")
+            expect(editor.locator("#iataEdition")).to_have_value("67")
             pi = editor.locator(".iata-pi")
             expect(pi.locator("option")).to_have_text([
                 "Vælg pakkeinstruktion",
@@ -2200,7 +2274,7 @@ class PortalTest(unittest.TestCase):
             editor.locator("#issuer-details summary").click()
             editor.locator("#issuerName").fill("Test")
             editor.locator("#iata-details summary").click()
-            editor.locator("#iataEdition").select_option("67")
+            expect(editor.locator("#iataEdition")).to_have_value("67")
             search = editor.locator(".search")
             matches = editor.locator(".suggestions button")
             pi = editor.locator(".iata-pi")
@@ -2389,7 +2463,7 @@ class PortalTest(unittest.TestCase):
             expect(editor.locator(".suggestions button")).to_have_count(0)
             page.locator('#document-mode label:has(input[value="iata"])').click()
             editor.locator("#iata-details summary").click()
-            editor.locator("#iataEdition").select_option("67")
+            expect(editor.locator("#iataEdition")).to_have_value("67")
             search.fill("hø")
             editor.locator(".suggestions button").filter(has_text="1327").first.click()
             expect(editor.locator(".iata-catalog-note")).to_contain_text("A198")

@@ -15,7 +15,40 @@ const airClass = line => line.hazard.trim().split(/[ (]/)[0];
 const airCargo = () => draft.iataAircraft === "cao";
 
 function currentIataEntries() {
-  return String(boot.iata.edition) === draft.iataEdition ? boot.iata.entries : [];
+  return boot.iata.entries || [];
+}
+
+function defaultIataEdition() {
+  return String(boot.iata.edition);
+}
+
+function ensureActiveIataEdition() {
+  const active = defaultIataEdition();
+  if (draft.iataEdition === active) return false;
+  draft.iataEdition = active;
+  for (const model of draft.rows) {
+    for (const packing of [model.air,...model.packages]) Object.assign(packing,{option:"",authorization:""});
+  }
+  return true;
+}
+
+function paintIataEditionStatus() {
+  const box = document.getElementById("iata-edition-status");
+  if (!box) return;
+  const catalog = boot.iata;
+  const preferred = String(Number(todayInCopenhagen().slice(0,4)) - 1959);
+  const parts = [];
+  if (mode === "iata") {
+    if (!catalog?.entries.length) parts.push("Der er ikke tilsluttet et IATA-katalog.");
+    if (catalog && defaultIataEdition() !== preferred)
+      parts.push("Kataloget er DGR " + defaultIataEdition() + "; kontrollér udgaven for forsendelsesdatoen.");
+    if (catalog?.catalogStatus && catalog.verifiedAgainstDgr !== true)
+      parts.push("Cantell-arbejdsdata: 67 + ICAO 2027–2028 og dokumenterede ændringer. Kontrollér forsendelsen mod IATA DGR 68, herunder ændrede pakkeinstruktioner og særbestemmelser.");
+  }
+  document.getElementById("iata-edition-value").textContent = defaultIataEdition() + ". udgave (" + (Number(defaultIataEdition()) + 1959) + ")";
+  document.getElementById("iataEdition").value = defaultIataEdition();
+  box.textContent = parts.join(" ");
+  box.hidden = !parts.length;
 }
 
 function iataRecord(line,roadRow) {
@@ -439,26 +472,15 @@ function selectCargoAircraft() {
 }
 
 function bindIata() {
-  const editions = new Set([Number(today.slice(0,4)) - 1960,Number(today.slice(0,4)) - 1959,
-    Number(today.slice(0,4)) - 1958,Number(boot.iata.edition),Number(draft.iataEdition)]);
-  for (const edition of [...editions].filter(value => value > 0).sort((a,b) => a - b)) {
-    document.getElementById("iataEdition").add(new Option(edition + " (" + (edition + 1959) + ")",edition));
-  }
-  const repaint = event => {
+  const repaint = () => {
     for (const card of rowArea.children) {
       const model = cards.get(card);
-      if (event.target.id === "iataEdition") {
-        restoreIataSelection(card,model);
-        paintIataLookup(card,model,true);
-      }
       paintIataLine(card,model);
     }
     paintPackageCards();
     save();
   };
-  for (const key of ["iataEdition","iataAircraft"]) {
-    document.getElementById(key).addEventListener("change", repaint);
-  }
+  document.getElementById("iataAircraft").addEventListener("change", repaint);
   rowArea.addEventListener("input", event => {
     const key = event.target.dataset.air;
     if (!key) return;
@@ -575,9 +597,11 @@ function iataGroups() {
 }
 
 function validateIata(report) {
+  if (!currentIataEntries().length) report("Der er ikke tilsluttet et IATA-katalog.","#iata-edition-status");
+  if (String(draft.iataEdition) !== defaultIataEdition()) report("IATA-kataloget er ændret. Genåbn kladden og kontrollér pakkeinstruktionerne.","#iata-edition-status");
   if (!draft.issuerName.trim()) report("Angiv underskriverens navn under udsteder.","#issuerName");
   if (!["pax","cao"].includes(draft.iataAircraft)) report("Vælg flytype.","#iataAircraft");
-  if (!/^\d{2,3}$/.test(draft.iataEdition)) report("Vælg en IATA DGR-udgave.","#iataEdition");
+  if (!/^\d{2,3}$/.test(draft.iataEdition)) report("IATA DGR-udgaven kunne ikke fastslås.","#iata-edition-status");
   const {groups} = iataGroups();
   if (groups.length > 1) {
     const marks = groups.map(group => group.mark.trim().toUpperCase());
@@ -599,6 +623,10 @@ function validateIata(report) {
         adrIataMatches(row,model.name,model).includes(record) :
         iataReferenceOptions().some(item => item.record === record))) {
       report(prefix + "Vælg en dansk godsbetegnelse med en entydig IATA-post, og udfyld eventuel præcisering.",".iata-entry,.search");
+      continue;
+    }
+    if (record.retiredReference || record.allForbidden) {
+      report(prefix + (record.note || "Forbudt eller udfaset post i denne DGR-udgave."),".iata-catalog-note");
       continue;
     }
     const primary = airClass({hazard});

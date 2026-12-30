@@ -3,6 +3,8 @@ import argparse
 import base64
 import binascii
 from contextlib import contextmanager
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from functools import lru_cache
 import getpass
 import hashlib
@@ -510,6 +512,46 @@ def iata_catalog():
         if entry["number"] == "UN 1327" and not entry["options"]:
             entries[index] = {**entry, "note": note, "allForbidden": True}
     return {**source, "entries": entries}
+
+
+@lru_cache(maxsize=1)
+def iata_catalogs():
+    """Keep the live 67 catalogue and a separately mounted 68 candidate."""
+    primary = iata_catalog()
+    catalogs = {str(primary["edition"]): primary}
+    path = os.environ.get("CANTELL_IATA_CATALOG_68")
+    if path:
+        if "68" in catalogs:
+            raise ValueError("IATA DGR 68 er konfigureret to gange.")
+        source = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        if "records" in source:
+            raise ValueError("Montér Dox-normaliseret 68-katalog, ikke rå arbejdsdata.")
+        if str(source.get("edition")) != "68" or not source.get("entries"):
+            raise ValueError("Separat IATA-katalog skal have udgave 68 og poster.")
+        entries = source["entries"]
+        ids = [row.get("id") for row in entries]
+        if not all(ids) or len(set(ids)) != len(ids):
+            raise ValueError("Dubleret eller manglende IATA-variant-ID.")
+        if any(not isinstance(row.get("options"), list) or
+               ((row.get("allForbidden") or row.get("retiredReference")) and row["options"])
+               for row in entries):
+            raise ValueError("IATA-kataloget indeholder en modstridende pakkeinstruktion.")
+        catalogs["68"] = {**source, "edition": "68"}
+    return catalogs
+
+
+def lookup_iata_catalog(now=None):
+    """Select the edition by Danish calendar year, not by server startup time."""
+    catalogs = iata_catalogs()
+    now = now or datetime.now(ZoneInfo("Europe/Copenhagen"))
+    edition = str(now.astimezone(ZoneInfo("Europe/Copenhagen")).year - 1959)
+    # No relabelling of a missing edition; carry the real primary edition and
+    # show its dated status in the UI. Existing drafts retain their edition.
+    return catalogs.get(edition, iata_catalog())
+
+
+def iata_bootstrap():
+    return {"iata": lookup_iata_catalog()}
 
 
 @lru_cache(maxsize=1)
@@ -1037,13 +1079,13 @@ class Handler(BaseHTTPRequestHandler):
                     html = html.replace("__CANTELL_IMDG_DEFAULTS__", imdg, 1)
                     bootstrap = {"draft": draft, "historyId": history_id, "revision":revision,"team":has_team(db,user["id"]),
                                  "products": product_listing(db, user), "police": user["police"], "serverPdf":server_render.enabled(),
-                                 "packaging": packaging_options(), "iata": iata_catalog(), "imdg": imdg_supplement(),
+                                 "packaging": packaging_options(), **iata_bootstrap(), "imdg": imdg_supplement(),
                                  "segregation": segregation_groups(), "liquids": liquid_data(),
                                  "defaults": self.read_draft(db, user["id"], USER_DEFAULT_SLOT)}
                     html = html.replace("__CANTELL_BOOTSTRAP__", export_json(bootstrap).replace("<", "\\u003c"), 1)
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if parse_qs(parsed.query).get("view") == ["lookup"]:
-                    return self.json(200, {"rows": catalog_rows(), "imdg": imdg_supplement(), "iata": iata_catalog(),
+                    return self.json(200, {"rows": catalog_rows(), "imdg": imdg_supplement(), "iata": lookup_iata_catalog(),
                                            "seaDefaults": json.loads((ROOT / "imdg-defaults.json").read_text()),
                                            "segregation": segregation_groups()})
                 if version in {"adr", "rid", "2027"}:
@@ -1079,7 +1121,7 @@ class Handler(BaseHTTPRequestHandler):
             html=(ROOT/"public/road.html").read_text()
             bootstrap={"draft":{"roadDocument":snapshot},"historyId":history or "", "revision":revision,
                        "team":False,"products":product_listing(db,user),"police":user["police"],
-                       "packaging":packaging_options(),"iata":iata_catalog(),"imdg":imdg_supplement(),
+                       "packaging":packaging_options(),**iata_bootstrap(),"imdg":imdg_supplement(),
                        "segregation":segregation_groups(),"liquids":liquid_data(),"defaults":{}}
             html=html.replace("__CANTELL_CATALOG__",catalog_json().replace("<","\\u003c"))
             html=html.replace("__CANTELL_IMDG_DEFAULTS__",(ROOT/"imdg-defaults.json").read_text(),1)
@@ -1816,7 +1858,7 @@ def main():
     parser.add_argument("--origin", help="Ekstern HTTPS-adresse eller lokal HTTP-adresse")
     args = parser.parse_args()
     configured_police_products()
-    iata_catalog()
+    iata_catalogs()
     init_db()
     if args.init_admin:
         try:
