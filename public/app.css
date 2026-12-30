@@ -305,6 +305,8 @@ dialog.preview {width:min(94vw,920px)}
 #billing-meter.billing-empty {color:#963d27}
 .billing-summary {display:grid;grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) auto;align-items:center;gap:24px;padding:24px}
 .billing-summary h2 {margin:3px 0 7px}
+.billing-summary.billing-balance-summary {grid-template-columns:minmax(0,1fr)}
+.billing-summary .billing-balance-title {font-size:clamp(1.65rem,4vw,2.1rem);line-height:1.2;font-variant-numeric:tabular-nums;margin:5px 0 9px}
 .billing-kicker {font-size:.85rem}
 .billing-usage {display:grid;gap:8px}
 .billing-usage progress {width:100%;height:12px;accent-color:var(--blue)}
