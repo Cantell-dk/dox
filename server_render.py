@@ -88,24 +88,17 @@ def render(html,mode):
                 pdf=page.pdf(prefer_css_page_size=True,print_background=True)
                 if len(pdf)>9_000_000 or not pdf.startswith(b"%PDF-"):
                     raise ValueError("PDF-filen er for stor.")
-                # Preview is rendered on the server with a visible, repeated
-                # watermark and a clear footer notice. Multiply blending keeps
-                # dark document text legible. The pristine PDF never leaves
-                # the server here.
+                # Each preview page gets one centered, translucent diagonal
+                # watermark. Multiply blending keeps dark goods text readable.
+                # The pristine PDF never leaves the server here.
                 page.evaluate("""() => {
                    for(const paper of document.querySelectorAll(".pdf-paper")){
                      const overlay=document.createElement("div");
                      overlay.style.cssText="position:absolute;inset:0;pointer-events:none;z-index:10000;overflow:hidden;mix-blend-mode:multiply";
-                     for(const top of [14,39,64,89]){
-                       const text=document.createElement("div");
-                       text.textContent="FORHÅNDSVISNING";
-                       text.style.cssText="position:absolute;left:2%;width:96%;text-align:center;top:"+top+"%;transform:rotate(-25deg);font:bold 23px Arial;color:rgba(143,25,25,.24);white-space:nowrap";
-                       overlay.append(text);
-                     }
-                     const notice=document.createElement("div");
-                     notice.textContent="FORHÅNDSVISNING";
-                     notice.style.cssText="position:absolute;left:40px;right:40px;bottom:7px;text-align:center;font:bold 11px/14px Arial;color:#8f1919;white-space:nowrap";
-                     overlay.append(notice);
+                     const text=document.createElement("div");
+                     text.textContent="FORHÅNDSVISNING";
+                     text.style.cssText="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-32deg);font:bold 64px/1 Arial;color:rgba(143,25,25,.20);white-space:nowrap";
+                     overlay.append(text);
                      paper.append(overlay);
                    }
                 }""")
