@@ -907,6 +907,7 @@ class PortalTest(unittest.TestCase):
         from playwright.sync_api import sync_playwright
         import shutil
         from xml.etree import ElementTree
+        self.assertIsNotNone(shutil.which("pdftotext"), "Install poppler-utils for PDF geometry tests")
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
