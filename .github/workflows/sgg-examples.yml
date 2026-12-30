@@ -1,0 +1,102 @@
+name: UN1760 SGG document examples (isolated)
+on:
+  push:
+    branches: ['test/sgg-un1760-examples-20261230']
+permissions:
+  contents: read
+jobs:
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CANTELL_BROWSER_TESTS: '1'
+      CANTELL_SERVER_PDF: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pypdf
+      - run: python -m playwright install --with-deps chromium
+      - name: Test editor and render two actual PDFs with local temporary database
+        shell: bash
+        run: |
+          mkdir -p examples
+          python - <<'PY'
+          import json, re, secrets, sys
+          from pathlib import Path
+          from pypdf import PdfReader
+          from playwright.sync_api import sync_playwright, expect
+          sys.path.insert(0, "tests")
+          from test_portal import PortalTest
+          import server
+          PortalTest.setUpClass()
+          try:
+              with sync_playwright() as pw:
+                  b = pw.chromium.launch()
+                  p = b.new_page(base_url=PortalTest.origin, viewport={"width":1280,"height":900})
+                  errors = []
+                  p.on("pageerror", lambda e: errors.append(str(e)))
+                  account = {"email":"sgg-example@example.com","name":"Test only","password":secrets.token_urlsafe(24)}
+                  for endpoint in ("register","login"):
+                      r = p.request.post("/api/"+endpoint,headers={"Origin":PortalTest.origin}, data=account)
+                      assert r.ok, (endpoint,r.status,r.text())
+                  p.goto("/dokument?version=multimodal")
+                  editor = p.frame_locator("#editor")
+                  card = editor.locator(".goods-card").first
+                  card.locator(".search").click()
+                  card.locator(".search").fill("1760")
+                  card.locator(".suggestions button").filter(has_text=re.compile(r"· II$")).first.click()
+                  assert editor.locator("body").evaluate("() => draft.rows[0].id") == "1760-2"
+                  group = card.locator("[data-field=segregationGroup]")
+                  expect(group).to_be_visible()
+                  expect(group).to_have_value("")
+                  card.locator("[data-field=count]").fill("1")
+                  card.locator("[data-field=pack]").fill("1H1 Plasttromle")
+                  card.locator("[data-sea=net]").fill("20")
+                  card.locator("[data-sea=gross]").fill("22")
+                  for code, tech, label in [("SGG1","Test acid mixture","Acid"),("SGG18","Test alkali mixture","Alkali")]:
+                      card.locator("[data-field=techEn]").fill(tech)
+                      expect(group).to_have_value("")
+                      before = editor.locator("body").evaluate("""() => {const e=[];validate((message,selector)=>{if(selector.includes("segregationGroup"))e.push(message)});return e;}""")
+                      assert len(before)==1, before
+                      group.select_option(code)
+                      expect(group).to_have_value(code)
+                      snapshot = editor.locator("body").evaluate("() => JSON.parse(JSON.stringify(draft))")
+                      assert snapshot["rows"][0]["segregationGroup"] == code
+                      snapshot.update(sender="TEST SHIPPER\nExample only, Denmark",recipient="TEST CONSIGNEE\nExample only, Sweden",issuer="TEST DOCUMENT",date="2026-12-30",documentNumber="TEST-"+code,reference="DEMO-"+code,additional="TEST DOCUMENT - NOT FOR TRANSPORT.\nFictitious data, no actual consignment.",issuerPlace="Test only",signature="")
+                      body = {"mode":"multimodal","snapshot":json.dumps(snapshot)}
+                      r = p.request.post("/api/documents/preview",headers={"Origin":PortalTest.origin},data=body,timeout=60000)
+                      assert r.ok, (r.status,r.text()[:1000])
+                      result = r.json()
+                      assert result.get("pages") and "pdf" not in result
+                      # Read the actual server-generated PDF from the isolated temporary test DB;
+                      # do not issue a document, consume credits, or retrieve anything from production.
+                      with server.database() as db:
+                          row = db.execute("SELECT pdf,snapshot FROM billing_pdf_previews WHERE token=?",(result["token"],)).fetchone()
+                          assert row and json.loads(row["snapshot"])["rows"][0]["segregationGroup"]==code
+                          data = bytes(row["pdf"])
+                      out = Path("examples") / ("UN1760-"+code+"-TEST.pdf")
+                      out.write_bytes(data)
+                      pdf=PdfReader(out)
+                      assert len(pdf.pages)==1
+                      txt=" ".join(pdf.pages[0].extract_text().split())
+                      phrase="IMDG Code segregation group "+code
+                      assert "UN 1760 CORROSIVE LIQUID, N.O.S." in txt,txt
+                      assert phrase in txt,txt
+                      assert not re.search(r"IMDG Code segregation group "+("SGG18" if code=="SGG1" else "SGG1")+r"\b",txt),txt
+                      assert "TEST DOCUMENT - NOT FOR TRANSPORT" in txt,txt
+                      idx=txt.index("UN 1760")
+                      print("PASS "+code+": "+txt[idx:idx+230],flush=True)
+                  assert not errors,errors
+                  with server.database() as db:
+                      assert db.execute("SELECT COUNT(*) AS n FROM documents").fetchone()["n"]==0
+                  b.close()
+          finally:
+              PortalTest.doClassCleanups()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UN1760-SGG-PDF-examples
+          path: examples/*.pdf
+          retention-days: 7
