@@ -765,20 +765,50 @@ class PortalTest(unittest.TestCase):
             # Kg alone cannot be used for a liquid's ADR small-load calculation.
             self.assertEqual(editor.locator("body").evaluate("() => pointsEnglish()"),"")
             expect(card.locator(".density-hints")).to_contain_text("ADR-frimængde: Angiv nettovolumen eller densitet.")
+            # Reproduce a saved, explicitly cleared volume before entering density.
+            card.locator("[data-sea=litres]").fill("10")
+            card.locator("[data-sea=litres]").fill("")
+            self.assertEqual(editor.locator("body").evaluate("() => draft.rows[0].seaValues.litres"),"")
             card.locator(".liquid-info summary").click()
-            card.locator("[data-field=density]").fill("1.15")
+            card.locator("[data-field=density]").fill("1,15")
             expect(card.locator(".density-hints")).not_to_contain_text("ADR-frimængde")
+            self.assertAlmostEqual(float(card.locator("[data-sea=litres]").input_value()),20/1.15,places=10)
             expected = "ADR transport category 2: 17.4 L · 52.2 points"
-            # Verify both automatic volume and intentional blank override,
-            # with no rounding of the eligibility calculation.
+            # Verify automatic volume after clearing an override, in field 14
+            # as well as field 9, with unrounded eligibility calculation.
             for blank in (False,True):
                 if blank:
                     card.locator("[data-sea=litres]").fill("")
+                    card.locator("[data-field=density]").focus()
+                    self.assertAlmostEqual(float(card.locator("[data-sea=litres]").input_value()),20/1.15,places=10)
                 value = editor.locator("body").evaluate("() => pointsResult().sum")
                 self.assertAlmostEqual(value,20/1.15*3,places=10)
                 handling = editor.locator("body").evaluate("() => makeMultimodalPdf().querySelector('.imdg-handling').innerText")
                 self.assertIn(expected,handling)
                 self.assertIn("Total: 52.2 points",handling)
+                quantity = editor.locator("body").evaluate("() => makeMultimodalPdf().querySelector('.imdg-goods tbody tr td:nth-child(4)').innerText")
+                self.assertIn("20 kg",quantity)
+                self.assertIn("(17.4 L)",quantity)
+            # Enter a precise volume explicitly; it must not be overwritten by
+            # density or rounded in the main goods table.
+            card.locator("[data-sea=litres]").fill("18.125")
+            card.locator("[data-field=density]").fill("1,2")
+            expect(card.locator("[data-sea=litres]")).to_have_value("18.125")
+            self.assertIn("(18.125 L)",editor.locator("body").evaluate("() => makeMultimodalPdf().querySelector('.imdg-goods tbody tr td:nth-child(4)').innerText"))
+            card.locator("[data-sea=litres]").fill("")
+            card.locator("[data-field=density]").fill("1,15")
+            # Density-first and multiple packagings: derive litres separately
+            # for the second packing line, not merely the first one.
+            card.locator("[data-add-package]").click()
+            extra = card.locator(".extra-packages .package-line").first
+            extra.locator("[data-package=count]").fill("2")
+            extra.locator("[data-package=pack]").fill("1H1 Plasttromler")
+            extra.locator("[data-sea=basis]").select_option("per")
+            extra.locator("[data-sea=net]").fill("11.5")
+            self.assertAlmostEqual(float(extra.locator("[data-sea=litres]").input_value()),10,places=10)
+            self.assertAlmostEqual(editor.locator("body").evaluate("() => pointsResult().sum"),(20/1.15+20)*3,places=10)
+            self.assertIn("(20 L)",editor.locator("body").evaluate("() => makeMultimodalPdf().querySelector('.imdg-goods tbody tr:nth-child(2) td:nth-child(4)').innerText"))
+            extra.locator("[data-remove-package]").click()
             # Verify the real server renderer and stored temporary preview.
             with page.expect_response(lambda r:r.url.endswith("/api/documents/preview"),timeout=60000) as response:
                 page.locator("[data-editor-action=pdf]").click()
@@ -797,6 +827,7 @@ class PortalTest(unittest.TestCase):
                 self.assertIn(expected,printed)
                 self.assertIn("Total: 52.2 points",printed)
                 self.assertIn("IMDG Code segregation group SGG1",printed)
+                self.assertIn("(17.4 L)",printed)
             page.locator("#modal header button").first.click()
             page.locator('#document-mode label:has(input[value="adr"])').click()
             road = editor.locator("body").evaluate("() => makePdfNode().textContent")

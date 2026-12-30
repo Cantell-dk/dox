@@ -576,8 +576,17 @@ function seaQuantities(model,packing,total = false) {
     !model.bulk && Object.hasOwn(packing.seaValues,key) ? fromBasis(packing.seaValues[key]) : defaults[key]]));
   if (!allowsSeaLitres(model)) values.litres = "";
   else if (density(model)) {
-    if (!values.litres && !Object.hasOwn(packing.seaValues,"litres")) values.litres = converted(model,values.net,"L");
-    if (!values.net && !Object.hasOwn(packing.seaValues,"net")) values.net = converted(model,values.litres,"kg");
+    // A previously cleared quantity is not an authoritative measurement.
+    // Derive it from the other positive quantity and a verified density,
+    // even if an empty override is present in the saved draft.
+    if (!values.litres && positive(values.net)) {
+      values.litres = converted(model,values.net,"L");
+      values.litresDerived = Boolean(values.litres);
+    }
+    if (!values.net && positive(values.litres)) {
+      values.net = converted(model,values.litres,"kg");
+      values.netDerived = Boolean(values.net);
+    }
   }
   return values;
 }
@@ -618,7 +627,7 @@ function paintSeaQuantities(grid,model,packing,editing) {
   }
   const basis = grid.querySelector('[data-sea="basis"]');
   basis.disabled = model.together || (!positive(packing.count) &&
-    Object.values(seaQuantities(model,packing,true)).some(Boolean));
+    seaFields.some(key => Boolean(seaQuantities(model,packing,true)[key])));
 }
 
 function bindSeaQuantities(grid,card,model,packing) {
@@ -654,6 +663,12 @@ function bindSeaQuantities(grid,card,model,packing) {
     }
     paintSeaQuantities(grid,model,packing,event.target);
     save();
+  });
+  // Keep the active input editable, then show its derived value on blur.
+  // This also restores calculated quantities after clearing an override.
+  grid.addEventListener("focusout",event => {
+    if (mode === "multimodal" && ["litres","net"].includes(event.target.dataset.sea))
+      paintSeaQuantities(grid,model,packing);
   });
 }
 
@@ -1821,12 +1836,6 @@ function pointsResult() {
         amount = Number(model.air.quantity) * Number(model.count);
       } else {
         amount = Number(unit === "L" ? model.sea.litres : model.sea.net);
-        // A blank volume can be a deliberate sea-document field override.
-        // ADR can nevertheless calculate litres from a known mass/density.
-        if (mode === "multimodal" && unit === "L" && !model.sea.litres && positive(model.sea.net)) {
-          const rho = density(model);
-          if (rho) amount = Number(model.sea.net) / rho;
-        }
       }
     }
     // ADR 2027, 1.1.3.6.3. Calculate per packaging line before grouping.
@@ -1995,7 +2004,7 @@ function validate(report) {
     if (boxContents(model).some(item => !innerDescription(item))) {
       report(prefix + "Udfyld antal, emballagetype, mængde og enhed for hver indvendig emballage.",".inner-panel,[data-inner-toggle]");
     }
-    if (mode === "multimodal" && Object.values(model.sea).some(value => Number(value) < 0)) {
+    if (mode === "multimodal" && seaFields.some(key => Number(model.sea[key]) < 0)) {
       report(prefix + "Mængde og vægt må ikke være negative.","[data-sea]");
     }
     if (landMode() && model.unit === "L" && positive(model.amount) && !allowsAdrLitres(draft.rows[model.goodsIndex])) {
@@ -2201,7 +2210,13 @@ function makeMultimodalPdf() {
         row.cl === "1" && model.nem && model.nem + " kg NEQ",
         model.battery376 && draft.carriageClause && ("Carriage in accordance with special provision 376" +
           (model.batteryCategory === "0" ? " · Transport category 0" : ""))].filter(Boolean).join(" · ");
-      const {litres,net,gross} = model.sea;
+      const {gross} = model.sea;
+      // Only tidy the display of density-derived measurements; keep manually
+      // entered quantities unchanged and never print a non-zero amount as zero.
+      const printed = (value,derived) => derived && Number(value) >= 0.05
+        ? Number(value).toLocaleString("en-GB",{maximumFractionDigits:1,useGrouping:false}) : value;
+      const litres = printed(model.sea.litres,model.sea.litresDerived);
+      const net = printed(model.sea.net,model.sea.netDerived);
       const quantity = net ? net + " kg" + (litres ? "\n(" + litres + " L)" : "") :
         litres ? litres + " L" : "";
       return `<tr${draft.rows[model.goodsIndex+1]?.together ? " data-keep-next" : ""}><td class="lines">${escapeHtml(model.marks)}</td>
