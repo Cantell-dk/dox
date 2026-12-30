@@ -123,4 +123,11 @@ def fingerprint(snapshot,mode):
     for name in ("issuer","issuerName","issuerRole","issuerPlace","signature","logo",
                  "transportId","ridTransportId","iataTransportId"):
         details.pop(name,None)
+    # Older snapshots lack the SGG field. An explicit "none" or empty
+    # choice does not change the shipment text; neither does a sea-only
+    # choice on a non-multimodal document.
+    rows = details.get("rows")
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and (mode != "multimodal" or row.get("segregationGroup") in (None, "", "none")):
+            row.pop("segregationGroup", None)
     return json.dumps([mode,details],sort_keys=True,ensure_ascii=False,separators=(",",":"))

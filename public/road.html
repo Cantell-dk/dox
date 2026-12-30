@@ -163,6 +163,19 @@
           <button type="button" class="copy-technical quiet" aria-label="Kopiér dansk betegnelse til engelsk" title="Kopiér dansk betegnelse til engelsk">⧉</button>
         </div>
       </div>
+      <div class="sgg-control" hidden>
+        <label>IMDG-segregationsgruppe (SGG)
+          <select data-field="segregationGroup" disabled>
+            <option value="">Vælg efter vurdering af godset</option>
+            <option value="none">Ingen relevant segregationsgruppe</option>
+          </select>
+          <small>Vælg efter godsets egenskaber og sikkerhedsdatablad (IMDG 5.4.1.5.11.1).</small>
+        </label>
+        <details class="sgg-more" hidden>
+          <summary>Flere segregationsgrupper</summary>
+          <div class="sgg-extra"></div>
+        </details>
+      </div>
       <label class="battery-condition" hidden>Transportkategori for beskadiget eller defekt batteri
         <select data-field="batteryCategory" aria-label="Transportkategori for beskadiget eller defekt batteri">
           <option value="">Vælg efter vurdering af batteriet</option>

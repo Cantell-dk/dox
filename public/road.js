@@ -26,6 +26,8 @@ const pyrotechnicNames = new Map([
 ]);
 const pyrotechnicOptions = document.querySelector("#row-template").content.querySelector(".pyrotechnic-name");
 for (const name of pyrotechnicNames.keys()) pyrotechnicOptions.add(new Option(name,name));
+const sggMenu = document.querySelector("#row-template").content.querySelector('[data-field="segregationGroup"]');
+for (const [code,name] of sggNames) sggMenu.add(new Option(code + " · " + name,code));
 const packNames = boot.packaging;
 const products = boot.products;
 const rowArea = document.querySelector("#rows");
@@ -73,7 +75,7 @@ const innerLine = () => ({count:"",type:"",custom:"",amount:"",unit:"mL"});
 const packageLine = () => ({count:"",pack:"",amount:"",roadUnit:"kg",seaValues:{},perPackage:true,airAmount:"",unit:"",nem:"",nemPerPackage:false,net:"",gross:"",volume:"",marks:"",
   innerPackages:[],...radFields(),option:"",overpack:"",airNet:"",authorization:"",notes:""});
 const defaultRow = () => ({id:"", name:0, pack:"", count:"", amount:"", unit:"kg", nem:"",nemPerPackage:false, techDa:"", techEn:"", firework:"",
-  hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, mixedGross:"", search:"", source:boot.police && products.length ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",flashEdited:false,density:"",densityEdited:false,
+  hayCondition:"", hazards:"", residue:"", emptyTransport:"", bulk:false, waste:false, env:false, empty:false, lq:false, together:false, mixedGross:"", search:"", source:boot.police && products.length ? "products" : "catalog", productName:"", productId:"", productNote:"", battery376:false, batteryCategory:"", marks:"",gross:"",net:"",volume:"",flashpoint:"",flashEdited:false,density:"",densityEdited:false,segregationGroup:"",
   standardNet:"", standardGross:"", standardNem:"", nemFactor:"", nemManual:false, amountFromNet:false,perPackage:false,seaLiquid:false,seaValues:{},innerPackages:[],packages:[],air:iataLine()});
 const transportId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2,"0")).join("");
@@ -384,7 +386,43 @@ function paintTransport(card, model, row) {
   lq.checked = model.lq && !lq.disabled;
 }
 
+function needsSgg(row,model) {
+  return mode === "multimodal" && mayAssignSgg(row,model.name,seaSegregation.get(row?.un));
+}
+function paintSgg(card,row,model) {
+  const panel = card.querySelector(".sgg-control");
+  const input = panel.querySelector("select");
+  panel.hidden = input.disabled = !needsSgg(row,model);
+  const groups = chosenSgg(model.segregationGroup);
+  input.value = groups[0] || normalizedSgg(model.segregationGroup);
+  const more = panel.querySelector(".sgg-more");
+  more.hidden = panel.hidden || !groups.length;
+  if (more.hidden) more.open = false;
+  else if (groups.length > 1) more.open = true;
+  const extra = panel.querySelector(".sgg-extra");
+  extra.replaceChildren();
+  if (more.hidden) return;
+  // Additional groups are optional; the main select remains a compact single
+  // choice for the common case. An empty additional select removes that group.
+  for (let index = 1; index <= groups.length && index < sggNames.size; index++) {
+    const label = document.createElement("label");
+    label.textContent = "Yderligere gruppe";
+    const select = document.createElement("select");
+    select.dataset.sggExtra = String(index);
+    select.add(new Option(index < groups.length ? "Fjern denne gruppe" : "Tilføj en gruppe (valgfri)",""));
+    for (const [code,name] of sggNames) if (!groups.includes(code) || groups[index] === code) {
+      select.add(new Option(code + " · " + name,code));
+    }
+    select.value = groups[index] || "";
+    label.append(select);
+    extra.append(label);
+  }
+}
+function selectedSgg(row,model) {
+  return needsSgg(row,model) ? chosenSgg(model.segregationGroup) : [];
+}
 function paintSelection(card, model, restoreInput) {
+  paintSgg(card,documentRow(model.id),model);
   const hay = card.querySelector(".hay-condition");
   hay.hidden = mode !== "multimodal" || documentRow(model.id)?.un !== "1327";
   hay.querySelector('option[value="exempt"]').disabled = model.name !== 0;
@@ -1156,8 +1194,10 @@ function paintRows() {
     card.querySelector("h3").textContent = "Godslinje " + (index+1);
     card.querySelector(".copy-technical").addEventListener("click", () => {
       if (!model.techDa.trim()) return;
+      if (model.techEn !== model.techDa) model.segregationGroup = "";
       model.techEn = model.techDa;
       card.querySelector('[data-field="techEn"]').value = model.techEn;
+      paintSgg(card,documentRow(model.id),model);
       save();
     });
     const info = card.querySelector(".goods-info");
@@ -1257,7 +1297,7 @@ function applyRoadSelection(card,model,row,nameIndex,product) {
   card.querySelector('[data-field="emptyTransport"]').value = model.emptyTransport;
   const productChanged = card.dataset.productId !== (product?.id || "");
   if (model.id !== row.id || model.name !== nameIndex || productChanged) {
-    Object.assign(model,{flashpoint:"",flashEdited:false,density:"",densityEdited:false});
+    Object.assign(model,{flashpoint:"",flashEdited:false,density:"",densityEdited:false,segregationGroup:""});
   }
   if (card.dataset.selectedId !== row.id || productChanged) {
     const {tank,bulk} = transportOptions(row);
@@ -1369,12 +1409,27 @@ rowArea.addEventListener("input", event => {
     searchGoods(input,card,model);
   } else if (input.matches(".search")) {
     model.id = "";
+    model.segregationGroup = "";
     model.productName = model.productId = "";
     model.search = input.value.slice(0,300);
     paintSelection(card,model,false);
     searchGoods(input,card,model);
+  } else if (input.dataset.sggExtra) {
+    const groups = chosenSgg(model.segregationGroup);
+    const index = Number(input.dataset.sggExtra);
+    if (index >= 1 && index <= groups.length && (!input.value || sggNames.has(input.value))) {
+      groups.splice(index,1,...(input.value ? [input.value] : []));
+      model.segregationGroup = normalizedSgg(groups.join(" "));
+      paintSgg(card,documentRow(model.id),model);
+      save();
+    }
   } else if (input.dataset.field) {
-    if (input.dataset.field === "unit") {
+    if (input.dataset.field === "segregationGroup") {
+      const extras = chosenSgg(model.segregationGroup).slice(1);
+      model.segregationGroup = sggNames.has(input.value) ?
+        normalizedSgg([input.value,...extras].join(" ")) : normalizedSgg(input.value);
+      paintSgg(card,documentRow(model.id),model);
+    } else if (input.dataset.field === "unit") {
       const [unit,basis] = input.value.split(":");
       switchRoadUnit(model,model,"unit",unit,!landMode() || allowsAdrLitres(model));
       setAmountBasis(model,basis === "per");
@@ -1390,6 +1445,10 @@ rowArea.addEventListener("input", event => {
     if (input.dataset.field === "density") {
       model.densityEdited = true;
       if (mode === "multimodal") paintPackageControls(card,model);
+    }
+    if (["techDa","techEn","waste"].includes(input.dataset.field) && model.segregationGroup) {
+      model.segregationGroup = "";
+      paintSgg(card,documentRow(model.id),model);
     }
     if (input.dataset.field === "waste") {
       Object.assign(model,{flashpoint:"",flashEdited:false,density:"",densityEdited:false});
@@ -1452,6 +1511,8 @@ rowArea.addEventListener("change", event => {
   if (input.matches(".pyrotechnic-name")) {
     model.techDa = input.value;
     model.techEn = pyrotechnicNames.get(input.value) || "";
+    model.segregationGroup = "";
+    paintSgg(card,documentRow(model.id),model);
     card.querySelector('[data-field="techEn"]').value = model.techEn;
     save();
   }
@@ -1470,7 +1531,7 @@ rowArea.addEventListener("change", event => {
       return;
     }
     model.source = input.value;
-    model.id = model.search = model.productName = model.productId = "";
+    model.id = model.search = model.productName = model.productId = model.segregationGroup = "";
     paintSelection(card,model,true);
     const search = card.querySelector(".search");
     search.focus();
@@ -1670,12 +1731,14 @@ function sanitizeDraft(source) {
         model[key] = typeof input[key] === "string" ? input[key].slice(0,300) : input[key];
       }
     }
+    model.segregationGroup = normalizedSgg(model.segregationGroup);
     model.seaValues = readSeaValues(input?.seaValues);
     model.innerPackages = readInnerPackages(input?.innerPackages);
     if (!byId.get(model.id)?.names[model.name] && !seaById.get(model.id)?.names[model.name]) {
       if (model.id && !model.search) model.search = "UN " + model.id.split("-")[0];
       model.id = "";
       model.name = 0;
+      model.segregationGroup = "";
     }
     if (!["kg","L"].includes(model.unit)) model.unit = "kg";
     if (!["catalog","products"].includes(model.source)) model.source = "catalog";
@@ -1811,9 +1874,11 @@ function segregationResult() {
     const number = mode === "iata" ? air?.number || model.air.number : (row || seaRow)?.un;
     if (!number || (mode === "iata" && model.air.search)) continue;
     const un = number.replace(/^UN /,"");
+    const seaCodes = seaSegregation.get(un);
+    const combinedSea = [...new Set([...(seaCodes || []),...listedSgg(un,seaCodes),...selectedSgg(documentRow(model.id),model)])];
     active.push({index, number:mode === "iata" ? number : "UN " + un,
       labels:hazardNumbers(mode === "iata" ? air?.hazard : row && labels(row,model)),
-      sea:seaSegregation.get(un), lq:model.lq, bulk:model.bulk, empty:model.empty,
+      sea:combinedSea.length ? combinedSea : undefined, lq:model.lq, bulk:model.bulk, empty:model.empty,
       packageOwner:packageOwner(index), overpacks:[packageOwner(index).air.overpack,...model.packages.filter(line => hasPackingInput(line,line)).map(line => line.overpack)]});
   }
   const findings = [];
@@ -1878,6 +1943,9 @@ function validate(report) {
     if (!row?.names[model.name]) {
       report(prefix + (row?.note || "Vælg en post fra stoflisten for denne transportform."),".search");
       continue;
+    }
+    if (needsSgg(row,model) && !normalizedSgg(model.segregationGroup)) {
+      report(prefix + "Vælg IMDG-segregationsgruppe eller angiv, at ingen gruppe er relevant.","[data-field=segregationGroup]");
     }
     if (mode === "multimodal" && needsFlashpoint(row,model)) {
       const flash = flashValue(model);
@@ -2108,6 +2176,7 @@ function makeMultimodalPdf() {
       const packaging = model.bulk ? "Tank/bulk" :
         model.together ? "Packed together" : [model.count,packageText(model,true)].filter(Boolean).join(" × ");
       const description = goodsText(row,model,"en",true);
+      const sgg = selectedSgg(row,model).map(code => "IMDG Code segregation group " + code).join(" · ");
       const contents = boxContents(model).map(item => innerDescription(item,true)).join(" + ");
       const ems = imdgById.get(row.id)?.ems;
       const hazard = [needsFlashpoint(row,model) && flashValue(model) && `${flashValue(model)} °C c.c.`,ems && "EmS: " + ems,
@@ -2119,6 +2188,7 @@ function makeMultimodalPdf() {
         litres ? litres + " L" : "";
       return `<tr${draft.rows[model.goodsIndex+1]?.together ? " data-keep-next" : ""}><td class="lines">${escapeHtml(model.marks)}</td>
         <td>${escapeHtml(packaging)}${contents ? "<br>(Per box: " + escapeHtml(contents) + ")" : ""}<br><strong>${escapeHtml(description)}</strong>
+        ${sgg ? "<br>" + escapeHtml(sgg) : ""}
         ${hazard ? "<br>" + escapeHtml(hazard) : ""}</td>
         <td>${escapeHtml(gross)}</td><td class="lines">${escapeHtml(quantity)}</td><td>${escapeHtml(model.volume)}</td></tr>`;
     }).join("")}</tbody></table></div>`;

@@ -155,6 +155,17 @@ sekundærfarer og SG-/SGG-koder fra IMO-resolution MSC.556(108), kapitel 3.2,
 kolonne 3, 4 og 16b. Koderne er et supplement til den konkrete tabelpost.
 Varianter uden entydig dækning samt klasse 1 kræver særskilt vurdering.
 
+For N.O.S.-stoffer, der ikke allerede er omfattet af en segregationsgruppe i
+IMDG 42-24, skal afsenderen i det multimodale dokument vælge en eller flere
+SGG-koder (eller bekræfte, at ingen gruppe er relevant). Dox angiver den valgte
+gruppe efter godsbeskrivelsen som “IMDG Code segregation group SGG…” jf.
+3.1.4.2, 5.4.1.5.11.1 og 7.2.5.2. Vurderingen foretages af afsenderen; den
+udledes ikke af UN-nummeret. Valget gemmes pr. godslinje, bruges i de
+eksisterende stuvningsadvarsler og nulstilles ved ændring af stofpost,
+produkt eller teknisk betegnelse. De 3.1.4.4-medlemskaber, der mangler i det
+entydige DGL-indeks, er suppleret i `public/segregation.js`; øvrige SG-koder
+for disse poster skal fortsat kontrolleres manuelt.
+
 ### Væsker i dokumenteditoren
 
 Dox bruger ADR 2027, 1.1.3.6.3, til at beregne frimængden for væsker i liter. En godslinjes densitet gælder for alle dens emballagelinjer. Ved indtastning i kg divideres nettomassen med densiteten i kg/L. Ved skift fra L til kg ganges med densiteten. Uden densitet kan man stadig dokumentere kg, men en berørt godslinje udelukker en samlet pointangivelse. Ved skift af enhed uden omregningsgrundlag skal mængden indtastes igen. Bekræft væskestatus med ”Godset er flydende” ved tvetydige poster.

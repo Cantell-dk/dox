@@ -59,6 +59,12 @@ button:disabled {opacity:.55;cursor:wait}
 .selection-heading {display:flex;align-items:center;gap:4px}
 .selection {font-weight:400;color:var(--blue);overflow-wrap:anywhere}
 .goods-info-toggle {display:inline-flex;align-items:center;justify-content:center;min-height:32px;min-width:32px;margin:0;padding:2px;border-color:transparent;background:transparent;vertical-align:middle}
+.sgg-control {min-width:0}
+.sgg-control select {max-width:100%;min-width:0}
+.sgg-control small {display:block;margin-top:3px;color:var(--muted);font-size:.84rem;font-weight:400}
+.sgg-more {margin-top:5px}
+.sgg-more summary {color:var(--muted);cursor:pointer;font-size:.84rem}
+.sgg-extra {display:grid;gap:7px;margin-top:5px}
 .technical-english {position:relative}
 .technical-english input[data-field] {padding-right:42px}
 .copy-technical {position:absolute;right:4px;bottom:4px;padding:0;width:32px;height:32px;min-height:0;display:grid;place-items:center}
