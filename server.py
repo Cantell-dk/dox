@@ -41,7 +41,8 @@ DOCUMENT_MODES = ("adr", "rid", "multimodal", "iata")
 DOCUMENT_MODE_CHECK = "CHECK(mode IN ('adr', 'rid', 'multimodal', 'iata'))"
 ASSETS = {"billing.js", "segregation.js", "adr-display.js", "app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
           "html2pdf.js", "pdf-render.js", "purify.js", "logo.png", "logo-dark.webp", "favicon.png",
-          "login-truck.webp", "uploads.css", "iata.js", "iata.css"}
+          "login-truck.webp", "uploads.css", "iata.js", "iata.css",
+          "card-visa.svg", "card-mastercard.svg", "card-american-express.svg", "card-dankort.svg"}
 ADDRESS_KEYS = {"afsenderAddresses", "modtagerAddresses"}
 USER_DEFAULT_FIELDS = ("issuer", "issuerName", "issuerPlace", "issuerRole", "emergencyPhone")
 USER_DEFAULT_SLOT = "user-defaults"

@@ -1325,6 +1325,26 @@ function newPasswordField(label) {
   return `<label class="field">${label} (mindst ${minimumLength} tegn)<input class="control" name="password" type="password" autocomplete="new-password" minlength="${minimumLength}" maxlength="128" required></label>`;
 }
 
+// Generate a uniformly distributed six-digit code with the browser's
+// cryptographic random source; leading zeroes are part of the password.
+function generateSixDigitCode() {
+  const values = new Uint32Array(1);
+  const bound = Math.floor(2 ** 32 / 1000000) * 1000000;
+  do { crypto.getRandomValues(values); } while (values[0] >= bound);
+  return String(values[0] % 1000000).padStart(6,"0");
+}
+
+async function copyGeneratedCode(input) {
+  try {
+    await navigator.clipboard.writeText(input.value);
+    notify("Koden er kopieret.");
+  } catch (_) {
+    input.focus();
+    input.select();
+    notify("Koden er markeret og kan kopieres.");
+  }
+}
+
 async function admin() {
   if (currentUser.role !== "admin") {
     shell('<h1>Administration</h1><p>Denne side kræver administratoradgang.</p>');
@@ -1354,7 +1374,16 @@ async function admin() {
         <label class="field">Rolle<select class="control" name="role"><option value="user">Standard</option><option value="admin">Administrator</option></select></label>
         <label class="check"><input name="police" type="checkbox"> Politi-profil</label>
         <label class="check"><input name="pilot" type="checkbox"> Pilot (gratis adgang)</label>
-        ${newPasswordField("Adgangskode")}
+        <fieldset class="create-password-options"><legend>Adgangskode</legend>
+          <label class="create-password-choice"><input type="radio" name="passwordMode" value="generated"> Automatisk kode (6 cifre)</label>
+          <label class="create-password-choice"><input type="radio" name="passwordMode" value="manual" checked> Selvvalgt kode</label>
+        </fieldset>
+        <div id="manual-password">${newPasswordField("Adgangskode")}</div>
+        <div id="auto-password" class="generated-code" hidden>
+          <label class="field">Genereret kode<input class="control" name="password" id="generated-password" type="text" inputmode="numeric" autocomplete="off" readonly disabled></label>
+          <div class="generated-code-actions"><button class="button secondary small" type="button" id="copy-generated">Kopiér kode</button><button class="button secondary small" type="button" id="regenerate-password">Ny kode</button></div>
+          <p class="muted">Anbefal brugeren at vælge en længere adgangskode efter første login.</p>
+        </div>
         <p class="error" hidden role="alert"></p><button class="button" type="submit">Opret bruger</button>
       </form></section>
       <section class="surface admin-table table-wrap" aria-label="Brugere">
@@ -1379,11 +1408,39 @@ async function admin() {
        <button class="button secondary small" type="button" data-id="${user.id}" data-action="active">${user.active ? "Deaktiver" : "Aktivér"}</button>
        <button class="button secondary small" type="button" data-id="${user.id}" data-action="delete">Slet bruger</button>`}</div></td></tr>`).join("");
   }
-  bindForm(document.querySelector("#create-user"), async data => {
-    await api("/api/users", {...data, police: data.police === "on", pilot: data.pilot === "on", action:"create"});
-    document.querySelector("#create-user").reset();
-    await refresh();
-    notify("Brugeren er oprettet.");
+  const createForm = document.querySelector("#create-user");
+  const manual = createForm.querySelector("#manual-password");
+  const automatic = createForm.querySelector("#auto-password");
+  const customPassword = manual.querySelector("input");
+  const generatedPassword = automatic.querySelector("input");
+  function syncCreatePassword() {
+    const auto = createForm.elements.passwordMode.value === "generated";
+    manual.hidden = auto;
+    customPassword.disabled = auto;
+    automatic.hidden = !auto;
+    generatedPassword.disabled = !auto;
+    if (auto && !generatedPassword.value) generatedPassword.value = generateSixDigitCode();
+    if (!auto) generatedPassword.value = "";
+  }
+  createForm.querySelectorAll('input[name="passwordMode"]').forEach(radio => radio.addEventListener("change",syncCreatePassword));
+  createForm.querySelector("#regenerate-password").addEventListener("click",() => {generatedPassword.value = generateSixDigitCode();});
+  createForm.querySelector("#copy-generated").addEventListener("click",() => copyGeneratedCode(generatedPassword));
+  syncCreatePassword();
+  bindForm(createForm, async data => {
+    const {passwordMode,...details} = data;
+    await api("/api/users", {...details, police: data.police === "on", pilot: data.pilot === "on", action:"create"});
+    createForm.reset();
+    syncCreatePassword();
+    if (passwordMode === "generated") {
+      openModal("Brugeren er oprettet", `<div class="stack generated-code"><p>Den nye bruger kan logge ind med denne kode. Kopiér den, inden du lukker vinduet.</p><label class="field">Adgangskode<input class="control" id="created-password" type="text" autocomplete="off" readonly></label><div class="generated-code-actions"><button type="button" class="button secondary" id="copy-created">Kopiér kode</button><button type="button" class="button" id="done-created">Færdig</button></div></div>`);
+      const created = modal.querySelector("#created-password");
+      created.value = details.password;
+      modal.querySelector("#copy-created").addEventListener("click",() => copyGeneratedCode(created));
+      modal.querySelector("#done-created").addEventListener("click",() => modal.close());
+    } else {
+      notify("Brugeren er oprettet.");
+    }
+    await refresh().catch(() => notify("Brugeren er oprettet, men listen kunne ikke opdateres."));
   });
   list.addEventListener("click", async event => {
     const button = event.target.closest("button");

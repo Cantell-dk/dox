@@ -112,7 +112,14 @@ function orderModal(p,a,render,cardConnected=false,invoiceConnected=false) {
     </aside>
     <div class="checkout-main">
       <fieldset class="checkout-methods"><legend>Betalingsmetode</legend><div class="checkout-method-grid">${methods.map((m,i)=>`<label class="checkout-method"><input type="radio" name="paymentMethod" value="${m.id}" ${i===0?"checked":""} required><span class="checkout-method-icon">${checkoutIcons[m.id]}</span><span class="checkout-method-copy"><strong>${m.title}</strong><small>${m.description}</small></span></label>`).join("")}</div></fieldset>
-      <div class="checkout-method-info" id="checkout-card-info" hidden><div class="checkout-card-brands" aria-label="Eksempler på betalingskort"><span>VISA</span><span>Mastercard</span><span>Visa/Dankort</span><span>Amex</span></div></div>
+      <div class="checkout-method-info" id="checkout-card-info" hidden>
+        <div class="checkout-card-brands" role="group" aria-label="Eksempler på betalingskort">
+          <img class="checkout-brand" src="/assets/card-visa.svg" alt="Visa" width="54" height="36">
+          <img class="checkout-brand" src="/assets/card-mastercard.svg" alt="Mastercard" width="54" height="36">
+          <span class="checkout-brand checkout-co-brand" role="img" aria-label="Visa/Dankort via Visa" title="Visa/Dankort betales via Visa"><span><img src="/assets/card-visa.svg" alt="" width="34" height="23"><img src="/assets/card-dankort.svg" alt="" width="34" height="23"></span><small>via Visa</small></span>
+          <img class="checkout-brand" src="/assets/card-american-express.svg" alt="American Express" width="54" height="36">
+        </div>
+      </div>
       <p class="checkout-method-info" id="checkout-invoice-info" hidden>Få adgang med det samme. Du modtager fakturaen efterfølgende.${cardSmall?" Restbeløbet er for lille til kortbetaling.":""}</p>
       <p class="checkout-method-info" id="checkout-manual-info" ${live?"hidden":""}>Bestillingen er ikke bindende og behandles manuelt af Cantell.</p>
       <section class="checkout-details" aria-labelledby="checkout-details-title"><h3 id="checkout-details-title">Fakturaoplysninger</h3>
