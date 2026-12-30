@@ -79,6 +79,7 @@ jobs:
       - run: python -m pip install playwright==1.62.0
       - run: python -m playwright install --with-deps chromium webkit
       - run: python -m unittest discover -s tests -p test_portal.py -k password_eye_toggle -v
+      - run: python -m unittest discover -s tests -p test_portal.py -k admin_create_password_modes -v
       - run: python -m unittest discover -s tests -p test_portal.py -k checkout_responsive_and_accounting_details -v
       - run: python -m unittest discover -s tests -p test_portal.py -k multimodal_segregation_groups -v
 

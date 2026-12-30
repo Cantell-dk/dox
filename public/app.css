@@ -122,6 +122,16 @@ select.control {appearance:none; padding-right:34px; background:linear-gradient(
 .admin-grid {display:grid; grid-template-columns:minmax(265px,335px) minmax(0,1fr); gap:15px}
 .admin-form {padding:20px}
 .admin-form h2 {margin-bottom:17px}
+.create-password-options {border:0;padding:0;margin:0;min-inline-size:0;display:grid;gap:8px}
+.create-password-options legend {font-size:.94rem;font-weight:650;margin-bottom:8px;color:var(--ink)}
+.create-password-choice {border:1px solid #cbd2dd;border-radius:9px;padding:10px 11px;display:flex;gap:9px;align-items:center;cursor:pointer;font-size:.9rem;font-weight:650}
+.create-password-choice:has(input:checked) {background:#f2f5f8;border-color:var(--blue)}
+.create-password-choice input {accent-color:var(--blue);flex:0 0 auto;width:17px;height:17px;margin:0}
+.generated-code {display:grid;gap:8px;min-width:0}
+.generated-code .control {min-width:0;font-size:1.4rem;letter-spacing:.16em;font-weight:750;font-variant-numeric:tabular-nums;text-align:center}
+.generated-code-actions {display:flex;gap:8px;flex-wrap:wrap}
+.generated-code-actions .button {flex:1 1 max-content}
+.generated-code .muted {font-size:.82rem}
 .settings-panel {max-width:780px}
 .settings-fields {margin:0;padding:0;border:0;min-inline-size:0}
 .settings-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px}
@@ -386,8 +396,11 @@ dialog.preview {width:min(94vw,920px)}
 .checkout-method-copy small {font-size:.75rem;line-height:1.3;color:var(--muted)}
 .checkout-method-info {font-size:.82rem;color:var(--muted);line-height:1.4;margin-top:-7px;display:grid;gap:8px}
 .checkout-card-brands {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.checkout-card-brands span {background:white;border:1px solid #d8dfe8;border-radius:5px;padding:4px 8px;color:#24354a;font-size:.74rem;line-height:1.3;font-weight:750;letter-spacing:-.015em}
-.checkout-card-brands span:first-child {color:#183d87;font-style:italic;letter-spacing:.015em}
+.checkout-brand {box-sizing:border-box;display:block;width:54px;height:36px;border:1px solid #d8dfe8;border-radius:5px;background:white;object-fit:contain;flex:0 0 auto}
+.checkout-co-brand {width:82px;display:grid;align-content:center;justify-items:center;gap:0;line-height:1}
+.checkout-co-brand > span {display:flex;align-items:center;gap:1px}
+.checkout-co-brand img {display:block;width:34px;height:22px;object-fit:contain}
+.checkout-co-brand small {font-size:.62rem;color:var(--muted);white-space:nowrap;line-height:1}
 .checkout-details {display:grid;gap:12px;padding-top:16px;border-top:1px solid var(--line)}
 .checkout-fields {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:12px}
 .checkout-fields .checkout-full {grid-column:1/-1}

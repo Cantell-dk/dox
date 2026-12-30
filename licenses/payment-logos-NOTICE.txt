@@ -1,0 +1,6 @@
+Payment card icons (files public/card-*.svg): Datatrans payment-logos, https://github.com/datatrans/payment-logos/tree/master/assets/cards
+Unmodified files: visa.svg, mastercard.svg, american-express.svg, dankort.svg.
+Licensed under Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0),
+https://creativecommons.org/licenses/by-sa/4.0/. See payment-logos-LICENSE.txt.
+Card-network names and graphics remain trademarks of their respective owners.
+These icons identify supported payment-card brands; they do not imply endorsement.

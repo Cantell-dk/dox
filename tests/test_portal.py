@@ -85,6 +85,59 @@ class PortalTest(unittest.TestCase):
                 browser.close()
 
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_admin_create_password_modes(self):
+        from playwright.sync_api import sync_playwright, expect
+        import re
+        with sync_playwright() as pw:
+            for engine in os.environ.get("CANTELL_LOGIN_ENGINES","chromium").split(","):
+                opts={"executable_path":os.environ["CANTELL_CHROMIUM_PATH"]} if engine=="chromium" and os.environ.get("CANTELL_CHROMIUM_PATH") else {}
+                browser=getattr(pw,engine).launch(**opts)
+                for width in (320,1366):
+                    with self.subTest(engine=engine,width=width):
+                        page=browser.new_page(base_url=self.origin,viewport={"width":width,"height":812},has_touch=width<500,is_mobile=width<500)
+                        headers={"Origin":self.origin}
+                        self.assertTrue(page.request.post("/api/login",headers=headers,data={"email":"admin@example.com","password":self.admin_password}).ok)
+                        page.goto("/administration")
+                        form=page.locator("#create-user")
+                        manual=form.locator("#manual-password input")
+                        generated=form.locator("#generated-password")
+                        expect(manual).to_be_visible()
+                        expect(generated).to_be_hidden()
+                        form.get_by_role("radio",name="Automatisk kode (6 cifre)").check()
+                        expect(manual).to_be_disabled()
+                        expect(generated).to_be_visible()
+                        expect(generated).to_have_value(re.compile(r"^[0-9]{6}$"))
+                        self.assertTrue(form.evaluate("f => [...f.querySelectorAll('input,button')].filter(e=>e.getClientRects().length).every(e=>{const b=e.getBoundingClientRect();return b.left>=0 && b.right<=innerWidth+1})"))
+                        form.get_by_role("button",name="Ny kode").click()
+                        code=generated.input_value()
+                        self.assertRegex(code,r"^[0-9]{6}$")
+                        email=f"generated-{engine}-{width}@example.com"
+                        form.locator('input[name=name]').fill("Automatisk test")
+                        form.locator('input[name=email]').fill(email)
+                        form.get_by_role("button",name="Opret bruger").click()
+                        dialog=page.get_by_role("dialog")
+                        expect(dialog).to_be_visible()
+                        expect(dialog.locator("#created-password")).to_have_value(code)
+                        dialog.get_by_role("button",name="Færdig").click()
+                        expect(dialog).to_be_hidden()
+                        expect(page.get_by_role("row").filter(has_text=email)).to_be_visible()
+                        expect(manual).to_be_visible()
+                        expect(generated).to_be_hidden()
+                        email2=f"manual-{engine}-{width}@example.com"
+                        custom="selvvalgt-test-kode"
+                        form.locator('input[name=name]').fill("Selvvalgt test")
+                        form.locator('input[name=email]').fill(email2)
+                        manual.fill(custom)
+                        form.get_by_role("button",name="Opret bruger").click()
+                        expect(page.get_by_role("row").filter(has_text=email2)).to_be_visible()
+                        login=pw.request.new_context(base_url=self.origin,extra_http_headers=headers)
+                        for addr,pwd in ((email,code),(email2,custom)):
+                            self.assertTrue(login.post("/api/login",data={"email":addr,"password":pwd}).ok)
+                        login.dispose()
+                        page.close()
+                browser.close()
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
     def test_checkout_responsive_and_accounting_details(self):
         from playwright.sync_api import sync_playwright, expect
         plans=[{"id":"basis","name":"Basis","kind":"subscription","allowance":10,"price_ore":19900,"firstInvoiceOre":9950,"firstCardOre":9910,"firstPeriodEnd":"2027-01-31"},
@@ -123,12 +176,19 @@ class PortalTest(unittest.TestCase):
                             return dialog.evaluate("""d => {const r=d.getBoundingClientRect();return d.scrollWidth<=d.clientWidth+1 && r.left>=0 && r.right<=innerWidth+1 && [...d.querySelectorAll('input:not([type=hidden]),button')].filter(e=>e.getClientRects().length).every(e=>{let b=e.getBoundingClientRect();return b.left>=r.left-1&&b.right<=r.right+1})}""")
                         self.assertTrue(fits())
                         expect(dialog.locator('#checkout-total')).to_contain_text("123,88")
+                        logos=dialog.locator(".checkout-card-brands")
+                        expect(logos).to_be_visible()
+                        for brand in ("Visa","Mastercard","American Express","Visa/Dankort via Visa"):
+                            expect(logos.get_by_role("img",name=brand,exact=True)).to_be_visible()
+                        page.wait_for_function("() => [...document.querySelectorAll('.checkout-card-brands img')].every(i=>i.complete && i.naturalWidth>0)")
+                        self.assertTrue(logos.evaluate("d => d.scrollWidth<=d.clientWidth+1"))
                         expect(page.locator("#billing-body")).to_contain_text("ubegrænset antal medlemmer")
                         expect(dialog).not_to_contain_text("Stripe")
                         expect(dialog).not_to_contain_text("Uniconta")
                         expect(dialog.locator('input[name=address]')).to_be_visible()
                         expect(dialog.locator('input[name=invoiceEmail]')).to_have_value("buyer@example.com")
                         dialog.locator('input[value=invoice]').check()
+                        expect(logos).to_be_hidden()
                         expect(dialog.locator('input[name=cvr]')).to_have_attribute("required","")
                         expect(dialog.get_by_role("button",name="Bestil med faktura")).to_be_visible()
                         expect(dialog.locator("#checkout-total")).to_contain_text("124,38")
