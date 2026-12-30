@@ -35,6 +35,68 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("1203-1:0",data)
         self.assertEqual(data["1090-1:0"]["cc"],-20)
 
+    @unittest.skipUnless(os.environ.get("CANTELL_TEST_IATA68"), "Dual-edition fixture is opt-in")
+    def test_iata_dual_edition_http_entry_point(self):
+        import re
+        browser = self.browser()
+        self.assertEqual(self.login_admin(browser)[0], 200)
+        status, content, _ = self.fetch(browser, "/editor?mode=iata")
+        self.assertEqual(status, 200)
+        boot = json.loads(re.search(rb'<script type="application/json" id="bootstrap">(.*?)</script>', content, re.S)[1])
+        self.assertEqual(set(boot["iataCatalogs"]), {"67", "68"})
+        self.assertEqual(boot["iataCatalogs"]["67"]["entries"][0]["options"][1][2], 5)
+        self.assertEqual(boot["iataCatalogs"]["68"]["entries"][0]["options"][0][2], 4)
+        self.assertFalse(boot["iataCatalogs"]["68"]["verifiedAgainstDgr"])
+        status, lookup, _ = self.fetch(browser, "/api/catalog?view=lookup")
+        self.assertEqual(status, 200)
+        self.assertEqual(str(json.loads(lookup)["iata"]["edition"]),str(server.lookup_iata_catalog()["edition"]))
+        self.assertIn(b'id="iata-edition-status"',content)
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS") and os.environ.get("CANTELL_TEST_IATA68"), "Dual-edition browser test is opt-in")
+    def test_iata_dual_edition_uses_selected_catalog_and_clears_pi(self):
+        from playwright.sync_api import sync_playwright, expect
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            page = browser.new_page(base_url=self.origin)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            account = {"email":"dual-air-test@example.com","password":secrets.token_urlsafe(24)}
+            for endpoint in ("register","login"):
+                self.assertTrue(page.request.post("/api/"+endpoint,headers={"Origin":self.origin},
+                    data={**account,"name":"IATA version test"}).ok)
+            page.goto("/dokument?version=iata")
+            ed=page.frame_locator("#editor")
+            ed.locator("#issuer-details summary").click()
+            ed.locator("#issuerName").fill("Test")
+            ed.locator("#sender").fill("Testafsender")
+            ed.locator("#recipient").fill("Testmodtager")
+            ed.locator("#iata-details summary").click()
+            edition=ed.locator("#iataEdition")
+            edition.select_option("67")
+            card=ed.locator(".goods-card").first
+            card.locator(".search").fill("1088")
+            card.locator(".suggestions button").first.click()
+            pi=card.locator(".iata-pi")
+            pi.select_option("pax")
+            expect(pi).to_contain_text("5 L")
+            edition.select_option("68")
+            expect(pi).to_have_value("")
+            expect(pi).to_contain_text("4 L")
+            expect(ed.locator("#iata-edition-status")).to_contain_text("Cantell-arbejdsdata")
+            pi.select_option("pax")
+            card.locator('[data-field=count]').fill("1")
+            card.locator('[data-field=pack]').fill("Papkasse")
+            card.locator('[data-air=quantity]').fill("5")
+            page.locator('[data-editor-action=pdf]').click()
+            expect(ed.locator("#editor-message")).to_contain_text("4 L")
+            card.locator('[data-air=quantity]').fill("4")
+            self.assertIn("4 L", card.evaluate("() => makeIataPdf().textContent"))
+            edition.select_option("67")
+            expect(pi).to_have_value("")
+            expect(pi).to_contain_text("5 L")
+            self.assertEqual(errors, [])
+            browser.close()
+
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
     def test_password_eye_toggle(self):
         from playwright.sync_api import sync_playwright, expect
@@ -496,6 +558,14 @@ class PortalTest(unittest.TestCase):
             path = server.DATA / "test-air.json"
             path.write_text(json.dumps(catalog), encoding="utf-8")
             cls.enterClassContext(patch.dict(os.environ, {"CANTELL_IATA_CATALOG": str(path)}))
+        if os.environ.get("CANTELL_TEST_IATA68"):
+            # Entirely synthetic fixture: deliberately altered limit for regression,
+            # not a statement of the real 2027 regulatory value.
+            path68 = server.DATA / "test-air-68.json"
+            path68.write_text(json.dumps({"edition":"68","catalogStatus":"Synthetic derived data","verifiedAgainstDgr":False,
+                "entries":[{"id":"1088-acetal","number":"UN 1088","name":"Acetal","hazard":"3","group":"II",
+                            "options":[["pax","353",4,"L"]]}]}),encoding="utf-8")
+            cls.enterClassContext(patch.dict(os.environ,{"CANTELL_IATA_CATALOG_68":str(path68)}))
         cls.addClassCleanup(env.stop)
         server.init_db()
         cls.admin_password = secrets.token_urlsafe(24)
