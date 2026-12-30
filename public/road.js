@@ -1879,9 +1879,10 @@ function pointsEnglish() {
   const result = pointsResult();
   if (!result.eligible) return "";
   const format = value => value.toLocaleString("en-GB",{maximumFractionDigits:1});
-  return [...[...result.totals].sort().map(([tc,{quantities,points}]) =>
-    `ADR transport category ${tc}: ${quantityText(quantities,format)} · ${format(points)} points`),
-    `Total: ${format(result.sum)} points`].join("\n");
+  const lines = [...result.totals].sort().map(([tc,{quantities,points}]) =>
+    `ADR transport category ${tc}: ${quantityText(quantities,format)} · ${format(points)} points`);
+  if (result.totals.size > 1) lines.push(`Total: ${format(result.sum)} points`);
+  return lines.join("\n");
 }
 function fireworkNotes() {
   const references = new Set(draft.rows.filter(model => fireworks(documentRow(model.id)))
@@ -2143,7 +2144,7 @@ function makePdfNode() {
         <div class="pdf-goods-space" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
       </div>
       <section class="pdf-notes"><h2>${caption("Yderligere informationer","Additional information")}</h2>
-        ${!rail && points.eligible ? `${pointDetails}<p><strong>I alt${domestic ? "" : " / <i>Total</i>"} · ${formatPoint(points.sum)} point</strong></p>` : ""}
+        ${!rail && points.eligible ? `${pointDetails}${points.totals.size > 1 ? `<p><strong>I alt${domestic ? "" : " / <i>Total</i>"} · ${formatPoint(points.sum)} point</strong></p>` : ""}` : ""}
         ${fireworksNotes.map(({da,en}) => `<p>${escapeHtml(rail ? en : da)}${rail ? "" : `<span class="pdf-en">${escapeHtml(en)}</span>`}</p>`).join("")}
         <p class="lines">${escapeHtml(draft.additional)}</p>
       </section>
