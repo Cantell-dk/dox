@@ -551,7 +551,7 @@ def lookup_iata_catalog(now=None):
 
 
 def iata_bootstrap():
-    return {"iata": lookup_iata_catalog(), "iataCatalogs": iata_catalogs()}
+    return {"iata": lookup_iata_catalog()}
 
 
 @lru_cache(maxsize=1)

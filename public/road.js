@@ -1257,7 +1257,7 @@ function paintMode() {
   const multimodal = mode === "multimodal";
   document.body.classList.toggle("is-multimodal",multimodal);
   for (const field of document.querySelectorAll("[data-multimodal]")) field.hidden = !multimodal;
-  let seeded = false;
+  let seeded = air && ensureActiveIataEdition();
   for (const card of rowArea.children) {
     const model = cards.get(card);
     card.querySelector(".suggestions").hidden = true;
@@ -2358,16 +2358,9 @@ function applyLinkedSelection() {
   const product = productId ? products.find(item => item.id === productId) : undefined;
   const row = documentRow(productId ? product?.classification : search.get("pick"));
   const pickEdition = search.get("pickAirEdition");
-  if (mode === "iata" && pickEdition && pickEdition !== draft.iataEdition) {
-    // When the lookup and already-open draft use different editions, do not
-    // silently change the existing draft or select an ambiguous variant.
-    const empty = draft.rows.every(item => !item.id && !item.search && !item.air.number && !item.air.search);
-    if (!empty || !iataCatalogForEdition(pickEdition)) {
-      status("Stofopslaget bruger DGR " + pickEdition + ". Vælg den udgave i kladden, og gentag opslaget.",true);
-      return;
-    }
-    draft.iataEdition = pickEdition;
-    document.querySelector("#iataEdition").value = pickEdition;
+  if (mode === "iata" && pickEdition && pickEdition !== defaultIataEdition()) {
+    status("Stofopslaget bruger en tidligere DGR-udgave. Foretag et nyt opslag i den gældende udgave.",true);
+    return;
   }
   const air = mode === "iata" && currentIataEntries().find(entry => entry.id === search.get("pickAir"));
   const nameIndex = product?.nameIndex ?? 0;

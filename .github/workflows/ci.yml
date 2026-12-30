@@ -82,7 +82,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_portal.py -k admin_create_password_modes -v
       - run: python -m unittest discover -s tests -p test_portal.py -k checkout_responsive_and_accounting_details -v
       - run: python -m unittest discover -s tests -p test_portal.py -k multimodal_segregation_groups -v
-      - run: CANTELL_TEST_IATA68=1 python -m unittest discover -s tests -p test_portal.py -k test_iata_dual_edition_ -v
+      - run: CANTELL_TEST_IATA68=1 CANTELL_TEST_IATA68_ACTIVE=1 python -m unittest discover -s tests -p test_portal.py -k test_iata_active_edition_ -v
 
   server-pdf:
     runs-on: ubuntu-latest

@@ -181,7 +181,7 @@ Dox bruger ADR 2027, 1.1.3.6.3, til at beregne frimængden for væsker i liter. 
 Behold den normale 67-fil via `CANTELL_IATA_CATALOG`. Montér den separate, normaliserede
 Cantell 68-arbejdsfil uden for Git og angiv stien i `CANTELL_IATA_CATALOG_68`.
 Opslag vælger den tilsluttede udgave efter kalenderåret i Europe/Copenhagen.
-Gemte kladder bevarer deres udgave, og skift nulstiller pakkeinstruktioner og godkendelser.
+Kun gældende udgave vises i editoren, uden udgavevalg. Gemte PDF-filer ændres ikke. Ved åbning af en gammel kladde opdateres udgaven og tidligere pakkeinstruktioner og godkendelser nulstilles.
 Hvis 68-filen ikke er tilsluttet, anvendes den faktiske tidligere udgave med tydelig
 udgaveangivelse (ingen ommærkning). Arbejdsdata mærkes tydeligt og er ikke en officiel
 IATA-tabel eller et bevis for kontrol mod DGR 68. Kontroller forsendelser mod DGR,
