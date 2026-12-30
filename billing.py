@@ -405,7 +405,7 @@ def record_final(db, user, owner, document_id, already_saved):
     elif view["mode"] in ("monthly", "credits") and view["creditBalance"] > 0:
         source = "credit"
     else:
-        raise LimitError("Der er ingen dokumentkreditter til rådighed. Gå til Mit abonnement for at anmode om flere.")
+        raise LimitError("Du har ingen tilgængelige kreditter. Gå til Mit abonnement for at vælge et abonnement eller købe kreditter som enkeltkøb.")
     event_id = secrets.token_hex(16)
     db.execute("INSERT INTO billing_usage VALUES (?,?,?,?,?)",
                (event_id, account["id"], view["period"], source, now()))
@@ -440,7 +440,7 @@ def request_order(db, user, data):
     if free_profile(db, user["id"]) and target[0] == "user":
         raise ValueError("Din konto har gratis adgang og behøver ikke et abonnement.")
     if target[1] != user["id"]:
-        raise ValueError("Kun teamets ejer kan anmode om abonnement eller ekstra dokumenter.")
+        raise ValueError("Kun teamets ejer kan købe abonnement eller ekstra dokumentkreditter.")
     plan = plan_by_id(db, data.get("planId"), enabled=True)
     quantity = integer(data.get("quantity", 1), "Antal pakker", 1, 100)
     if plan["kind"] == "subscription" and quantity != 1:
@@ -469,7 +469,7 @@ def request_order(db, user, data):
     existing = db.execute("SELECT * FROM billing_orders WHERE id=?", (order_id,)).fetchone()
     if existing:
         if existing["account_id"] != account["id"]:
-            raise ValueError("Ugyldig anmodning.")
+            raise ValueError("Ugyldig bestilling.")
         if (existing["plan_id"] != plan["id"] or existing["quantity"] != quantity
                 or existing["payment_method"] != method
                 or tuple(existing[k] for k in ("company","cvr","ean","invoice_email","reference")) != tuple(details)):
@@ -501,15 +501,15 @@ def resolve_order(db, data, user=None, verified=False):
     order = db.execute("SELECT o.*,a.user_id,a.team_id,a.mode FROM billing_orders o JOIN billing_accounts a ON a.id=o.account_id "
                        "WHERE o.id=?", (data.get("id"),)).fetchone()
     if not order:
-        raise ValueError("Anmodningen findes ikke.")
+        raise ValueError("Bestillingen findes ikke.")
     action = data.get("action")
     if user:
         target = scope(db, user["id"])
         account = account_for(db, *target[:2])
         if target[1] != user["id"] or not account or account["id"] != order["account_id"] or action != "cancel":
-            raise ValueError("Du har ikke adgang til at ændre anmodningen.")
+            raise ValueError("Du har ikke adgang til at ændre bestillingen.")
     if order["status"] != "pending":
-        raise ValueError("Anmodningen er allerede behandlet.")
+        raise ValueError("Bestillingen er allerede behandlet.")
     active_checkout = db.execute("SELECT 1 FROM billing_checkouts WHERE order_id=?", (order["id"],)).fetchone()
     active_invoice = (db.execute("SELECT 1 FROM billing_invoice_jobs WHERE order_id=?", (order["id"],)).fetchone()
                       or db.execute("SELECT 1 FROM billing_sales_order_jobs WHERE order_id=?",(order["id"],)).fetchone())
