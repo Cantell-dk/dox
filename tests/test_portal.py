@@ -796,7 +796,7 @@ class PortalTest(unittest.TestCase):
                 self.assertAlmostEqual(value,20/1.15*3,places=10)
                 handling = editor.locator("body").evaluate("() => makeMultimodalPdf().querySelector('.imdg-handling').innerText")
                 self.assertIn(expected,handling)
-                self.assertIn("Total: 52.2 points",handling)
+                self.assertNotIn("Total:",handling)
                 quantity = editor.locator("body").evaluate("() => makeMultimodalPdf().querySelector('.imdg-goods tbody tr td:nth-child(4)').innerText")
                 self.assertIn("20 kg",quantity)
                 self.assertIn("(17.4 L)",quantity)
@@ -836,7 +836,7 @@ class PortalTest(unittest.TestCase):
                 printed = subprocess.run(["pdftotext","-","-"],input=pdf,capture_output=True,check=True).stdout.decode()
                 printed = " ".join(printed.split())
                 self.assertIn(expected,printed)
-                self.assertIn("Total: 52.2 points",printed)
+                self.assertNotIn("Total: 52.2 points",printed)
                 self.assertIn("IMDG Code segregation group SGG1",printed)
                 self.assertIn("(17.4 L)",printed)
                 self.assertNotIn("FORHÅNDSVISNING",printed)
@@ -845,12 +845,60 @@ class PortalTest(unittest.TestCase):
             road = editor.locator("body").evaluate("() => makePdfNode().textContent")
             self.assertIn("17,4 L",road)
             self.assertIn("52,2 point",road)
+            self.assertNotIn("I alt",road)
             page.locator('#document-mode label:has(input[value="multimodal"])').click()
             card.locator("[data-sea=litres]").fill("333")
-            self.assertIn("Total: 999 points",editor.locator("body").evaluate("() => pointsEnglish()"))
+            self.assertEqual(editor.locator("body").evaluate("() => pointsEnglish()"),"ADR transport category 2: 333 L · 999 points")
             card.locator("[data-sea=litres]").fill("333.0001")
             self.assertEqual(editor.locator("body").evaluate("() => pointsEnglish()"),"")
             self.assertIn("333",editor.locator("body").evaluate("() => pointsResult().error"))
+            # A total is useful only for two or more distinct transport
+            # categories, not for multiple lines in the same category.
+            cases = editor.locator("body").evaluate("""() => {
+                const original = draft.rows, originalMode = mode;
+                try {
+                    const row = (id,amount) => {
+                        const item = {...defaultRow(),id,count:"1",pack:"Dunke",unit:"L",amount};
+                        item.air.unit = "L";
+                        item.air.quantity = amount;
+                        return item;
+                    };
+                    const results = {};
+                    for (const transport of ["adr","multimodal","iata"]) {
+                        mode = transport;
+                        const render = () => mode === "adr"
+                            ? makePdfNode().querySelector(".pdf-notes").textContent
+                            : mode === "multimodal"
+                                ? makeMultimodalPdf().querySelector(".imdg-handling").innerText
+                                : pointsEnglish();
+                        draft.rows = [row("1088-1","10"),row("1088-1","20")];
+                        const same = render();
+                        draft.rows = [row("1088-1","10"),row("3082-1","20")];
+                        const mixed = render();
+                        results[transport] = {same,mixed,sum:pointsResult().sum};
+                    }
+                    return results;
+                } finally {
+                    draft.rows = original;
+                    mode = originalMode;
+                }
+            }""")
+            for transport,case in cases.items():
+                with self.subTest(transport=transport):
+                    self.assertEqual(case["sum"],50)
+                    if transport == "adr":
+                        self.assertIn("ADR-transportkategori 2",case["same"])
+                        self.assertIn("30 L · 90 point",case["same"])
+                        self.assertNotIn("I alt",case["same"])
+                        self.assertIn("10 L · 30 point",case["mixed"])
+                        self.assertIn("20 L · 20 point",case["mixed"])
+                        self.assertIn("I alt / Total · 50 point",case["mixed"])
+                    else:
+                        self.assertIn("ADR transport category 2: 30 L · 90 points",case["same"])
+                        self.assertNotIn("Total:",case["same"])
+                        self.assertIn("ADR transport category 2: 10 L · 30 points",case["mixed"])
+                        self.assertIn("ADR transport category 3: 20 L · 20 points",case["mixed"])
+                        self.assertIn("Total: 50 points",case["mixed"])
             browser.close()
 
     def test_invalid_credentials_return_unauthorized_on_repeated_attempts(self):
@@ -1584,7 +1632,8 @@ class PortalTest(unittest.TestCase):
                 self.assertNotIn("ADR 1.1.3.6", result["html"])
                 self.assertIn("ADR transport category 2", result["html"])
                 if name in ("iata","multimodal"):
-                    self.assertIn("Total: 27 points", result["html"])
+                    self.assertIn("ADR transport category 2: 9 L · 27 points", result["html"])
+                    self.assertNotIn("Total: 27 points", result["html"])
                     self.assertEqual("Carriage in accordance with ADR 1.1.4.2.1" in result["html"],name == "iata")
                 if name == "iata":
                     self.assertIn("364", result["html"])
@@ -1617,7 +1666,7 @@ class PortalTest(unittest.TestCase):
                         draft.rows = original;
                     }
                 }""")
-                self.assertIn("Total: 1,000 points",checks[0])
+                self.assertEqual(checks[0],"ADR transport category 3: 1,000 L · 1,000 points")
                 self.assertEqual(checks[1:],["",""])
             mode("multimodal")
             editor.locator(".search").fill("3082")
