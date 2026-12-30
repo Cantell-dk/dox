@@ -901,6 +901,74 @@ class PortalTest(unittest.TestCase):
                         self.assertIn("Total: 50 points",case["mixed"])
             browser.close()
 
+    @unittest.skipUnless(os.environ.get("CANTELL_SERVER_PDF")=="1" and os.environ.get("CANTELL_BROWSER_TESTS"),"Server PDF test is opt-in")
+    def test_server_pdf_protected_download_reference_alignment(self):
+        """Reference values use the issuer/name column on every road and rail page."""
+        from playwright.sync_api import sync_playwright
+        import shutil
+        from xml.etree import ElementTree
+        self.assertIsNotNone(shutil.which("pdftotext"), "Install poppler-utils for PDF geometry tests")
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(base_url=self.origin)
+            creds = {"email":"reference-layout@example.com","name":"Reference Layout Test","password":secrets.token_urlsafe(24)}
+            for endpoint in ("register","login"):
+                self.assertTrue(page.request.post("/api/"+endpoint,headers={"Origin":self.origin},data=creds).ok)
+            page.goto("/dokument")
+            editor = page.frame_locator("#editor")
+            editor.locator("#sender").wait_for()
+            snapshot = editor.locator("body").evaluate("""() => {
+                const sample = initialDoc();
+                Object.assign(sample,{
+                    sender:"TEST SHIPPER - NOT FOR TRANSPORT\\nTest address\\nDenmark",
+                    recipient:"TEST CONSIGNEE\\nTest address\\nSweden",
+                    issuer:"TEST-ISSUER",
+                    issuerName:"TEST-SIGNATORY",
+                    date:"2026-12-30",
+                    reference:"TEST-REFERENCE",
+                    additional:"LAYOUT TEST - NOT FOR TRANSPORT",
+                    rows:Array.from({length:20},(_,index) => ({
+                        ...defaultRow(),id:["1088-1","1090-1"][index % 2],
+                        name:0,count:"1",pack:"3H1 Plastdunk(e)",
+                        amount:"1.25",unit:"L",perPackage:false
+                    }))
+                });
+                return JSON.stringify(sample);
+            }""")
+            for mode,recipient in (("adr","TEST CONSIGNEE\\nTest address\\nSweden"),
+                                    ("adr","TEST CONSIGNEE\\nTest address\\nDenmark"),
+                                    ("rid","TEST CONSIGNEE\\nTest address\\nSweden")):
+                with self.subTest(mode=mode,recipient=recipient):
+                    sample = json.loads(snapshot)
+                    sample["recipient"] = recipient.replace("\\n","\n")
+                    # Check actual printed documents, not only the HTML.
+                    response = page.request.post("/api/documents/preview",headers={"Origin":self.origin},
+                        data={"mode":mode,"snapshot":json.dumps(sample)},timeout=120000)
+                    self.assertTrue(response.ok,response.text())
+                    preview = response.json()
+                    self.check_preview_images(preview, "reference-"+mode+("-domestic" if "Denmark" in recipient else "-international"))
+                    self.assertGreater(len(preview["pages"]),1)
+                    with server.database() as db:
+                        row = db.execute("SELECT pdf FROM billing_pdf_previews WHERE token=?",(preview["token"],)).fetchone()
+                        self.assertIsNotNone(row)
+                        pdf = bytes(row["pdf"])
+                        self.assertEqual(db.execute("SELECT COUNT(*) AS n FROM documents WHERE id=?",(preview["id"],)).fetchone()["n"],0)
+                    if shutil.which("pdftotext"):
+                        # Text bounding boxes are in PDF points. Test each page
+                        # including the final one; 0.1 pt allows rounding only.
+                        bbox = subprocess.run(["pdftotext","-bbox","-","-"],input=pdf,capture_output=True,check=True).stdout
+                        pages = ElementTree.fromstring(bbox).findall(".//{*}page")
+                        self.assertEqual(len(pages),len(preview["pages"]))
+                        for i,pdf_page in enumerate(pages,1):
+                            values = {w.text:float(w.attrib["xMin"]) for w in pdf_page.findall(".//{*}word")
+                                if w.text in ("TEST-ISSUER","TEST-SIGNATORY","TEST-REFERENCE")}
+                            self.assertEqual(len(values),3,values)
+                            self.assertAlmostEqual(values["TEST-ISSUER"],values["TEST-REFERENCE"],delta=0.1)
+                            self.assertAlmostEqual(values["TEST-SIGNATORY"],values["TEST-REFERENCE"],delta=0.1)
+                            print(f"REFERENCE {mode} page {i}: {values}",flush=True)
+            browser.close()
+
     def test_invalid_credentials_return_unauthorized_on_repeated_attempts(self):
         browser = self.browser()
         credentials = {"email": "invalid-login@example.com", "password": "invalid-password"}

@@ -2154,7 +2154,7 @@ function makePdfNode() {
           <p>${caption("Dato","Date:")} ${escapeHtml(printedDate(draft.date,"adr"))}</p>
           <span>${caption("Navn","Name:")}</span><span>${escapeHtml(draft.issuerName)}</span>
           <p class="pdf-signature">${caption("Underskrift","Signature:")} ${pdfImage(draft.signature,"signature","Signatur")}</p>
-          ${draft.reference ? `<p class="pdf-reference">Reference: ${escapeHtml(draft.reference)}</p>` : ""}
+          ${draft.reference ? `<span>Reference:</span><span>${escapeHtml(draft.reference)}</span>` : ""}
         </div>
       </footer>
     </div>`;
