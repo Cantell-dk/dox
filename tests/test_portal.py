@@ -690,6 +690,18 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.fetch(admin,"/api/users",{**payload,"pilot":False})[0],200)
         self.assertFalse(json.loads(self.fetch(member,"/api/billing/status")[1])["exempt"])
 
+    def check_preview_images(self, preview, name):
+        self.assertNotIn("pdf", preview)
+        self.assertTrue(preview["pages"])
+        artifact_dir = os.environ.get("CANTELL_PREVIEW_ARTIFACTS")
+        for index, value in enumerate(preview["pages"], 1):
+            image = base64.b64decode(value, validate=True)
+            self.assertTrue(image.startswith(b"\xff\xd8"))
+            if artifact_dir:
+                target = Path(artifact_dir)
+                target.mkdir(parents=True, exist_ok=True)
+                (target / f"{name}-{index}.jpg").write_bytes(image)
+
     @unittest.skipUnless(os.environ.get("CANTELL_SERVER_PDF")=="1" and os.environ.get("CANTELL_BROWSER_TESTS"),"Server PDF test is opt-in")
     def test_server_pdf_protected_download(self):
         from playwright.sync_api import sync_playwright,expect
@@ -713,8 +725,7 @@ class PortalTest(unittest.TestCase):
                 page.locator("[data-editor-action=pdf]").click()
             self.assertTrue(response.value.ok,response.value.text())
             preview=response.value.json()
-            self.assertNotIn("pdf",preview)
-            self.assertTrue(preview["pages"])
+            self.check_preview_images(preview, "ADR")
             self.assertEqual(page.request.get("/api/documents/"+preview["id"]+"/pdf").status,404)
             self.assertEqual(page.request.post("/api/documents",headers={"Origin":self.origin},data={"id":preview["id"],"pdf":"fake"}).status,400)
             expect(page.locator(".pdf-preview-pages img").first).to_be_visible(timeout=10000)
@@ -814,7 +825,7 @@ class PortalTest(unittest.TestCase):
                 page.locator("[data-editor-action=pdf]").click()
             self.assertTrue(response.value.ok,response.value.text())
             preview = response.value.json()
-            self.assertTrue(preview["pages"])
+            self.check_preview_images(preview, "multimodal")
             with server.database() as db:
                 row = db.execute("SELECT pdf FROM billing_pdf_previews WHERE token=?",(preview["token"],)).fetchone()
                 self.assertIsNotNone(row)
@@ -828,6 +839,7 @@ class PortalTest(unittest.TestCase):
                 self.assertIn("Total: 52.2 points",printed)
                 self.assertIn("IMDG Code segregation group SGG1",printed)
                 self.assertIn("(17.4 L)",printed)
+                self.assertNotIn("FORHÅNDSVISNING",printed)
             page.locator("#modal header button").first.click()
             page.locator('#document-mode label:has(input[value="adr"])').click()
             road = editor.locator("body").evaluate("() => makePdfNode().textContent")
