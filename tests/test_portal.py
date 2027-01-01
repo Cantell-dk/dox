@@ -75,9 +75,9 @@ class PortalTest(unittest.TestCase):
             self.assertIn("TP42",next(x for x in da if x[0]==un)[13].split())
         rows = list(reversed(server.catalog_rows()))
         rows[-1] = dict(rows[-1],da="Synthetic",c={**rows[-1]["c"],"6":"123"})
-        mock = server.public_list.build(rows,[["F-X, S-X",0,"0004-1"]],{"1 SG123":"0004"},{})
+        mock = server.public_list.build(rows,[["F-X, S-X",0,"0004-1"]],{"1 SG35":"0004"},{})
         first = mock["adr2027.json"]["records"][0]
-        self.assertEqual([first[i] for i in (0,1,6,24,29)],["0004","Synthetic","123","F-X, S-X","SG123"])
+        self.assertEqual([first[i] for i in (0,1,6,24,29)],["0004","Synthetic","123","F-X, S-X","SG35"])
         with self.assertRaises(ValueError):
             server.public_list.build(rows[1:],[],{},{})
 

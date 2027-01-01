@@ -1,4 +1,5 @@
 """Public ADR/IMDG projection. Only catalogue fields and public card content."""
+import sea_text
 import gzip
 import hashlib
 import json
@@ -48,6 +49,8 @@ def build(rows, defaults, groups, supplements):
     output = {lang: dict(extra[lang], records=[]) for lang in ('da', 'en')}
     # Preserve the order of the public supplement, including change markers,
     # split IMDG entries and provision indices, independent of ADR input order.
+    cards['segregationText'] = sea_text.TEXT
+    card_codes = {}
     seen = {}
     for j, (key, meta) in enumerate(variants.items()):
         row = index[key]
@@ -72,10 +75,33 @@ def build(rows, defaults, groups, supplements):
             record = localized(row, meta, lang)
             if ref is not None:
                 record[24] = ems
+                # MSC.556(108) DGL column 16a
+                if un == '0513':
+                    record[25] = ('Kategori ' if lang == 'da' else 'Category ') + '01'
+                if un == '1056':
+                    record[26] = ''
+                if un == '3232':
+                    record[26] = 'SW1 SW3'
                 for pos, prefix in ((28, 'SGG'), (29, 'SG')):
                     codes = [x for x in sg.get(un, []) if x.startswith(prefix) and x[len(prefix):].isdigit()]
-                    record[pos] = ' '.join(codes) or meta.get(prefix, '')
+                    # A present signature is complete, including intentionally empty columns.
+                    record[pos] = ' '.join(codes) if un in sg else meta.get(prefix, '')
             payload['records'].append(record)
+        if ref is None:
+            continue
+        codes = tuple(' '.join(record[28:30]).split())
+        if ref in card_codes:
+            if card_codes[ref] != codes:
+                raise ValueError('Conflicting segregation variants '+key)
+            continue
+        card_codes[ref] = codes
+        assess = 'Bemærk' in entry['segregationDa']
+        for i, lang in enumerate(('Da','En')):
+            if un in sea_text.PROHIBITED:
+                entry['segregation'+lang] = ('Transport er forbudt (SP 900).','Transport is prohibited (SP 900).')[i]
+            else:
+                entry['segregation'+lang] = sea_text.explain(codes, assess, i)
+            sea_text.update_card(entry, record, lang, i)
     return {'adr2027.json':output['da'], 'adr2027-en.json':output['en'],
             'imdg2025-card-data.json':cards, 'imdg-special-provisions.json':read('sea-provisions')}
 
