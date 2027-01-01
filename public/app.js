@@ -604,7 +604,7 @@ function home() {
     ["file","Transportdokument","Lav transportdokumenter til vej, sø og luft, og hent den færdige PDF.","/dokument","Opret dokument"],
     ["search","Opslag i stoflisten","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
     ["products","Produktliste","Gem produkter med deres klassificering og emballage, så du kan genbruge dem i transportdokumenter.","/produkter","Åbn produktlisten"],
-    ["stats","Statistik","Følg udstedte dokumenter og mængder, og hent tal til årsrapporten.","/statistik","Åbn statistik"],
+    ["stats","Statistik","Se, hvor meget farligt gods der er registreret, og følg udviklingen over tid.","/statistik","Åbn statistik"],
   ];
   shell(`<section class="dash-hero"><div><h1>Cantell Dox</h1>
     <p>${tagline}</p></div></section>

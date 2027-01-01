@@ -1564,6 +1564,7 @@ class PortalTest(unittest.TestCase):
             with p.expect_download() as download:
                 p.locator('a[href*="tracking/zip"]').first.click()
             self.assertEqual(len(zipfile.ZipFile(download.value.path()).namelist()),2)
+            self.assertIn("følg udviklingen over tid",p.locator(".cards").inner_text())
             p.get_by_role("button",name="Udelad fra statistik").click()
             p.get_by_role("button",name="Medtag i statistik").wait_for()
             self.assertFalse(p.request.get("/api/tracking/stats").json()["docs"])
@@ -1578,20 +1579,28 @@ class PortalTest(unittest.TestCase):
             p.locator(".graphs").wait_for()
             self.assertEqual(p.locator("#metrics .review").count(),0)
             self.assertIn("Mængde (kg / L)",p.locator("#metrics").inner_text())
-            lines=[dict(un="1203",cl="3",product="Test",kg=2,litres=5),
-                   dict(un="1203",cl="3",product="Test",litres=3),
-                   dict(un="1203",cl="3",product="Andet",kg=4)]
+            lines=[dict(un="1203",cl="3",tc="2",product="Test",kg=2.26,litres=5),
+                   dict(un="1203",cl="3",tc="2",product="Test",litres=3.26),
+                   dict(un="1203",cl="3",tc="2",product="Andet",kg=3.96)]
             post("documents",id="c"*32,mode="adr",name="Graph.pdf",
                  snapshot=json.dumps({"shipmentReport":{"lines":lines}}),pdf=base64.b64encode(pdf).decode())
             p.reload()
             un=p.locator('[data-graph="un"]')
             products=p.locator('[data-graph="product"]')
             self.assertEqual(un.locator("b").inner_text(),"17")
+            def check_amount_charts(amount,count):
+                for key in ("month","mode","tc"):
+                    chart=p.locator(f'[data-graph="{key}"]')
+                    self.assertIn("kg / L",chart.locator("h3").inner_text())
+                    self.assertEqual(chart.locator("b").inner_text(),amount)
+                    self.assertEqual(chart.locator("small").inner_text(),count)
+            check_amount_charts("17","2 dokumenter")
             self.assertEqual(un.locator("small").inner_text(),"2 dokumenter")
-            self.assertEqual(products.locator("b").all_text_contents(),["13","4"])
+            self.assertEqual(products.locator("b").all_text_contents(),["14","4"])
             self.assertEqual(products.locator("small").all_text_contents(),["2 dokumenter","1 dokument"])
             self.assertLessEqual(p.evaluate("document.body.scrollWidth"),390)
             p.select_option('#period [name="product"]',"Andet")
+            check_amount_charts("4","1 dokument")
             self.assertEqual(un.locator("b").inner_text(),"4")
             self.assertEqual(un.locator("small").inner_text(),"1 dokument")
             post("documents",id="b"*32,mode="adr",name="Missing.pdf",
