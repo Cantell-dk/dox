@@ -21,6 +21,7 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
+import tracking
 import billing
 import payments
 import server_render
@@ -41,7 +42,7 @@ ADR_DRAFT_SLOT = "2027"
 DOCUMENT_SLOTS = {"adr": ADR_DRAFT_SLOT, "rid": ADR_DRAFT_SLOT, "2027": ADR_DRAFT_SLOT, "multimodal": "multimodal", "iata": "iata"}
 DOCUMENT_MODES = ("adr", "rid", "multimodal", "iata")
 DOCUMENT_MODE_CHECK = "CHECK(mode IN ('adr', 'rid', 'multimodal', 'iata'))"
-ASSETS = {"billing.js", "segregation.js", "adr-display.js", "app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
+ASSETS = {"tracking.js", "billing.js", "segregation.js", "adr-display.js", "app.css", "app.js", "road.css", "road.js", "legacy.css", "legacy.js",
           "html2pdf.js", "pdf-render.js", "purify.js", "logo.png", "logo-dark.webp", "favicon.png",
           "login-truck.webp", "uploads.css", "iata.js", "iata.css",
           "card-visa.svg", "card-mastercard.svg", "card-american-express.svg", "card-dankort.svg"}
@@ -253,6 +254,7 @@ def init_db():
             db.execute("DROP TABLE saved_hidden")
         if billing.commercial_enabled() and not server_render.enabled():
             raise RuntimeError("Kommerciel drift kræver serverrendering.")
+        tracking.init(db)
         billing.init(db)
         payments.init(db)
         server_render.init(db)
@@ -912,7 +914,7 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     def respond(self, status, content=b"", content_type="application/json; charset=utf-8",
-                csp=APP_CSP, cookie=None):
+                csp=APP_CSP, cookie=None, disposition=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
@@ -922,6 +924,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", csp)
         if self.server.origin.startswith("https:"):
             self.send_header("Strict-Transport-Security", "max-age=31536000")
+        if disposition:
+            self.send_header("Content-Disposition", disposition)
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -962,7 +966,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
-        if path in {"/", "/opret", "/politi", "/admin", "/opret/bekraeft", "/dokument", "/stoffer", "/produkter", "/mit-team", "/indstillinger", "/administration",
+        if path in {"/", "/opret", "/politi", "/admin", "/opret/bekraeft", "/dokument", "/stoffer", "/statistik", "/produkter", "/mit-team", "/indstillinger", "/administration",
                     "/administration/politiets-produktliste", "/abonnement", "/administration/abonnementer"}:
             return self.file(ROOT / "public/index.html")
         if path.startswith("/assets/") and path.removeprefix("/assets/") in ASSETS:
@@ -979,6 +983,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, {"user": dict(user) if user else None})
             if not user:
                 return self.json(401, {"error": "Du skal være logget ind."})
+            if path.startswith("/api/tracking/"):
+                try:
+                    uid = user["id"]
+                    args = {k:v[0] for k,v in parse_qs(parsed.query).items()}
+                    if path in ("/api/tracking/stats","/api/tracking/excel"):
+                        docs = tracking.shipments(db,uid,SHARED_DOCUMENT_OWNERS,{r["id"]:r for r in catalog_rows()})
+                        if path.endswith("stats"):
+                            return self.json(200,{"docs":docs,"today":tracking.today()})
+                        return self.respond(200,tracking.workbook(docs,args),tracking.XLSX,
+                                            disposition='attachment; filename="Dox-DGSA.xlsx"')
+                    if path == "/api/tracking/files":
+                        return self.json(200,{"files":tracking.files(db,uid,TEAM_PRODUCT_SCOPE,args["product"],True)})
+                    if path == "/api/tracking/pdf":
+                        pdf=tracking.download(db,uid,TEAM_PRODUCT_SCOPE,args["id"])
+                        action="attachment" if "download" in args else "inline"
+                        return self.respond(200,pdf,"application/pdf",PDF_FILE_CSP,
+                                            disposition=action+'; filename="Bilag.pdf"')
+                    if path == "/api/tracking/zip":
+                        archive=tracking.bundle(db,uid,TEAM_PRODUCT_SCOPE,SHARED_DOCUMENT_OWNERS,
+                                                int(args.get("user",uid)),args["id"])
+                        return self.respond(200,archive,"application/zip",disposition='attachment; filename="Dox-SDS.zip"')
+                except (ValueError, KeyError, OverflowError):
+                    return self.json(400,{"error":"Kontrollér valg og adgang. Filen kunne ikke hentes."})
             if path == "/api/billing/status":
                 return self.json(200, {**billing.current(db,user),"serverPdf":server_render.enabled(),"invoiceConnected":uniconta_integration.ready()})
             if path == "/api/billing":
@@ -1000,7 +1027,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 return self.json(200, self.read_draft(db, user["id"], USER_DEFAULT_SLOT))
             if path == "/api/products":
-                return self.json(200, {"products": product_listing(db, user), "team":has_team(db,user["id"]),
+                return self.json(200, {"files":tracking.files(db,user["id"],TEAM_PRODUCT_SCOPE),"today":tracking.today(),"products": product_listing(db, user), "team":has_team(db,user["id"]),
                                        "packaging": packaging_options(),
                                        "environmentalClassifications": sorted(environmental_classifications())})
             if path == "/api/admin/police-products":
@@ -1179,7 +1206,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = 0
         path = urlsplit(self.path).path
-        limit = MAX_BODY + (MAX_PDF * 4 // 3 + 1024 if path == "/api/documents" else 0)
+        limit = MAX_BODY + (MAX_PDF * 4 // 3 + 1024 if path in ("/api/documents","/api/product-files") else 0)
         if path in {"/api/register", "/api/registration-links"}:
             limit = 4096
         if not 0 < length <= limit:
@@ -1373,6 +1400,10 @@ class Handler(BaseHTTPRequestHandler):
                     db.execute("DELETE FROM team_hidden_documents WHERE user_id=? AND id=?",(owner,document_id))
             elif path == "/api/documents/delete":
                 self.delete_document(db, user["id"], data.get("id"))
+            elif path == "/api/product-files":
+                tracking.upload(db,user["id"],TEAM_PRODUCT_SCOPE,data)
+            elif path == "/api/shipment-state":
+                tracking.confirm(db,user["id"],data)
             elif path == "/api/products":
                 self.manage_product(db, user["id"], data)
             elif path == "/api/admin/police-products":
@@ -1576,6 +1607,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("PDF-filen kunne ikke læses.") from None
         if not pdf.startswith(b"%PDF-") or len(pdf) > MAX_PDF:
             raise ValueError("PDF-filen kunne ikke gemmes.")
+        prev = db.execute("SELECT snapshot,mode FROM documents WHERE user_id=? AND id=?",(user_id,document_id)).fetchone()
+        if prev and server_render.fingerprint(prev["snapshot"],prev["mode"]) != server_render.fingerprint(snapshot,mode):
+            db.execute("DELETE FROM shipment_states WHERE user_id=? AND id=?",(user_id,document_id))
         if name is None:
             if any(not isinstance(details.get(key, ""), str) or details.get(key, "").strip()
                    for key in ("sender", "recipient")):
@@ -1722,6 +1756,7 @@ class Handler(BaseHTTPRequestHandler):
         if existing and (not product_id or current["name_key"] != name_key):
             raise ValueError("Der findes allerede et produkt med det navn.")
         settings = product_settings(data, classification)
+        settings.update(tracking.details(data))
         if action == "update" and current["classification"] == classification and "nameIndex" not in settings:
             index = json.loads(current["settings"]).get("nameIndex")
             if index is not None:

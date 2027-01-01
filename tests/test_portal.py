@@ -1395,6 +1395,136 @@ class PortalTest(unittest.TestCase):
             expect(page.get_by_role("link",name="Download kopi")).to_be_visible()
             browser.close()
 
+    def test_tracking_versions_team_scope_and_confirmed_totals(self):
+        import io
+        import zipfile
+        import tracking
+        owner, member, outsider = [self.browser() for _ in range(3)]
+        def call(client, path, data=None, expected=200):
+            code, body, _ = self.fetch(client, "/api/"+path, data)
+            self.assertEqual(code, expected, body[:100])
+            return body
+
+        ids = []
+        for client in (owner,member,outsider):
+            name = secrets.token_hex(8)
+            credentials = dict(email=name+"@example.com",password=secrets.token_urlsafe(16))
+            call(client,"register",dict(credentials,name=name),201)
+            call(client,"login",credentials)
+            ids.append(json.loads(call(client,"session"))["user"]["id"])
+        call(owner,"team",dict(action="create",name="Bilag"))
+        key=json.loads(call(owner,"team"))["team"]["key"]
+        call(member,"team",dict(action="join",key=key))
+        call(owner,"team",dict(action="grant",member=ids[1],access="read"))
+        call(owner,"products",dict(action="create",name="Test",classification="1203-1",sku="AX",density="0,8"))
+        product=json.loads(call(member,"products"))["products"][0]
+        self.assertEqual(product["density"],"0.8")
+        pid=product["id"]
+        pdf=base64.b64encode(b"%PDF-1.4\n%%EOF").decode()
+        upload=dict(product=pid,title="Test.pdf",revision="2020-01-02",kind="SDS",lang="da",pdf=pdf)
+        call(outsider,"product-files",upload,400)
+        call(owner,"product-files",dict(upload,pdf="QQ=="),400)
+        call(owner,"product-files",upload)
+        first=json.loads(call(member,"products"))["files"][0]["id"]
+        call(outsider,"tracking/pdf?id="+first,expected=400)
+        call(member,"product-files",dict(upload,previous=first,revision="2021-01-01"))
+        call(member,"product-files",dict(upload,previous=first),400)
+        call(owner,"product-files",dict(upload,lang="en"))
+        self.assertEqual(len(json.loads(call(member,"tracking/files?product="+pid))["files"]),3)
+        self.assertEqual(len(json.loads(call(owner,"products"))["files"]),2)
+        did=secrets.token_hex(16)
+        line=dict(un="1203",cl="3",kg=8,litres=10,product="Test",tc="2")
+        snap=dict(rows=[dict(productId=pid)]*2,reference="=1+1",shipmentReport=dict(lines=[line,line],exempt=True))
+        doc=dict(id=did,name="test.pdf",mode="adr",snapshot=json.dumps(snap),pdf=pdf)
+        call(owner,"documents",doc)
+        def docs(client):
+            return json.loads(call(client,"tracking/stats"))["docs"]
+        self.assertEqual(docs(outsider),[])
+        self.assertEqual(docs(member)[0]["state"],"Uafklaret")
+        args=dict(id=did,state="Gennemført",date="2025-03-04",revision=docs(owner)[0]["revision"])
+        call(member,"shipment-state",args,400)
+        call(owner,"shipment-state",args)
+        call(owner,"documents",doc)
+        self.assertEqual(len(docs(owner)),1)
+        self.assertEqual(docs(owner)[0]["state"],"Gennemført")
+        url=f"tracking/zip?id={did}&user={ids[0]}"
+        call(outsider,url,expected=400)
+        with zipfile.ZipFile(io.BytesIO(call(member,url))) as z:
+            self.assertEqual(len(z.namelist()),3)
+            self.assertIn("SDS-1-DA-2021-01-01.pdf",z.namelist())
+        try:
+            from openpyxl import load_workbook
+        except ImportError:
+            pass  # The minimal stdlib job runs without the Excel dependency.
+        else:
+            excel="tracking/excel?from=2025-01-01&to=2025-12-31"
+            book=load_workbook(io.BytesIO(call(member,excel)))
+            self.assertEqual(book.active["F2"].value,1)
+            self.assertEqual(book.active["G2"].value,16)
+            self.assertEqual(book["Godslinjer"]["B2"].data_type,"s")
+            self.assertEqual(load_workbook(io.BytesIO(call(member,excel+"&cl=9"))).active.max_row,1)
+        call(owner,"documents/visibility",dict(id=did,hidden=True))
+        self.assertFalse(docs(member))
+        call(member,url,expected=400)
+        call(owner,"documents",dict(doc,snapshot=json.dumps(dict(snap,reference="changed"))))
+        self.assertEqual(docs(owner)[0]["state"],"Uafklaret")
+        call(owner,"shipment-state",args,400)
+        call(owner,"products",dict(action="delete",id=pid))
+        call(owner,"tracking/pdf?id="+first,expected=400)
+
+    @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
+    def test_tracking_browser(self):
+        import io
+        import zipfile
+        from openpyxl import load_workbook
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ.get("CANTELL_CHROMIUM_PATH"))
+            p=browser.new_page(base_url=self.origin,viewport={"width":1280,"height":900})
+            p.set_default_timeout(15000)
+            def post(path,**data):
+                r=p.request.post("/api/"+path,data=data,headers={"Origin":self.origin})
+                assert r.ok,r.text()
+                return r.json()
+            post("login",email="admin@example.com",password=self.admin_password)
+            post("products",action="create",classification="1203-1",name="Test",sku="XXX",density="0,8",flashpoint="-4")
+            pid=p.request.get("/api/products").json()["products"][0]["id"]
+            p.goto("/produkter")
+            p.locator("[data-files]").click()
+            p.locator("#new-file").click()
+            p.fill("[name=revision]","2025-01-01")
+            pdf=p.pdf()
+            p.set_input_files("[name=file]",{"name":"test.pdf","mimeType":"application/pdf","buffer":pdf})
+            p.click("dialog [type=submit]")
+            p.locator("[data-replace]").wait_for()
+            p.goto("/dokument?pickProduct="+pid)
+            frame=p.frame_locator("#editor")
+            frame.locator(".product-sheets").first.wait_for()
+            editor=p.locator("#editor").element_handle().content_frame()
+            snap=editor.evaluate("""()=>{Object.assign(draft.rows[0],{count:"4",amount:"2",unit:"kg",perPackage:true});return JSON.parse(shipmentSnapshot())}""")
+            assert float(snap["shipmentReport"]["lines"][0]["litres"])==10
+            frame.locator(".product-sheets").first.click()
+            p.locator('dialog a').first.wait_for()
+            did="a"*32
+            post("documents",id=did,mode="adr",name="test.pdf",snapshot=json.dumps(snap),pdf=base64.b64encode(pdf).decode())
+            p.goto("/statistik")
+            p.click("[data-item]")
+            p.select_option("dialog [name=state]","Gennemført")
+            p.fill("dialog [name=location]","Test")
+            p.click("dialog [type=submit]")
+            p.locator(".graphs").wait_for()
+            with p.expect_download() as download:
+                p.click("#export")
+            book=load_workbook(io.BytesIO(download.value.path().read_bytes()))
+            assert book.active["G2"].value==8
+            for width in [1280,390]:
+                p.set_viewport_size({"width":width,"height":850})
+                self.assertLessEqual(p.evaluate("document.body.scrollWidth"),width)
+            p.goto("/")
+            with p.expect_download() as download:
+                p.locator('a[href*="tracking/zip"]').first.click()
+            self.assertEqual(len(zipfile.ZipFile(download.value.path()).namelist()),2)
+
     def test_private_product_list(self):
         admin, anonymous = self.browser(), self.browser()
         self.assertEqual(self.fetch(anonymous, "/api/products")[0], 401)

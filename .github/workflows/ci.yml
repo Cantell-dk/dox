@@ -21,7 +21,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: Check JavaScript syntax
         run: |
-          for file in app.js billing.js road.js segregation.js legacy.js pdf-render.js; do
+          for file in app.js billing.js tracking.js road.js segregation.js legacy.js pdf-render.js; do
             node --check "public/$file"
           done
           node tests/test_segregation.js
@@ -76,8 +76,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install playwright==1.62.0
+      - run: python -m pip install playwright==1.62.0 openpyxl==3.1.5
       - run: python -m playwright install --with-deps chromium webkit
+      - run: python -m unittest discover -s tests -p test_portal.py -k test_tracking_browser -v
       - run: python -m unittest discover -s tests -p test_portal.py -k password_eye_toggle -v
       - run: python -m unittest discover -s tests -p test_portal.py -k admin_create_password_modes -v
       - run: python -m unittest discover -s tests -p test_portal.py -k checkout_responsive_and_accounting_details -v

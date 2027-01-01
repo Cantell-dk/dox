@@ -12,7 +12,7 @@ WORKDIR /app
 COPY requirements.txt ./
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN pip install --no-cache-dir -r requirements.txt && python -m playwright install --with-deps chromium && chmod -R a+rX /ms-playwright
-COPY server.py billing.py payments.py uniconta_integration.py server_render.py pdf-pagination.js catalog-2027.json catalog-da-draft.json imdg-defaults.json imdg-segregation.json imdg-supplement.json liquids.json packaging.json ./
+COPY tracking.py server.py billing.py payments.py uniconta_integration.py server_render.py pdf-pagination.js catalog-2027.json catalog-da-draft.json imdg-defaults.json imdg-segregation.json imdg-supplement.json liquids.json packaging.json ./
 COPY public ./public
 COPY licenses ./licenses
 

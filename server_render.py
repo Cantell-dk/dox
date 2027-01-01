@@ -64,7 +64,7 @@ def render(html,mode):
                   const node = {road:makePdfNode,rid:makePdfNode,multimodal:makeMultimodalPdf,iata:makeIataPdf}[design]();
                   const source=document.createElement("div");
                   source.append(node);
-                  const snapshot=JSON.stringify(draft);
+                  const snapshot=shipmentSnapshot();
                   const name=docName("pdf");
                   document.body.replaceChildren();
                   const template=source.querySelector(".pdf-paper:not(.pdf-continuation)");
@@ -119,7 +119,7 @@ def fingerprint(snapshot,mode):
     """Allow non-shipment administrative corrections without fresh credit.
     Every material shipment field (including goods and parties) stays bound."""
     details=json.loads(snapshot)
-    for name in ("issuer","issuerName","issuerRole","issuerPlace","signature","logo",
+    for name in ("shipmentReport","issuer","issuerName","issuerRole","issuerPlace","signature","logo",
                  "transportId","ridTransportId","iataTransportId"):
         details.pop(name,None)
     # Older snapshots lack the SGG field. An explicit "none" or empty
