@@ -7,6 +7,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from functools import lru_cache
 import getpass
+import gzip
+import public_list
 import hashlib
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -603,6 +605,19 @@ def catalog_json():
 
 
 @lru_cache(maxsize=1)
+def public_road_sea():
+    defaults = json.loads((ROOT / "imdg-defaults.json").read_text(encoding="utf-8"))
+    data = public_list.build(catalog_rows(), defaults, segregation_groups(), imdg_supplement())
+    return gzip.compress(export_json(data).encode(), compresslevel=5, mtime=0)
+
+
+@lru_cache(maxsize=1)
+def public_sheet():
+    bundle = json.loads(gzip.decompress(public_road_sea()))
+    return public_list.spreadsheet(bundle["adr2027.json"]["records"])
+
+
+@lru_cache(maxsize=1)
 def catalog_classifications():
     return {row["id"]: (row["cl"], row["un"], len(row["names"])) for row in catalog_rows() if row["names"]}
 
@@ -995,6 +1010,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
+        if path == "/api/public/adr-imdg/Cantell-ADR-2027.xlsx":
+            return self.respond(200, public_sheet(),
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                disposition='attachment; filename="Cantell-ADR-2027.xlsx"', public_air=True)
+        if path == "/api/public/adr-imdg/2027-42-24.json.gz":
+            return self.respond(200, public_road_sea(), "application/gzip", public_air=True)
         match = re.fullmatch(r"/api/public/iata/([0-9]{4})", path)
         if match:
             number = match[1]

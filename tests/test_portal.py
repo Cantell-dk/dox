@@ -19,6 +19,39 @@ import server
 
 
 class PortalTest(unittest.TestCase):
+    def test_public_road_and_sea(self):
+        import gzip
+        req = Request(self.origin+"/api/public/adr-imdg/2027-42-24.json.gz",
+                      headers={"Origin":"https://www.cantell.dk"})
+        with self.browser().open(req, timeout=12) as res:
+            self.assertEqual(res.headers["Access-Control-Allow-Origin"],"https://www.cantell.dk")
+            self.assertNotIn("Set-Cookie",res.headers)
+            self.assertEqual(res.headers["Cache-Control"],"no-store")
+            data = json.loads(gzip.decompress(res.read()))
+        self.assertEqual(set(data),{"adr2027.json","adr2027-en.json","imdg2025-card-data.json","imdg-special-provisions.json"})
+        cards = data["imdg2025-card-data.json"]
+        da, en = (data[key]["records"] for key in ("adr2027.json","adr2027-en.json"))
+        self.assertEqual(len(da),len(en))
+        self.assertEqual(len(da),len(server.catalog_rows()))
+        self.assertEqual(len(da),len(cards["mapping"]))
+        for j,(d,e,ref) in enumerate(zip(da,en,cards["mapping"])):
+            self.assertEqual(len(d),31)
+            self.assertEqual(d[0], e[0])
+            self.assertEqual(d[24],e[24])
+            if ref is None:
+                self.assertEqual(d[0],cards["notListed"][str(j)]["un"])
+            else:
+                self.assertEqual(d[0],cards["entries"][str(ref)]["un"])
+        for un in ("1391","3482"):
+            self.assertIn("TP42",next(x for x in da if x[0]==un)[13].split())
+        rows = list(reversed(server.catalog_rows()))
+        rows[-1] = dict(rows[-1],da="Synthetic",c={**rows[-1]["c"],"6":"123"})
+        mock = server.public_list.build(rows,[["F-X, S-X",0,"0004-1"]],{"1 SG123":"0004"},{})
+        first = mock["adr2027.json"]["records"][0]
+        self.assertEqual([first[i] for i in (0,1,6,24,29)],["0004","Synthetic","123","F-X, S-X","SG123"])
+        with self.assertRaises(ValueError):
+            server.public_list.build(rows[1:],[],{},{})
+
     def test_public_air_lookup(self):
         record = {"name":"Fixture","number":"UN 1234","hazard":"3","group":"I",
                   "id":"internal","note":"private","specialProvisions":"A1",
