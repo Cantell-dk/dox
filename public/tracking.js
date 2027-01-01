@@ -115,26 +115,34 @@ async function statistics() {
       return `<li><a href="${path}/documents/${encodeURIComponent(d.id)}/pdf" target="_blank" rel="noopener">${clean(d.date)} · ${clean(d.mode)} · ${clean(d.reference)} (PDF)</a><br>${problems}</li>`;
     });
     function graph(k,label,unit) {
-      const sums=new Map();
+      const sums=new Map(), counts=new Map();
+      const quantities=k==="un" || k==="product";
       for (const d of now) {
         const keys=new Set();
         for (const l of d.lines) {
-          const key=(k==="month"?d.date.slice(0,7):d[k]||l[k])||"Ikke angivet";
-          if (!unit && keys.has(key)) continue;
+          const key=(k==="month"?d.date.slice(0,7):d[k]||l[k])||"";
+          if (!keys.has(key)) counts.set(key,(counts.get(key)||0)+1);
+          else if (!unit) continue;
           keys.add(key);
           sums.set(key,(sums.get(key)||0)+(unit?l[unit]:1));
         }
       }
       const rows=[...sums].sort((a,b)=>k==="month"?a[0].localeCompare(b[0]):b[1]-a[1]);
-      const max=Math.max(1,...sums.values());
-      return `<article class="surface report-panel"><h3>${label}</h3><div class="report-bars">${rows.map(([key,n])=>
-        `<div><span title="${clean(key)}">${clean(key)}</span><progress max="${max}" value="${n}"></progress><b>${fmt(n)}</b></div>`).join("")}</div></article>`;
+      const max=rows.reduce((m,[,n])=>Math.max(m,n),0)||1;
+      return `<article class="surface report-panel" data-graph="${k}"><h3>${label}</h3>
+        <div class="report-bars${quantities?" quantity-bars":""}">${rows.map(([key,n])=>{
+          const count=counts.get(key);
+          const title=key || (k==="product" ? "Uden produktnavn" : "Ikke angivet");
+          const note=quantities?`<small class="muted">${fmt(count)} ${count===1?"dokument":"dokumenter"}</small>`:"";
+          return `<div><span title="${clean(title)}">${clean(title)}${note}</span>
+            <progress aria-label="${clean(title)}" max="${max}" value="${n}"></progress><b>${fmt(n)}</b></div>`;
+        }).join("")}</div></article>`;
     }
     metrics.innerHTML=`<div class="report-grid">${Object.entries(totals(now)).map(([k,n])=>
       `<article class="surface report-panel"><small>${k}</small><h2>${fmt(n)}</h2><small class="muted">Samme periode året før · ${fmt(last[k])}</small></article>`).join("")}</div>
       <p class="muted">Hver godslinje tæller én gang med nettovægt i kg, ellers volumen i L. NEM vises særskilt. Frimængde viser beregnet resultat for hele ADR-dokumentet. Grafer tæller dokumenter pr. gruppe, medmindre en enhed er angivet.</p>
       ${warnings.length?`<details class="review surface report-panel" open><summary>Manglende oplysninger (${warnings.length})</summary><ul>${warnings.join("")}</ul></details>`:""}
-      ${now.length?`<div class="report-grid graphs">${graph("month","Pr. måned")}${graph("mode","Transportform")}${graph("cl","Klasse · kg / L","amount")}${["un","product","tc","sender","recipient"].map(k=>graph(k,goods[k]||fields[k])).join("")}</div>`:""}`;
+      ${now.length?`<div class="report-grid graphs">${graph("month","Pr. måned")}${graph("mode","Transportform")}${graph("cl","Klasse · kg / L","amount")}${graph("un","UN / ID · kg / L","amount")}${graph("product","Produkt · kg / L","amount")}${["tc","sender","recipient"].map(k=>graph(k,goods[k]||fields[k])).join("")}</div>`:""}`;
   }
   form.onchange=paint;
   form.onsubmit=e=>e.preventDefault();
