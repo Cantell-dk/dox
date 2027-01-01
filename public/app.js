@@ -1339,7 +1339,8 @@ async function catalog() {
         const labels = {lq:"Begrænset mængde",pax:"Passager- og fragtfly",cao:"Kun fragtfly","cao-ia":"Kun fragtfly","cao-ib":"Kun fragtfly"};
         const instructions = r.options.map(([type,pi,max,unit,limit]) => fact(labels[type] || type,
           ["PI " + iataInstructionLabel(type,pi),max && unit ? max + " " + unit + " pr. kolli" : limit].filter(Boolean).join(" · "))).join("");
-        return `<div class="lookup-variant"><strong>${clean(r.name)}</strong><p>Klasse ${clean(r.hazard)}${r.group ? " · PG " + clean(r.group) : ""}</p>
+        return `<div class="lookup-variant"><strong>${clean(r.name)}</strong>${r.qualifierDa ? " · " + clean(r.qualifierDa) : ""}<p>Klasse ${clean(r.hazard)}${r.group ? " · PG " + clean(r.group) : ""}</p>
+          ${r.specialProvisions ? '<p>Særbestemmelser: ' + clean(r.specialProvisions) + '</p>' : ''}
           ${r.note || r.allForbidden ? '<p class="note">' + clean(r.note || "Forbudt for passager- og fragtfly.") + '</p>' : ''}
           ${instructions ? '<dl class="detail-grid">' + instructions + '</dl>' : r.note || r.allForbidden ? '' : '<p>Ingen pakkeinstruktion angivet.</p>'}</div>`;
       }).join(""),link("/dokument?version=iata&amp;" + (row.names.length ? "pick=" + encodeURIComponent(row.id) : "pickAir=" + encodeURIComponent(air[0].id)) + "&amp;pickAirEdition=" + encodeURIComponent(edition),"Vis i IATA-dokumentet")) : "";

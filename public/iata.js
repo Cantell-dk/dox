@@ -24,9 +24,15 @@ function defaultIataEdition() {
 
 function ensureActiveIataEdition() {
   const active = defaultIataEdition();
-  if (draft.iataEdition === active) return false;
+  const revision = boot.iata.catalogRevision || "";
+  const editionChanged = draft.iataEdition !== active;
+  if (!editionChanged && (draft.iataCatalogRevision || "") === revision) return false;
+  draft.iataCatalogRevision = revision;
   draft.iataEdition = active;
   for (const model of draft.rows) {
+    const entry = iataRecord(model.air);
+    if (!editionChanged && entry && !entry.reselectPacking) continue;
+    if (entry?.reselectVariant) model.air.entry = "";
     for (const packing of [model.air,...model.packages]) Object.assign(packing,{option:"",authorization:""});
   }
   return true;
@@ -139,6 +145,8 @@ function adrIataMatches(row,index,model) {
   const name = row.names[index];
   if (row.cl === "7") {
     const matches = currentIataEntries().filter(entry => entry.number === "UN " + row.un && entry.hazard.startsWith("7"));
+    if (row.un === "2913" && name && matches.length === 3 &&
+        matches.every(entry => entry.scoType && entry.qualifierDa)) return matches;
     if (matches.length === 1 && row.names.length === 1 && name &&
         (matches[0].radioactive || matches[0].note)) return matches;
   }
@@ -389,7 +397,8 @@ function paintIataLine(card,model) {
   if (mode === "iata") paintIataLookup(card,model);
   const note = card.querySelector(".iata-catalog-note");
   note.hidden = Boolean(line.search) || (!record?.note && !record?.specialProvisions && (!line.number || Boolean(record) || Boolean(conditions.length)));
-  note.textContent = record?.note || (record?.specialProvisions && "Særlige bestemmelser: " + record.specialProvisions) ||
+  note.textContent = [record?.note,record?.specialProvisions && "Særbestemmelser: " + record.specialProvisions]
+    .filter(Boolean).join(" · ") ||
     "Der er ingen entydig IATA-post for " + airNumber(line.number) + " med den valgte klassificering i denne DGR-udgave.";
   const pi = card.querySelector(".iata-pi");
   pi.replaceChildren(new Option(record && !record.options.length ? (record.allForbidden ? "Forbudt for passager- og fragtfly" : "Ingen pakkeinstruktion angivet") : "Vælg pakkeinstruktion",""),
@@ -639,6 +648,9 @@ function validateIata(report) {
         report(prefix + "Angiv transportindeks og kolliets dimensioner med enhed.","[data-air=ti],[data-package=ti],[data-air=dimensions],[data-package=dimensions]");
       if (/, fissile(?:,|$)/i.test(record.name) && !line.radFissile.trim()) report(prefix + "Angiv Criticality Safety Index (CSI).","[data-rad=radFissile],[data-air=radFissile],[data-package=radFissile]");
       continue;
+    }
+    if (option?.[0] === "lq" && (!positive(option[2]) || !option[3])) {
+      report(prefix + "Der mangler en mængdegrænse for begrænset mængde.",".iata-pi");
     }
     if (!option) {
       report(prefix + (record.note || (record.options.length ? "Vælg den relevante pakkeinstruktion." :
