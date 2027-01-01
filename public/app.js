@@ -1335,7 +1335,7 @@ async function catalog() {
       (seaFacts ? '<dl class="detail-grid">' + seaFacts + '</dl>' : ''),
       (sea ? sea.names.length : row.names.length && defaults) ? link("/dokument?version=multimodal&amp;pick=" + encodeURIComponent(sea?.id || row.id),"Brug i multimodalt dokument") : "") : "";
     const airInfo = air.length ? panel("IATA · Lufttransport · DGR " + clean(edition),
-      (iataDerived ? '<p class="note">Cantell-arbejdsdata baseret på ICAO 2027–2028; kontrollér mod IATA DGR 68.</p>' : "") + air.map(r => {
+      air.map(r => {
         const labels = {lq:"Begrænset mængde",pax:"Passager- og fragtfly",cao:"Kun fragtfly","cao-ia":"Kun fragtfly","cao-ib":"Kun fragtfly"};
         const instructions = r.options.map(([type,pi,max,unit,limit]) => fact(labels[type] || type,
           ["PI " + iataInstructionLabel(type,pi),max && unit ? max + " " + unit + " pr. kolli" : limit].filter(Boolean).join(" · "))).join("");

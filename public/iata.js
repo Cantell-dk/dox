@@ -42,8 +42,6 @@ function paintIataEditionStatus() {
     if (!catalog?.entries.length) parts.push("Der er ikke tilsluttet et IATA-katalog.");
     if (catalog && defaultIataEdition() !== preferred)
       parts.push("Kataloget er DGR " + defaultIataEdition() + "; kontrollér udgaven for forsendelsesdatoen.");
-    if (catalog?.catalogStatus && catalog.verifiedAgainstDgr !== true)
-      parts.push("Cantell-arbejdsdata: 67 + ICAO 2027–2028 og dokumenterede ændringer. Kontrollér forsendelsen mod IATA DGR 68, herunder ændrede pakkeinstruktioner og særbestemmelser.");
   }
   document.getElementById("iata-edition-value").textContent = defaultIataEdition() + ". udgave (" + (Number(defaultIataEdition()) + 1959) + ")";
   document.getElementById("iataEdition").value = defaultIataEdition();
