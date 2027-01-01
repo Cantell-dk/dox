@@ -447,7 +447,7 @@ function paintSelection(card, model, restoreInput) {
     sheets.onclick = () => post("sheets",{product:card.dataset.productId});
     card.querySelector(".transport-rule").before(sheets);
   }
-  sheets.hidden = !/^[a-f0-9]{32}$/.test(model.productId);
+  sheets.hidden = !products.some(p=>p.id===model.productId && p.hasSds);
   const rule = card.querySelector(".transport-rule");
   const active = documentRow(model.id);
   const road = byId.get(model.id);
@@ -2425,7 +2425,7 @@ function shipmentSnapshot() {
     const row = documentRow(m.id);
     const air = mode === "iata" ? iataRecord(m.air) : null;
     const tc = m.battery376 ? m.batteryCategory : byId.has(m.id) ? category(byId.get(m.id)) : "";
-    const line = {un:air?.number?.replace(/^UN +/,"") || row?.un,
+    const line = {empty:m.empty,un:air?.number?.replace(/^UN +/,"") || row?.un,
       cl:air?.hazard?.split(" ")[0] || row?.cl,tc,product:m.productName,lq:mode !== "iata" && m.lq};
     if (!m.empty) {
       if (mode === "iata") {

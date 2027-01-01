@@ -1395,6 +1395,36 @@ class PortalTest(unittest.TestCase):
             expect(page.get_by_role("link",name="Download kopi")).to_be_visible()
             browser.close()
 
+    def test_statistics_historical_inputs(self):
+        import tracking
+        catalog={"a":{"un":"1234","cl":"3","c":{"15":"2 (D)"}},
+                 "b":{"un":"0001","cl":"1","c":{"15":"1 (B)"}}}
+        flights={"f":{"number":"UN 2222","hazard":"2.2","options":[]}}
+        def lines(mode,rows,report=None):
+            return list(tracking.report_lines({"rows":rows,"shipmentReport":report},catalog,mode,flights))
+        for mode in ("adr","rid"):
+            result=lines(mode,[dict(id="a",amount="9",unit="L",count="4",density="0.8"),
+                               dict(id="b",amount="12",unit="kg",nem="2",count="3",nemPerPackage=True),
+                               dict(id="a",amount="3",unit="L",net="4",count="2",perPackage=True)])
+            self.assertEqual([(l["amount"],l["unit"]) for l in result],[(9,"L"),(12,"kg"),(4,"kg")])
+            self.assertEqual(result[1]["nem"],6)
+            self.assertFalse(any(l["missing"] for l in result))
+        result=lines("iata",[dict(count="3",air=dict(entry="f",number="UN 2222",unit="kg",quantity="0,5")),
+                             dict(count="3",air=dict(entry="f",unit="kg"),seaValues={"net":"7"}),
+                             dict(count="2",air=dict(entry="f",unit="kg G",quantity="9",net="6")),
+                             dict(count="2",air=dict(entry="f",unit="L",quantity="2")),{}])
+        self.assertEqual([l["amount"] for l in result],[1.5,7,12,4])
+        self.assertFalse(any(l["missing"] for l in result))
+        result=lines("multimodal",[dict(id="a",count="2",perPackage=True,seaValues={"net":"4","litres":"6"},
+                     packages=[dict(count="2",roadUnit="L",amount="5",perPackage=True)])])
+        self.assertEqual([(l["amount"],l["unit"]) for l in result],[(8,"kg"),(10,"L")])
+        result=lines("adr",[dict(id="a",unit="L",amount="10",density="0.8")],
+                     dict(lines=[dict(un="1234",cl="3",kg=8,litres=10)]))
+        self.assertEqual((result[0]["amount"],result[0]["unit"]),(10,"L"))
+        self.assertEqual(lines("adr",[dict(id="a")])[0]["missing"],["nettovægt eller volumen"])
+        self.assertFalse(lines("adr",[dict(id="a",empty=True)])[0]["missing"])
+        self.assertIn("fareklasse",lines("iata",[dict(air=dict(number="UN 1111",unit="kg",quantity="1"),count="1")])[0]["missing"])
+
     def test_tracking_versions_team_scope_and_issued_totals(self):
         import io
         import zipfile
@@ -1441,6 +1471,8 @@ class PortalTest(unittest.TestCase):
             return json.loads(call(client,"tracking/stats"))["docs"]
         self.assertEqual(docs(outsider),[])
         self.assertEqual(len(docs(member)),1)
+        self.assertTrue(json.loads(call(owner,"documents"))["documents"][0]["hasSds"])
+        self.assertEqual([l["amount"] for l in docs(owner)[0]["lines"]],[8,8])
         args=dict(id=did,excluded=True)
         call(member,"documents/statistics",args,400)
         call(owner,"documents/statistics",dict(args,excluded="false"),400)
@@ -1475,10 +1507,12 @@ class PortalTest(unittest.TestCase):
         self.assertFalse(docs(owner))
         call(owner,"documents/statistics",dict(args,excluded=False))
         self.assertEqual([d["reference"] for d in docs(owner)],["changed"])
+        call(owner,"products",dict(action="delete",id=pid))
+        self.assertFalse(json.loads(call(owner,"documents"))["documents"][0]["hasSds"])
+        call(owner,url,expected=400)
         call(owner,"documents/delete",dict(id=did))
         self.assertFalse(docs(owner))
         call(owner,"documents/statistics",args,400)
-        call(owner,"products",dict(action="delete",id=pid))
         call(owner,"tracking/pdf?id="+first,expected=400)
 
     @unittest.skipUnless(os.environ.get("CANTELL_BROWSER_TESTS"), "Browser test is opt-in")
@@ -1536,6 +1570,20 @@ class PortalTest(unittest.TestCase):
             p.get_by_role("button",name="Medtag i statistik").click()
             p.get_by_role("button",name="Udelad fra statistik").wait_for()
             self.assertEqual(len(p.request.get("/api/tracking/stats").json()["docs"]),1)
+            post("products",action="delete",id=pid)
+            p.reload()
+            p.locator("[data-statistics]").wait_for()
+            self.assertEqual(p.locator('a[href*="tracking/zip"]').count(),0)
+            p.goto("/statistik")
+            p.locator(".graphs").wait_for()
+            self.assertEqual(p.locator("#metrics .review").count(),0)
+            self.assertIn("Mængde (kg / L)",p.locator("#metrics").inner_text())
+            post("documents",id="b"*32,mode="adr",name="Missing.pdf",
+                 snapshot=json.dumps({"rows":[{"id":"1203-1"}]}),pdf=base64.b64encode(pdf).decode())
+            p.reload()
+            warning=p.locator("#metrics .review")
+            self.assertIn("nettovægt eller volumen",warning.inner_text())
+            self.assertIn("Missing.pdf",warning.inner_text())
 
     def test_private_product_list(self):
         admin, anonymous = self.browser(), self.browser()

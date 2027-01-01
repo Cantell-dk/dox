@@ -115,13 +115,26 @@ def visible(shared):
         AND NOT EXISTS (SELECT 1 FROM team_hidden_documents h WHERE h.user_id=d.user_id AND h.id=d.id)))"""
 
 
+def sds_products(db,uid,scope):
+    return {r["product"] for r in db.execute(
+        f"SELECT DISTINCT f.product FROM product_files f JOIN user_products p ON p.id=f.product "
+        f"WHERE f.kind='SDS' AND p.user_id IN {scope}",(uid,uid)).fetchall()}
+
+
+def product_ids(rows):
+    return {r["productId"] for r in rows if isinstance(r,dict) and
+            isinstance(r.get("productId"),str) and r["productId"]} if isinstance(rows,list) else set()
+
+
 def bundle(db, uid, scope, shared, owner, did):
     doc = db.execute("SELECT d.pdf,d.snapshot FROM documents d WHERE d.user_id=? AND d.id=? AND "+
                      visible(shared),(owner,did,uid,uid)).fetchone()
     if not doc:
         raise ValueError("Dokumentet blev ikke fundet.")
     rows = json.loads(doc["snapshot"]).get("rows") or []
-    ids = {r["productId"] for r in rows if isinstance(r,dict) and isinstance(r.get("productId"),str) and r["productId"]}
+    ids = product_ids(rows)
+    if not ids.intersection(sds_products(db,uid,scope)):
+        raise ValueError("Ingen tilgængelige sikkerhedsdatablade.")
     out = io.BytesIO()
     with zipfile.ZipFile(out,"w") as archive:
         archive.writestr("Transportdokument.pdf",bytes(doc["pdf"]))
@@ -140,8 +153,8 @@ def bundle(db, uid, scope, shared, owner, did):
                 archive.writestr(f"SDS-{i}-{f['lang']}-{f['revision']}.pdf",download(db,uid,scope,f["id"]))
         if len(index)>1:
             archive.writestr("Produkter.txt","\n".join(index))
-        if missing or not ids:
-            archive.writestr("OBS.txt", "Ingen produktlinks." if not ids else
+        if missing:
+            archive.writestr("OBS.txt",
                 "SDS mangler eller er utilgængeligt for: "+", ".join(str(r.get("productName") or r["productId"])
                 for r in rows if isinstance(r,dict) and r.get("productId") in missing))
     return out.getvalue()
@@ -167,25 +180,116 @@ def number(n):
         return 0
 
 
-def legacy(rows, catalog, mode):
-    # Only use unambiguous original quantities. Never assume a historical exemption.
+def packing_lines(rows):
+    owner_count = 0
     for r in rows if isinstance(rows,list) else []:
         if not isinstance(r,dict):
             continue
-        row = catalog.get(str(r.get("id")),{})
-        for p in [r]+(r["packages"] if isinstance(r.get("packages"),list) else []):
-            if not isinstance(p,dict) or (p is not r and not p.get("amount") and not p.get("count")):
+        air = r.get("air") if isinstance(r.get("air"),dict) else {}
+        if not r.get("together"):
+            owner_count = number(r.get("count") or air.get("count"))
+        extras = r.get("packages") if isinstance(r.get("packages"),list) else []
+        packs = []
+        for p in [r]+extras:
+            if not isinstance(p,dict):
                 continue
-            qty = number(p.get("amount")) * (number(p.get("count")) if p.get("perPackage") else 1)
-            unit = p.get("unit" if p is r else "roadUnit")
-            if mode not in ("adr","rid") or r.get("empty"):
-                qty = 0
-            yield dict(un=row.get("un"),cl=row.get("cl"),product=r.get("productName"),
-                       tc=str(row.get("c",{}).get("15","")).split(" ")[0],lq=r.get("lq"),
-                       kg=qty if unit=="kg" else 0, litres=qty if unit=="L" else 0)
+            sea = p.get("seaValues") if isinstance(p.get("seaValues"),dict) else {}
+            primary = p is r
+            if (any(p.get(k) for k in ("amount","count","net","nem","pack","airAmount","airNet","gross"))
+                    or any(sea.values()) or primary and (air.get("quantity") or r.get("bulk") or r.get("together"))):
+                packs.append((p,sea))
+        if not packs and (r.get("id") or air.get("number") or air.get("entry") or r.get("search")):
+            packs.append((r,{}))
+        for p,sea in packs:
+            yield r,p,sea,air,owner_count if p is r else number(p.get("count"))
 
 
-def shipments(db,uid,shared,catalog):
+def legacy(rows, catalog, mode, air_catalog=None):
+    """Expand only actual packing lines. Use declared amounts, never gross or density-derived mass."""
+    for r,p,sea,air,count in packing_lines(rows):
+        primary = p is r
+        row = catalog.get(str(r.get("id")),{})
+        per = p.get("perPackage") and not (primary and (r.get("bulk") or r.get("together")))
+        factor = count if per else 1
+        unit = p.get("unit" if primary else "roadUnit")
+        amount = number(p.get("amount")) * factor
+        kg = (amount if unit=="kg" else 0) or number(p.get("net"))
+        litres = amount if unit=="L" else 0
+        if mode in ("multimodal","iata") or unit=="L":
+            kg = number(sea.get("net"))*factor or kg
+            litres = number(sea.get("litres"))*factor or litres
+        un,cl = row.get("un"),row.get("cl")
+        lq = r.get("lq") is True
+        missing = []
+        if mode=="iata":
+            record = (air_catalog or {}).get(str(air.get("entry")),{})
+            code = str(air.get("number") or record.get("number") or "")
+            if code and code != record.get("number"):
+                record = {}
+            un = re.sub(r"^UN\s*","",code) or un
+            cl = str(record.get("hazard") or "").split(" ")[0] or cl
+            choice = air.get("option") if primary else p.get("option")
+            lq = any(opt[0]==choice and str(opt[1]).startswith("Y") for opt in record.get("options",[]) if len(opt)>1)
+            air_unit = air.get("unit") if primary else p.get("unit")
+            qty = number(air.get("quantity") if primary else p.get("airAmount"))
+            net = number(air.get("net") if primary else p.get("airNet"))
+            if air_unit=="kg G":
+                kg = net*count
+                litres = 0
+            elif air_unit=="kg" and qty:
+                kg = qty*count
+            elif air_unit=="L" and qty:
+                litres = qty*count
+            if not count and (qty or net):
+                missing.append("antal kolli")
+        if per and not count and "antal kolli" not in missing:
+            missing.append("antal kolli")
+        nem = number(p.get("nem")) * (count if p.get("nemPerPackage") else 1)
+        if str(cl)=="1" and not nem:
+            nem = number(r.get("nemFactor"))*kg
+        tc = r.get("batteryCategory") if r.get("battery376") else str(row.get("c",{}).get("15","")).split(" ")[0]
+        yield dict(un=un,cl=cl,product=r.get("productName"),tc=tc,lq=lq,kg=kg,litres=litres,
+                   nem=nem,empty=r.get("empty") is True,missing=missing)
+
+
+def report_lines(snap,catalog,mode,air_catalog=None):
+    report = snap.get("shipmentReport")
+    frozen = report.get("lines") if isinstance(report,dict) else None
+    original = list(legacy(snap.get("rows"),catalog,mode,air_catalog))
+    saved = frozen if isinstance(frozen,list) and frozen else []
+    # Prefer the frozen classification. Older reports sometimes stored both
+    # a declared volume and a calculated mass. Recover the input basis by line.
+    aligned = len(original)==len(saved)
+    for i,r in enumerate(saved or original or [{}],1):
+        r = r if isinstance(r,dict) else {}
+        source = original[i-1] if aligned and saved else (r if not saved else {})
+        line = {k:re.sub(r"[\x00-\x1f]"," ",str(r.get(k) or source.get(k) or "")[:160])
+                for k in ("un","cl","tc","product")}
+        kg,litres = number(r.get("kg")),number(r.get("litres"))
+        if saved and (source.get("kg") or source.get("litres")):
+            if source.get("kg"):
+                kg = source["kg"]
+            elif source.get("litres"):
+                kg,litres = 0,source["litres"]
+        empty = r.get("empty") is True or source.get("empty") is True
+        if empty:
+            kg = litres = 0
+        nem = 0 if empty else number(r.get("nem")) or number(source.get("nem"))
+        issues = list(source.get("missing",[])) if not saved else []
+        if not line["un"]:
+            issues.append("UN-/ID-nummer")
+        if not line["cl"]:
+            issues.append("fareklasse")
+        if not empty and not (kg or litres):
+            issues.append("nettovægt eller volumen")
+        if not empty and line["cl"]=="1" and not nem:
+            issues.append("NEM")
+        line.update(amount=kg or litres,unit="kg" if kg else "L" if litres else "",
+                    nem=nem,lq=r.get("lq") is True,missing=issues,index=i)
+        yield line
+
+
+def shipments(db,uid,shared,catalog,air_catalog=None):
     result = []
     sql = """SELECT d.id,d.user_id,d.snapshot,d.mode,d.created,d.name,u.name AS account,
              s.location FROM documents d JOIN users u ON u.id=d.user_id
@@ -194,21 +298,14 @@ def shipments(db,uid,shared,catalog):
     for d in db.execute(sql+visible(shared)+" ORDER BY d.created DESC",(uid,uid)):
         snap = json.loads(d["snapshot"])
         report = snap.get("shipmentReport")
-        old = not isinstance(report,dict) or not isinstance(report.get("lines"),list)
-        raw = legacy(snap.get("rows"),catalog,d["mode"]) if old else report["lines"]
-        lines = []
-        for r in raw:
-            if isinstance(r,dict):
-                line = {k:re.sub(r"[\x00-\x1f]"," ",str(r.get(k) or "")[:160]) for k in ("un","cl","tc","product")}
-                line.update(kg=number(r.get("kg")),litres=number(r.get("litres")),nem=number(r.get("nem")),lq=r.get("lq") is True)
-                lines.append(line)
-        result.append(dict(id=d["id"],
+        lines = list(report_lines(snap,catalog,d["mode"],air_catalog))
+        result.append(dict(id=d["id"],owner=d["user_id"] if d["user_id"]!=uid else None,
             date=datetime.fromtimestamp(d["created"],ZONE).date().isoformat(),
             location=d["location"] or "",account=d["account"],
             reference=str(snap.get("reference") or d["name"])[:180],mode=d["mode"].upper(),
             sender=str(snap.get("sender") or "")[:400],recipient=str(snap.get("recipient") or "")[:400],
-            exempt=not old and d["mode"]=="adr" and report.get("exempt") is True,
-            old=old,lines=lines or [dict(un="",cl="",tc="",product="",kg=0,litres=0,nem=0,lq=False)]))
+            exempt=isinstance(report,dict) and d["mode"]=="adr" and report.get("exempt") is True,
+            lines=lines))
     return result
 
 
@@ -223,15 +320,14 @@ def workbook(docs, filters):
     summary.title = "DGSA"
     detail = book.create_sheet("Godslinjer")
     notes = book.create_sheet("Grundlag")
-    summary.append(["Transportform","UN / ID","Klasse","Transportkategori","LQ","Dokumenter*","kg","Liter","NEM kg","Kontrol"])
+    summary.append(["Transportform","UN / ID","Klasse","Transportkategori","LQ","Dokumenter*","Mængde (kg / L)","Enhed","NEM kg","Manglende oplysninger"])
     detail.append(["Udstedt","Reference","Bruger","Lokation","Afsender","Modtager","Produkt","ADR under grænse"]+
-                  [c.value for c in summary[1]][:5]+["kg","Liter","NEM kg","Kontrol"])
+                  [c.value for c in summary[1]][:5]+["Mængde (kg / L)","Enhed","NEM kg","Manglende oplysninger"])
     notes.append(["Afgrænsning","Værdi"])
     notes.append(["Grundlag","Udstedte transportdokumenter, bortset fra slettede og manuelt udeladte dokumenter."])
     notes.append(["* Optælling","Hvert dokument tælles én gang pr. gruppe og kan indgå i flere grupper."])
-    notes.append(["Mængder","Liter og kg kan beskrive samme gods. NEM opgøres særskilt."])
-    notes.append(["Historik","Ældre linjer kan mangle mængder og frimængdeberegning. Kontrollér mod PDF."])
-    groups = defaultdict(lambda: [set(),0,0,0,0])
+    notes.append(["Mængder","Nettovægt i kg, ellers volumen i L. Hver linje tælles én gang. NEM opgøres særskilt."])
+    groups = defaultdict(lambda: [set(),0, set(),0,set()])
     count = 0
     start,end = day(filters["from"]),day(filters["to"])
     if start>end:
@@ -256,19 +352,22 @@ def workbook(docs, filters):
                 continue
             matched = True
             key = (d["mode"],line["un"],line["cl"],line["tc"],"Ja" if line["lq"] else "Nej")
-            values = [line[k] for k in ("kg","litres","nem")]
-            check = d["old"] or not any(values) or not line["un"] or not line["cl"]
             g = groups[key]
             g[0].add(i)
-            for j,n in enumerate(values,1):
-                g[j]+=n
-            g[4]+=int(check)
+            g[1] += line["amount"]
+            if line["unit"]:
+                g[2].add(line["unit"])
+            g[3] += line["nem"]
+            g[4].update(line["missing"])
             detail.append([ILLEGAL_CHARACTERS_RE.sub("",d[k]) for k in ("date","reference","account","location","sender","recipient")]+
-                [line["product"],"Ja" if d["exempt"] else ""]+list(key)+[v or None for v in values]+["Kontrollér" if check else ""])
+                [line["product"],"Ja" if d["exempt"] else ""]+list(key)+
+                [line["amount"] or None,line["unit"],line["nem"] or None,", ".join(line["missing"])])
         count += int(matched)
     notes.append(["Unikke dokumenter",count])
-    for key,(ids,kg,litres,nem,check) in sorted(groups.items()):
-        summary.append([*key,len(ids),kg or None,litres or None,nem or None,check])
+    notes.append(["Mængde (kg / L)",math.fsum(g[1] for g in groups.values())])
+    for key,(ids,amount,units,nem,issues) in sorted(groups.items()):
+        summary.append([*key,len(ids),amount or None,"kg / L" if len(units)>1 else next(iter(units),""),
+                        nem or None,", ".join(sorted(issues))])
     for sheet in book:
         sheet.freeze_panes="A2"
         sheet.auto_filter.ref=sheet.dimensions
