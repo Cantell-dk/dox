@@ -68,7 +68,6 @@ async function statistics() {
   const year=today.slice(0,4);
   const fields={account:"Bruger",location:"Lokation",mode:"Transportform",sender:"Afsender",recipient:"Modtager / destination"};
   const goods={product:"Produkt",un:"UN / ID",cl:"Klasse",tc:"Transportkategori",lq:"Begrænset mængde"};
-  const states=["Uafklaret","Gennemført","Annulleret","Test"];
   const fmt=n=>n.toLocaleString("da-DK",{maximumFractionDigits:6});
   const all=docs.flatMap(d=>d.lines);
   const value=(r,k)=>k==="lq"?(r.lq?"Ja":"Nej"):r[k];
@@ -77,7 +76,7 @@ async function statistics() {
     return `<label class="field">${label}<select name="${key}" class="control"><option value="">Alle</option>
       ${options.map(x=>`<option value="${clean(x)}">${clean(x)}</option>`).join("")}</select></label>`;
   }
-  shell(`<header class="intro"><h1>Statistik</h1><p class="muted">Kun gennemførte forsendelser tæller med. Bekræft afsendelsesdato og status i listen nedenfor.</p></header>
+  shell(`<header class="intro"><h1>Statistik</h1><p class="muted">Udstedte transportdokumenter tæller automatisk med. Du kan udelade enkelte dokumenter i <a href="/#documents">dokumenthistorikken</a>.</p></header>
     <section class="surface stack report-panel"><form class="report-grid" id="period">
       <label class="field">Fra<input class="control" required type="date" name="from" value="${year}-01-01"></label>
       <label class="field">Til<input class="control" required type="date" name="to" value="${year}-12-31"></label>
@@ -85,13 +84,9 @@ async function statistics() {
     </form><div class="report-actions"><button class="button secondary small" id="back-year">Forrige år</button>
     <button class="button secondary small" id="reset-period">Nulstil filtre</button>
     <a class="button" id="export">Hent tal til årsrapporten (.xlsx)</a>
-    <a class="button secondary" href="#shipments">Gennemgå forsendelser</a></div></section>
-    <div id="metrics"></div>
-    <section class="surface report-panel stack" id="shipments"><h2>Forsendelser</h2>
-      <p class="muted">Uafklarede dokumenter vises på oprettelsesdatoen. Kun ejeren kan ændre status. Væsentlige rettelser nulstiller status. Sletning fjerner også posten fra statistikken.</p>
-      ${select("state","Vis i listen",states)}<div id="shipment-list"></div></section>`);
-  const form=document.querySelector("#period"), status=document.querySelector('[name="state"]');
-  const metrics=document.querySelector("#metrics"), table=document.querySelector("#shipment-list");
+    </div></section><div id="metrics"></div>`);
+  const form=document.querySelector("#period");
+  const metrics=document.querySelector("#metrics");
   const shift=s=>s.replace(/^\d{4}/,y=>String(Number(y)-1).padStart(4,"0")).replace(/(\d{4})-02-29$/,(_,y)=>y+"-02-28");
   function paint() {
     const f=Object.fromEntries(new FormData(form));
@@ -99,18 +94,16 @@ async function statistics() {
     const link=document.querySelector("#export");
     link.hidden=!valid;
     link.href="/api/tracking/excel?"+new URLSearchParams(f);
-    if (!valid) {metrics.textContent="Kontrollér perioden.";table.replaceChildren();return;}
+    if (!valid) {metrics.textContent="Kontrollér perioden.";return;}
     const match=(row,keys)=>Object.keys(keys).every(k=>!f[k]||f[k]===value(row,k));
     const filtered=docs.filter(d=>match(d,fields)).map(d=>({...d,lines:d.lines.filter(l=>match(l,goods))})).filter(d=>d.lines.length);
     const period=(a,b)=>filtered.filter(d=>d.date>=a && d.date<=b);
-    const shown=period(f.from,f.to);
-    const done=items=>items.filter(d=>d.state==="Gennemført");
-    const now=done(shown), before=done(period(shift(f.from),shift(f.to)));
+    const now=period(f.from,f.to), before=period(shift(f.from),shift(f.to));
     function totals(items) {
       const lines=items.flatMap(d=>d.lines);
       const sum=k=>lines.reduce((n,l)=>n+l[k],0);
       const unique=k=>new Set(lines.map(l=>l[k]).filter(Boolean)).size;
-      return {"Forsendelser":items.length,"Mængde (kg)":sum("kg"),"Volumen (L)":sum("litres"),"NEM (kg)":sum("nem"),
+      return {"Udstedte dokumenter":items.length,"Mængde (kg)":sum("kg"),"Volumen (L)":sum("litres"),"NEM (kg)":sum("nem"),
         "UN / ID":unique("un"),"Produkter":unique("product"),"Under frimængdegrænsen (ADR)":items.filter(d=>d.exempt).length,
         "Med LQ":items.filter(d=>d.lines.some(l=>l.lq)).length};
     }
@@ -134,34 +127,13 @@ async function statistics() {
     }
     metrics.innerHTML=`<div class="report-grid">${Object.entries(totals(now)).map(([k,n])=>
       `<article class="surface report-panel"><small>${k}</small><h2>${fmt(n)}</h2><small class="muted">Samme periode året før · ${fmt(last[k])}</small></article>`).join("")}</div>
-      <p class="muted">Kg og liter kan beskrive samme gods. Frimængde viser beregnet resultat for hele ADR-dokumentet. Grafer tæller forsendelser pr. gruppe, medmindre en enhed er angivet.</p>
-      ${check?`<p class="review">${check} forsendelser har ældre eller ufuldstændige data. Kontrollér mængderne mod PDF før rapportering.</p>`:""}
+      <p class="muted">Kg og liter kan beskrive samme gods. Frimængde viser beregnet resultat for hele ADR-dokumentet. Grafer tæller dokumenter pr. gruppe, medmindre en enhed er angivet.</p>
+      ${check?`<p class="review">${check} dokumenter har ældre eller ufuldstændige data. Kontrollér mængderne mod PDF før rapportering.</p>`:""}
       ${now.length?`<div class="report-grid graphs">${graph("month","Pr. måned")}${graph("mode","Transportform")}${graph("cl","Klasse · kg","kg")}${graph("cl","Klasse · L","litres")}${["un","product","tc","sender","recipient"].map(k=>graph(k,goods[k]||fields[k])).join("")}</div>`:""}`;
-    const list=shown.filter(d=>!status.value||d.state===status.value).sort((a,b)=>b.date.localeCompare(a.date));
-    table.innerHTML=`<p>${list.length} dokumenter · ${shown.filter(d=>d.state==="Uafklaret").length} uafklarede i perioden</p>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>Dato</th><th>Reference</th><th>Type</th><th>Modtager</th><th>Bruger</th><th>Status</th></tr></thead>
-      <tbody>${list.map((d,i)=>`<tr><td>${d.date}</td><td>${clean(d.reference)}${d.old?" · Ældre":""}</td><td>${clean(d.mode)}</td>
-        <td>${clean(d.recipient)}</td><td>${clean(d.account)}</td><td>${d.mine?`<button class="button secondary small" data-item="${i}">${clean(d.state)}</button>`:clean(d.state)}</td></tr>`).join("")}</tbody></table></div>`;
-    table.querySelectorAll("[data-item]").forEach(b=>b.onclick=()=>{
-      const d=list[b.dataset.item];
-      openModal("Forsendelse",`<form class="stack"><strong>${clean(d.reference)}</strong>
-        <a target="_blank" rel="noopener" href="/api/documents/${encodeURIComponent(d.id)}/pdf">Kontrollér PDF</a>
-        <label class="field">Status<select class="control" name="state">${states.map(s=>`<option ${d.state===s?"selected":""}>${s}</option>`).join("")}</select></label>
-        <label class="field">Afsendelsesdato<input class="control" name="date" type="date" value="${d.date}" required></label>
-        <label class="field">Lokation<input class="control" name="location" value="${clean(d.location)}" maxlength="120"></label>
-        <p class="error" hidden></p><button class="button" type="submit">Gem status</button></form>`);
-      bindForm(modal.querySelector("form"),async values=>{
-        await api("/api/shipment-state",{...values,id:d.id,revision:d.revision});
-        Object.assign(docs.find(item=>item.mine&&item.id===d.id),values);
-        const loc=form.elements.location;
-        if (values.location && ![...loc.options].some(o=>o.value===values.location)) loc.add(new Option(values.location,values.location));
-        modal.close();paint();
-      });
-    });
   }
-  form.onchange=status.onchange=paint;
+  form.onchange=paint;
   form.onsubmit=e=>e.preventDefault();
-  document.querySelector("#reset-period").onclick=()=>{form.reset();status.value="";paint();};
+  document.querySelector("#reset-period").onclick=()=>{form.reset();paint();};
   document.querySelector("#back-year").onclick=()=>{for(const k of ["from","to"]) form.elements[k].value=shift(form.elements[k].value);paint();};
   paint();
 }

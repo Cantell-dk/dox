@@ -530,7 +530,8 @@ function documentHistory(adminUserId, member) {
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
           ${adminView || (sharedOwner && access !== "write") ? "" : `<a class="button secondary small" href="/dokument?history=${id}${sharedOwner ? "&amp;owner="+sharedOwner : ""}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn og ret</a>`}
           ${adminView ? "" : `<button type="button" class="button secondary small" data-copy="${id}">Opret tilsvarende</button>`}
-          ${adminView || sharedOwner ? "" : `<button type="button" class="button secondary small" data-visibility>${doc.hidden ? "Vis for teamet" : "Skjul for teamet"}</button>
+          ${adminView || sharedOwner ? "" : `<button type="button" class="button secondary small" data-statistics>${doc.stats_excluded ? "Medtag i statistik" : "Udelad fra statistik"}</button>
+          <button type="button" class="button secondary small" data-visibility>${doc.hidden ? "Vis for teamet" : "Skjul for teamet"}</button>
           <button type="button" class="button secondary small" data-delete="${id}">Slet</button>`}
           </div></td></tr>`;
       }).join("");
@@ -545,13 +546,19 @@ function documentHistory(adminUserId, member) {
   previous.addEventListener("click", () => {page--; load();});
   next.addEventListener("click", () => {page++; load();});
   list.addEventListener("click", async event => {
-    const button = event.target.closest("button[data-pdf],button[data-copy],button[data-delete],button[data-visibility]");
+    const button = event.target.closest("button[data-pdf],button[data-copy],button[data-delete],button[data-visibility],button[data-statistics]");
     if (!button) return;
     const doc = documents[Number(button.closest("tr").dataset.row)];
     if (!doc) return;
     if (button.dataset.delete && !confirm(`Vil du slette ${doc.name} fra historikken?`)) return;
     button.disabled = true;
     try {
+      if (button.hasAttribute("data-statistics")) {
+        await api("/api/documents/statistics",{id:doc.id,excluded:!doc.stats_excluded});
+        await load();
+        notify(doc.stats_excluded ? "Dokumentet tæller igen med i statistik og Excel." : "Dokumentet er udeladt fra statistik og Excel.");
+        return;
+      }
       if (button.hasAttribute("data-visibility")) {
         await api("/api/documents/visibility",{id:doc.id,hidden:!doc.hidden});
         await load();
@@ -597,7 +604,7 @@ function home() {
     ["file","Transportdokument","Lav transportdokumenter til vej, sø og luft, og hent den færdige PDF.","/dokument","Opret dokument"],
     ["search","Opslag i stoflisten","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
     ["products","Produktliste","Gem produkter med deres klassificering og emballage, så du kan genbruge dem i transportdokumenter.","/produkter","Åbn produktlisten"],
-    ["stats","Statistik","Bekræft forsendelser, følg mængder og hent tal til årsrapporten.","/statistik","Åbn statistik"],
+    ["stats","Statistik","Følg udstedte dokumenter og mængder, og hent tal til årsrapporten.","/statistik","Åbn statistik"],
   ];
   shell(`<section class="dash-hero"><div><h1>Cantell Dox</h1>
     <p>${tagline}</p></div></section>
