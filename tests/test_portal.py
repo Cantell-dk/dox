@@ -19,6 +19,35 @@ import server
 
 
 class PortalTest(unittest.TestCase):
+    def test_public_list_review(self):
+        import gzip
+        data = json.loads(gzip.decompress(server.public_road_sea()))
+        cards = data["imdg2025-card-data.json"]
+        sources = {r["id"]:r for r in server.catalog_rows()}
+        # ADR 2027, Table A, volume I (ASTRA PDF pp. 501, 540, 542, 581, 591).
+        expected = {"2779-3":("12",14,"SGAH L4BH"), "3123-2":("6",6,"274"),
+                    "3129-3":("9a",10,""), "3132-3":("9b",11,"MP14"),
+                    "3352-3":("16",18,"V12"), "3400-1":("12",14,"SGAN L4BN"),
+                    "3400-2":("12",14,"SGAN L4BN")}
+        for source in ("adr2027.json","adr2027-en.json"):
+            rows = data[source]["records"]
+            for key, (column, pos, value) in expected.items():
+                entry = sources[key]
+                self.assertEqual(entry["c"].get(column,""),value)
+                self.assertEqual([row[pos] for row in rows
+                                  if row[0]==entry["un"] and row[4]==entry["c"]["4"]],[value])
+            for i, row in enumerate(rows):
+                ref = cards["mapping"][i]
+                if not ref or source!="adr2027.json":
+                    continue
+                self.assertEqual(row[30],cards["entries"][str(ref)]["propertiesDa"],row[0])
+                self.assertNotRegex(row[30],r"lystige dampe|delikatesser|°CC cc|Når du er involveret")
+                if row[0] in ("1194","1204","1500","3064"):
+                    self.assertIn("nitrøse dampe",row[30])
+                if row[0]=="1289":
+                    self.assertIn("SGG18",row[28])
+                    self.assertIn("SG35",row[29])
+
     def test_public_road_and_sea(self):
         import gzip
         req = Request(self.origin+"/api/public/adr-imdg/2027-42-24.json.gz",
