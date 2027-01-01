@@ -526,7 +526,7 @@ function documentHistory(adminUserId, member) {
         const title = parties.join(" - ") || doc.name.replace(/\.pdf$/i,"").replace(/(?:^| - )\d{4}-\d{2}-\d{2} - (?:ADR|Multimodal|IATA)$/i,"") || "Transportdokument";
         return `<tr data-row="${index}"><td>${clean(title)}</td><td>${clean(doc.reference || "—")}</td><td>${mode}</td>
           <td>${date.format(doc.created * 1000)}</td><td>${clean(doc.issuer || "—")}</td><td><div class="history-actions">
-          ${adminView ? "" : `<a class="button secondary small" href="/api/tracking/zip?id=${id}${sharedOwner ? "&amp;user="+sharedOwner : ""}" title="Transportdokument og aktuelle SDS på alle sprog">PDF + SDS (ZIP)</a>`}
+          ${adminView || !doc.hasSds ? "" : `<a class="button secondary small" href="/api/tracking/zip?id=${id}${sharedOwner ? "&amp;user="+sharedOwner : ""}" title="Transportdokument og aktuelle SDS på alle sprog">PDF + SDS (ZIP)</a>`}
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
           ${adminView || (sharedOwner && access !== "write") ? "" : `<a class="button secondary small" href="/dokument?history=${id}${sharedOwner ? "&amp;owner="+sharedOwner : ""}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn og ret</a>`}
           ${adminView ? "" : `<button type="button" class="button secondary small" data-copy="${id}">Opret tilsvarende</button>`}

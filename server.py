@@ -812,11 +812,13 @@ def delete_user(db, target, data):
 
 def product_listing(db, user):
     result = police_products(db) if user["police"] else []
+    sheets = tracking.sds_products(db,user["id"],TEAM_PRODUCT_SCOPE)
     for row in db.execute(
         "SELECT id, name, classification, packaging, settings FROM user_products "
         f"WHERE user_id IN {TEAM_PRODUCT_SCOPE} ORDER BY name_key,id", (user["id"],user["id"])
     ).fetchall():
         product = dict(row)
+        product["hasSds"] = product["id"] in sheets
         settings = product.pop("settings")
         product.update(json.loads(settings) if settings else {})
         result.append(product)
@@ -988,7 +990,9 @@ class Handler(BaseHTTPRequestHandler):
                     uid = user["id"]
                     args = {k:v[0] for k,v in parse_qs(parsed.query).items()}
                     if path in ("/api/tracking/stats","/api/tracking/excel"):
-                        docs = tracking.shipments(db,uid,SHARED_DOCUMENT_OWNERS,{r["id"]:r for r in catalog_rows()})
+                        docs = tracking.shipments(db,uid,SHARED_DOCUMENT_OWNERS,
+                            {r["id"]:r for r in catalog_rows()},
+                            {r["id"]:r for r in lookup_iata_catalog()["entries"]})
                         if path.endswith("stats"):
                             return self.json(200,{"docs":docs,"today":tracking.today()})
                         return self.respond(200,tracking.workbook(docs,args),tracking.XLSX,
@@ -1023,7 +1027,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(403, {"error":"Du har ikke adgang til disse dokumenter."})
                 if shared[2]:
                     return self.document_pdf(db,owner,shared[2])
-                return self.document_history(db,owner,parsed.query,team_view=True)
+                return self.document_history(db,owner,parsed.query,team_view=True,viewer=user["id"])
             if path == "/api/settings":
                 return self.json(200, self.read_draft(db, user["id"], USER_DEFAULT_SLOT))
             if path == "/api/products":
@@ -1530,7 +1534,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(404, {"error": "Dokumentet blev ikke fundet."})
         return self.respond(200, bytes(row["pdf"]), "application/pdf", PDF_FILE_CSP)
 
-    def document_history(self, db, user_id, query, admin=False, overview=False, team_view=False):
+    def document_history(self, db, user_id, query, admin=False, overview=False, team_view=False, viewer=None):
         raw_page = parse_qs(query).get("page", ["1"])[0]
         if not re.fullmatch(r"[1-9][0-9]{0,5}", raw_page):
             return self.json(400, {"error": "Ugyldigt sidenummer."})
@@ -1555,11 +1559,16 @@ class Handler(BaseHTTPRequestHandler):
         rows = db.execute(
             f"SELECT {owner_fields}d.id, d.name, d.mode, d.created, {snapshot} ->> 'sender' AS sender, "
             f"{snapshot} ->> 'recipient' AS recipient, {snapshot} ->> 'issuerName' AS issuer, "
-            f"{snapshot} ->> 'reference' AS reference {sources} "
+            f"{snapshot} ->> 'rows' AS goods_rows, {snapshot} ->> 'reference' AS reference {sources} "
             "ORDER BY d.created DESC, d.id DESC, d.user_id DESC LIMIT ? OFFSET ?",
             (*params,page_size + 1,(int(raw_page) - 1) * page_size),
         ).fetchall()
         result = {"documents": [dict(row) for row in rows[:page_size]], "more": len(rows) > page_size}
+        sheets = set() if admin else tracking.sds_products(db,viewer or user_id,TEAM_PRODUCT_SCOPE)
+        for doc in result["documents"]:
+            raw = doc.pop("goods_rows")
+            rows = json.loads(raw) if isinstance(raw,str) and raw.startswith("[") else []
+            doc["hasSds"] = bool(sheets.intersection(tracking.product_ids(rows)))
         if admin:
             usage = db.execute(
                 "SELECT name, email, "

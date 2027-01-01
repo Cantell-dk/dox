@@ -103,12 +103,17 @@ async function statistics() {
       const lines=items.flatMap(d=>d.lines);
       const sum=k=>lines.reduce((n,l)=>n+l[k],0);
       const unique=k=>new Set(lines.map(l=>l[k]).filter(Boolean)).size;
-      return {"Udstedte dokumenter":items.length,"Mængde (kg)":sum("kg"),"Volumen (L)":sum("litres"),"NEM (kg)":sum("nem"),
+      return {"Udstedte dokumenter":items.length,"Mængde (kg / L)":sum("amount"),"NEM (kg)":sum("nem"),
         "UN / ID":unique("un"),"Produkter":unique("product"),"Under frimængdegrænsen (ADR)":items.filter(d=>d.exempt).length,
         "Med LQ":items.filter(d=>d.lines.some(l=>l.lq)).length};
     }
     const last=totals(before);
-    const check=now.filter(d=>d.old||d.lines.some(l=>!l.un||!l.cl||!(l.kg||l.litres||l.nem))).length;
+    const warnings=now.filter(d=>d.lines.some(l=>l.missing.length)).map(d=>{
+      const path=d.owner ? "/api/team/"+encodeURIComponent(d.owner) : "/api";
+      const problems=d.lines.filter(l=>l.missing.length).map(l=>
+        `Linje ${l.index}${l.un?" ("+clean(l.un)+")":""} mangler ${clean(l.missing.join(", "))}`).join("<br>");
+      return `<li><a href="${path}/documents/${encodeURIComponent(d.id)}/pdf" target="_blank" rel="noopener">${clean(d.date)} · ${clean(d.mode)} · ${clean(d.reference)} (PDF)</a><br>${problems}</li>`;
+    });
     function graph(k,label,unit) {
       const sums=new Map();
       for (const d of now) {
@@ -127,9 +132,9 @@ async function statistics() {
     }
     metrics.innerHTML=`<div class="report-grid">${Object.entries(totals(now)).map(([k,n])=>
       `<article class="surface report-panel"><small>${k}</small><h2>${fmt(n)}</h2><small class="muted">Samme periode året før · ${fmt(last[k])}</small></article>`).join("")}</div>
-      <p class="muted">Kg og liter kan beskrive samme gods. Frimængde viser beregnet resultat for hele ADR-dokumentet. Grafer tæller dokumenter pr. gruppe, medmindre en enhed er angivet.</p>
-      ${check?`<p class="review">${check} dokumenter har ældre eller ufuldstændige data. Kontrollér mængderne mod PDF før rapportering.</p>`:""}
-      ${now.length?`<div class="report-grid graphs">${graph("month","Pr. måned")}${graph("mode","Transportform")}${graph("cl","Klasse · kg","kg")}${graph("cl","Klasse · L","litres")}${["un","product","tc","sender","recipient"].map(k=>graph(k,goods[k]||fields[k])).join("")}</div>`:""}`;
+      <p class="muted">Hver godslinje tæller én gang med nettovægt i kg, ellers volumen i L. NEM vises særskilt. Frimængde viser beregnet resultat for hele ADR-dokumentet. Grafer tæller dokumenter pr. gruppe, medmindre en enhed er angivet.</p>
+      ${warnings.length?`<details class="review surface report-panel" open><summary>Manglende oplysninger (${warnings.length})</summary><ul>${warnings.join("")}</ul></details>`:""}
+      ${now.length?`<div class="report-grid graphs">${graph("month","Pr. måned")}${graph("mode","Transportform")}${graph("cl","Klasse · kg / L","amount")}${["un","product","tc","sender","recipient"].map(k=>graph(k,goods[k]||fields[k])).join("")}</div>`:""}`;
   }
   form.onchange=paint;
   form.onsubmit=e=>e.preventDefault();
