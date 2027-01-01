@@ -1395,7 +1395,7 @@ class PortalTest(unittest.TestCase):
             expect(page.get_by_role("link",name="Download kopi")).to_be_visible()
             browser.close()
 
-    def test_tracking_versions_team_scope_and_confirmed_totals(self):
+    def test_tracking_versions_team_scope_and_issued_totals(self):
         import io
         import zipfile
         import tracking
@@ -1440,13 +1440,12 @@ class PortalTest(unittest.TestCase):
         def docs(client):
             return json.loads(call(client,"tracking/stats"))["docs"]
         self.assertEqual(docs(outsider),[])
-        self.assertEqual(docs(member)[0]["state"],"Uafklaret")
-        args=dict(id=did,state="Gennemført",date="2025-03-04",revision=docs(owner)[0]["revision"])
-        call(member,"shipment-state",args,400)
-        call(owner,"shipment-state",args)
+        self.assertEqual(len(docs(member)),1)
+        args=dict(id=did,excluded=True)
+        call(member,"documents/statistics",args,400)
+        call(owner,"documents/statistics",dict(args,excluded="false"),400)
         call(owner,"documents",doc)
         self.assertEqual(len(docs(owner)),1)
-        self.assertEqual(docs(owner)[0]["state"],"Gennemført")
         url=f"tracking/zip?id={did}&user={ids[0]}"
         call(outsider,url,expected=400)
         with zipfile.ZipFile(io.BytesIO(call(member,url))) as z:
@@ -1457,18 +1456,28 @@ class PortalTest(unittest.TestCase):
         except ImportError:
             pass  # The minimal stdlib job runs without the Excel dependency.
         else:
-            excel="tracking/excel?from=2025-01-01&to=2025-12-31"
+            excel="tracking/excel?from=2000-01-01&to=2099-12-31"
             book=load_workbook(io.BytesIO(call(member,excel)))
             self.assertEqual(book.active["F2"].value,1)
             self.assertEqual(book.active["G2"].value,16)
             self.assertEqual(book["Godslinjer"]["B2"].data_type,"s")
             self.assertEqual(load_workbook(io.BytesIO(call(member,excel+"&cl=9"))).active.max_row,1)
+            self.assertEqual(book["Godslinjer"]["A1"].value,"Udstedt")
+            call(owner,"documents/statistics",args)
+            self.assertEqual(load_workbook(io.BytesIO(call(member,excel))).active.max_row,1)
+        call(owner,"documents/statistics",args)
+        self.assertFalse(docs(member))
+        self.assertTrue(json.loads(call(owner,"documents"))["documents"][0]["stats_excluded"])
         call(owner,"documents/visibility",dict(id=did,hidden=True))
         self.assertFalse(docs(member))
         call(member,url,expected=400)
         call(owner,"documents",dict(doc,snapshot=json.dumps(dict(snap,reference="changed"))))
-        self.assertEqual(docs(owner)[0]["state"],"Uafklaret")
-        call(owner,"shipment-state",args,400)
+        self.assertFalse(docs(owner))
+        call(owner,"documents/statistics",dict(args,excluded=False))
+        self.assertEqual([d["reference"] for d in docs(owner)],["changed"])
+        call(owner,"documents/delete",dict(id=did))
+        self.assertFalse(docs(owner))
+        call(owner,"documents/statistics",args,400)
         call(owner,"products",dict(action="delete",id=pid))
         call(owner,"tracking/pdf?id="+first,expected=400)
 
@@ -1508,10 +1517,7 @@ class PortalTest(unittest.TestCase):
             did="a"*32
             post("documents",id=did,mode="adr",name="test.pdf",snapshot=json.dumps(snap),pdf=base64.b64encode(pdf).decode())
             p.goto("/statistik")
-            p.click("[data-item]")
-            p.select_option("dialog [name=state]","Gennemført")
-            p.fill("dialog [name=location]","Test")
-            p.click("dialog [type=submit]")
+            self.assertEqual(p.locator("[name=state]").count(),0)
             p.locator(".graphs").wait_for()
             with p.expect_download() as download:
                 p.click("#export")
@@ -1524,6 +1530,12 @@ class PortalTest(unittest.TestCase):
             with p.expect_download() as download:
                 p.locator('a[href*="tracking/zip"]').first.click()
             self.assertEqual(len(zipfile.ZipFile(download.value.path()).namelist()),2)
+            p.get_by_role("button",name="Udelad fra statistik").click()
+            p.get_by_role("button",name="Medtag i statistik").wait_for()
+            self.assertFalse(p.request.get("/api/tracking/stats").json()["docs"])
+            p.get_by_role("button",name="Medtag i statistik").click()
+            p.get_by_role("button",name="Udelad fra statistik").wait_for()
+            self.assertEqual(len(p.request.get("/api/tracking/stats").json()["docs"]),1)
 
     def test_private_product_list(self):
         admin, anonymous = self.browser(), self.browser()

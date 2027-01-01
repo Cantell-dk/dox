@@ -1,6 +1,5 @@
-"""Shipment confirmations and versioned product PDFs. All access is scoped to the caller."""
+"""Issued document statistics and versioned product PDFs. All access is scoped to the caller."""
 import base64
-import hashlib
 import io
 import json
 import math
@@ -148,21 +147,16 @@ def bundle(db, uid, scope, shared, owner, did):
     return out.getvalue()
 
 
-def token(snapshot):
-    return hashlib.sha256(snapshot.encode()).hexdigest()
-
-
-def confirm(db,uid,data):
-    did, state = field(data,"id"),field(data,"state")
-    doc = db.execute("SELECT snapshot FROM documents WHERE user_id=? AND id=?",(uid,did)).fetchone()
-    if not doc or token(doc["snapshot"]) != data.get("revision"):
-        raise ValueError("Dokumentet er ændret eller fjernet. Genindlæs siden.")
-    sent = day(field(data,"date"))
-    if state not in ("Gennemført","Uafklaret","Annulleret","Test") or (state=="Gennemført" and sent>today()):
-        raise ValueError("Kontrollér status og afsendelsesdato.")
-    db.execute("""INSERT INTO shipment_states VALUES(?,?,?,?,?) ON CONFLICT(user_id,id)
-               DO UPDATE SET state=excluded.state,sent=excluded.sent,location=excluded.location""",
-               (uid,did,state,sent,field(data,"location")))
+def set_exclusion(db,uid,data):
+    did = field(data,"id")
+    excluded = data.get("excluded")
+    if type(excluded) is not bool or not db.execute(
+            "SELECT 1 FROM documents WHERE user_id=? AND id=?",(uid,did)).fetchone():
+        raise ValueError("Kontrollér dokument og adgang.")
+    # Keep historical location data. Only an explicit opt-out affects statistics.
+    db.execute("""INSERT INTO shipment_states (user_id,id,state,sent,location) VALUES(?,?,?,'','')
+                  ON CONFLICT(user_id,id) DO UPDATE SET state=excluded.state""",
+               (uid,did,"excluded" if excluded else "included"))
 
 
 def number(n):
@@ -194,8 +188,9 @@ def legacy(rows, catalog, mode):
 def shipments(db,uid,shared,catalog):
     result = []
     sql = """SELECT d.id,d.user_id,d.snapshot,d.mode,d.created,d.name,u.name AS account,
-             s.state,s.sent,s.location FROM documents d JOIN users u ON u.id=d.user_id
-             LEFT JOIN shipment_states s ON s.user_id=d.user_id AND s.id=d.id WHERE """
+             s.location FROM documents d JOIN users u ON u.id=d.user_id
+             LEFT JOIN shipment_states s ON s.user_id=d.user_id AND s.id=d.id
+             WHERE COALESCE(s.state,'') <> 'excluded' AND """
     for d in db.execute(sql+visible(shared)+" ORDER BY d.created DESC",(uid,uid)):
         snap = json.loads(d["snapshot"])
         report = snap.get("shipmentReport")
@@ -207,9 +202,9 @@ def shipments(db,uid,shared,catalog):
                 line = {k:re.sub(r"[\x00-\x1f]"," ",str(r.get(k) or "")[:160]) for k in ("un","cl","tc","product")}
                 line.update(kg=number(r.get("kg")),litres=number(r.get("litres")),nem=number(r.get("nem")),lq=r.get("lq") is True)
                 lines.append(line)
-        result.append(dict(id=d["id"],mine=d["user_id"]==uid,revision=token(d["snapshot"]),
-            date=d["sent"] or datetime.fromtimestamp(d["created"],ZONE).date().isoformat(),
-            location=d["location"] or "",account=d["account"],state=d["state"] or "Uafklaret",
+        result.append(dict(id=d["id"],
+            date=datetime.fromtimestamp(d["created"],ZONE).date().isoformat(),
+            location=d["location"] or "",account=d["account"],
             reference=str(snap.get("reference") or d["name"])[:180],mode=d["mode"].upper(),
             sender=str(snap.get("sender") or "")[:400],recipient=str(snap.get("recipient") or "")[:400],
             exempt=not old and d["mode"]=="adr" and report.get("exempt") is True,
@@ -228,12 +223,12 @@ def workbook(docs, filters):
     summary.title = "DGSA"
     detail = book.create_sheet("Godslinjer")
     notes = book.create_sheet("Grundlag")
-    summary.append(["Transportform","UN / ID","Klasse","Transportkategori","LQ","Forsendelser*","kg","Liter","NEM kg","Kontrol"])
-    detail.append(["Afsendt","Reference","Bruger","Lokation","Afsender","Modtager","Produkt","ADR under grænse"]+
+    summary.append(["Transportform","UN / ID","Klasse","Transportkategori","LQ","Dokumenter*","kg","Liter","NEM kg","Kontrol"])
+    detail.append(["Udstedt","Reference","Bruger","Lokation","Afsender","Modtager","Produkt","ADR under grænse"]+
                   [c.value for c in summary[1]][:5]+["kg","Liter","NEM kg","Kontrol"])
     notes.append(["Afgrænsning","Værdi"])
-    notes.append(["Status","Kun gennemførte forsendelser"])
-    notes.append(["* Optælling","Samme forsendelse kan indgå i flere grupper."])
+    notes.append(["Grundlag","Udstedte transportdokumenter, bortset fra slettede og manuelt udeladte dokumenter."])
+    notes.append(["* Optælling","Hvert dokument tælles én gang pr. gruppe og kan indgå i flere grupper."])
     notes.append(["Mængder","Liter og kg kan beskrive samme gods. NEM opgøres særskilt."])
     notes.append(["Historik","Ældre linjer kan mangle mængder og frimængdeberegning. Kontrollér mod PDF."])
     groups = defaultdict(lambda: [set(),0,0,0,0])
@@ -249,7 +244,7 @@ def workbook(docs, filters):
         if filters.get(key):
             notes.append([label,filters[key]])
     for i,d in enumerate(docs):
-        if d["state"]!="Gennemført" or not start<=d["date"]<=end:
+        if not start<=d["date"]<=end:
             continue
         if any(filters.get(k) and filters[k]!=d[k] for k in ("account","location","mode","sender","recipient")):
             continue
@@ -271,7 +266,7 @@ def workbook(docs, filters):
             detail.append([ILLEGAL_CHARACTERS_RE.sub("",d[k]) for k in ("date","reference","account","location","sender","recipient")]+
                 [line["product"],"Ja" if d["exempt"] else ""]+list(key)+[v or None for v in values]+["Kontrollér" if check else ""])
         count += int(matched)
-    notes.append(["Unikke forsendelser",count])
+    notes.append(["Unikke dokumenter",count])
     for key,(ids,kg,litres,nem,check) in sorted(groups.items()):
         summary.append([*key,len(ids),kg or None,litres or None,nem or None,check])
     for sheet in book:

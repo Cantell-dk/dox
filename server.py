@@ -1402,8 +1402,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.delete_document(db, user["id"], data.get("id"))
             elif path == "/api/product-files":
                 tracking.upload(db,user["id"],TEAM_PRODUCT_SCOPE,data)
-            elif path == "/api/shipment-state":
-                tracking.confirm(db,user["id"],data)
+            elif path == "/api/documents/statistics":
+                tracking.set_exclusion(db,user["id"],data)
             elif path == "/api/products":
                 self.manage_product(db, user["id"], data)
             elif path == "/api/admin/police-products":
@@ -1550,6 +1550,8 @@ class Handler(BaseHTTPRequestHandler):
         if overview:
             sources += " WHERE owners.access='owner' OR NOT " + hidden
             owner_fields += hidden + " AS hidden, "
+        owner_fields += ("EXISTS (SELECT 1 FROM shipment_states opt WHERE opt.user_id=d.user_id "
+                         "AND opt.id=d.id AND opt.state='excluded') AS stats_excluded, ")
         rows = db.execute(
             f"SELECT {owner_fields}d.id, d.name, d.mode, d.created, {snapshot} ->> 'sender' AS sender, "
             f"{snapshot} ->> 'recipient' AS recipient, {snapshot} ->> 'issuerName' AS issuer, "
@@ -1607,9 +1609,6 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("PDF-filen kunne ikke læses.") from None
         if not pdf.startswith(b"%PDF-") or len(pdf) > MAX_PDF:
             raise ValueError("PDF-filen kunne ikke gemmes.")
-        prev = db.execute("SELECT snapshot,mode FROM documents WHERE user_id=? AND id=?",(user_id,document_id)).fetchone()
-        if prev and server_render.fingerprint(prev["snapshot"],prev["mode"]) != server_render.fingerprint(snapshot,mode):
-            db.execute("DELETE FROM shipment_states WHERE user_id=? AND id=?",(user_id,document_id))
         if name is None:
             if any(not isinstance(details.get(key, ""), str) or details.get(key, "").strip()
                    for key in ("sender", "recipient")):
@@ -1626,7 +1625,7 @@ class Handler(BaseHTTPRequestHandler):
         db.execute(
             "INSERT INTO documents (user_id,id,name,mode,created,snapshot,pdf) VALUES (?,?,?,?,?,?,?) "
             "ON CONFLICT (user_id,id) DO UPDATE SET name=excluded.name, mode=excluded.mode, "
-            "created=excluded.created, snapshot=excluded.snapshot, pdf=excluded.pdf",
+            "snapshot=excluded.snapshot, pdf=excluded.pdf",
             (user_id, document_id, name, mode, int(time.time()), snapshot, pdf),
         )
 
