@@ -82,6 +82,16 @@ class PortalTest(unittest.TestCase):
             card.locator(".suggestions button").first.click()
             pi=card.locator(".iata-pi")
             expect(pi).to_contain_text("4 L")
+            pi.select_option("pax")
+            card.evaluate("""() => {
+                boot.iata.catalogRevision='test-revision';
+                boot.iata.entries[0].reselectPacking=true;
+                paintMode();
+            }""")
+            expect(pi).to_have_value("")
+            pi.select_option("pax")
+            card.evaluate("() => paintMode()")
+            expect(pi).to_have_value("pax")
             expect(ed.locator("#iata-edition-status")).not_to_contain_text("Cantell-arbejdsdata")
             pi.select_option("pax")
             card.evaluate("() => { draft.iataEdition='67'; draft.rows[0].air.option='pax'; paintMode(); }")
