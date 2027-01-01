@@ -438,6 +438,16 @@ function paintSelection(card, model, restoreInput) {
   const hay = card.querySelector(".hay-condition");
   hay.hidden = mode !== "multimodal" || documentRow(model.id)?.un !== "1327";
   hay.querySelector('option[value="exempt"]').disabled = model.name !== 0;
+  let sheets = card.querySelector(".product-sheets");
+  if (!sheets) {
+    sheets = document.createElement("button");
+    sheets.type = "button";
+    sheets.className = "product-sheets";
+    sheets.textContent = "Vis sikkerhedsdatablade";
+    sheets.onclick = () => post("sheets",{product:card.dataset.productId});
+    card.querySelector(".transport-rule").before(sheets);
+  }
+  sheets.hidden = !/^[a-f0-9]{32}$/.test(model.productId);
   const rule = card.querySelector(".transport-rule");
   const active = documentRow(model.id);
   const road = byId.get(model.id);
@@ -1325,7 +1335,8 @@ function applyRoadSelection(card,model,row,nameIndex,product) {
   card.querySelector('[data-field="emptyTransport"]').value = model.emptyTransport;
   const productChanged = card.dataset.productId !== (product?.id || "");
   if (model.id !== row.id || model.name !== nameIndex || productChanged) {
-    Object.assign(model,{flashpoint:"",flashEdited:false,density:"",densityEdited:false,segregationGroup:""});
+    Object.assign(model,{flashpoint:product?.flashpoint || "",flashEdited:Boolean(product?.flashpoint),
+      density:product?.density || "",densityEdited:Boolean(product?.density),segregationGroup:""});
   }
   if (card.dataset.selectedId !== row.id || productChanged) {
     const {tank,bulk} = transportOptions(row);
@@ -1392,7 +1403,7 @@ function searchGoods(input, card, model, selectedId) {
     const row = byId.get(product.classification);
     const index = product.nameIndex ?? 0;
     return row?.names[index] ? [{product,row,index,label:productLabel(product.name,row.un),
-      text:searchFold(product.name + " UN " + row.un)}] : [];
+      text:searchFold(product.name + " " + (product.sku || "") + " UN " + row.un)}] : [];
   }) : mode === "multimodal" ? [...seaOptions, ...options, ...seaReferences] :
     landMode() ? [...roadReferences, ...options] : [...options, ...iataReferenceOptions()];
   const candidates = selectedId ? available.filter(option => option.row?.id === selectedId) : available;
@@ -2299,7 +2310,7 @@ pdfButton.addEventListener("click", () => {
     const design = mode === "adr" ? "road" : mode;
     const node = boot.serverPdf ? null : {road:makePdfNode,rid:makePdfNode,multimodal:makeMultimodalPdf,iata:makeIataPdf}[design]();
     save();
-    post("render",{transportId:mode === "iata" ? draft.iataTransportId : mode === "rid" ? draft.ridTransportId : draft.transportId,design,html:node?.outerHTML||"",name:docName("pdf"),snapshot:JSON.stringify(draft)});
+    post("render",{transportId:mode === "iata" ? draft.iataTransportId : mode === "rid" ? draft.ridTransportId : draft.transportId,design,html:node?.outerHTML||"",name:docName("pdf"),snapshot:shipmentSnapshot()});
   } catch (error) {
     if (mode === "iata") {
       if (error.message?.includes("Vælg flytype") || error.message?.includes("Cargo Aircraft Only")) {
@@ -2407,3 +2418,36 @@ function applyLinkedSelection() {
   }
 }
 applyLinkedSelection();
+
+// Freeze the same expanded packing lines used for the PDF, including per-package conversions.
+function shipmentSnapshot() {
+  const lines = documentLines().map(m => {
+    const row = documentRow(m.id);
+    const air = mode === "iata" ? iataRecord(m.air) : null;
+    const tc = m.battery376 ? m.batteryCategory : byId.has(m.id) ? category(byId.get(m.id)) : "";
+    const line = {un:air?.number?.replace(/^UN +/,"") || row?.un,
+      cl:air?.hazard?.split(" ")[0] || row?.cl,tc,product:m.productName,lq:mode !== "iata" && m.lq};
+    if (!m.empty) {
+      if (mode === "iata") {
+        const unit = m.air.unit;
+        if (unit === "L") line.litres = Number(m.air.quantity)*Number(m.count);
+        if (unit === "kg" || unit === "kg G") line.kg = Number(unit === "kg G" ? m.air.net : m.air.quantity)*Number(m.count);
+        line.lq = /^Y/.test(iataDetails(m.air).instruction || "");
+      } else if (mode === "multimodal") {
+        line.kg = m.sea.net;
+        line.litres = m.sea.litres;
+      } else {
+        if (m.unit === "kg") line.kg = m.amount;
+        if (m.unit === "L") line.litres = m.amount;
+        if (allowsSeaLitres(m) && density(m)) {
+          if (line.kg) line.litres = converted(m,m.amount,"L");
+          if (line.litres && !line.kg) line.kg = converted(m,m.amount,"kg");
+        }
+      }
+      if (row?.cl === "1") line.nem = m.nem;
+    }
+    return line;
+  });
+  const exempt = mode === "adr" && pointsResult().eligible === true;
+  return JSON.stringify({...draft,shipmentReport:{lines,exempt}});
+}

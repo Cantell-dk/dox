@@ -441,3 +441,29 @@ dialog.preview {width:min(94vw,920px)}
 
 .billing-account-actions {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .billing-notice a {font-weight:600;text-decoration:underline;text-underline-offset:2px}
+
+@media(min-width:1000px){.cards:has(> :nth-child(4)){grid-template-columns:repeat(4,minmax(0,1fr))}}
+.report-panel{padding:20px;min-width:0}
+.report-panel h2,.report-panel h3{margin:5px 0 10px}
+.report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:14px}
+.report-grid .field,.report-grid .control{min-width:0;width:100%}
+.report-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.file-entry{overflow-wrap:anywhere;border-bottom:1px solid #d5dfe6;padding:12px 0}
+.review{color:#934305;font-weight:600}
+#metrics{margin:20px 0}
+.graphs{grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr))}
+.report-bars{max-height:230px;overflow:auto}
+.report-bars div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:.88rem;margin:10px 0}
+.report-bars span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.report-bars progress{width:100%;accent-color:#087a78;height:12px}
+#shipment-list td{max-width:280px;overflow-wrap:anywhere}
+.topbar .nav{min-width:0;overflow-x:auto}
+.report-actions .button{white-space:normal;text-align:center}
+.report-panel .table-wrap,#shipment-list,.report-grid>*{min-width:0}
+@media(min-width:621px) and (max-width:1180px){
+  .topbar-inner{flex-wrap:wrap;gap:8px;padding-top:12px}
+  .topbar .brand{margin-right:auto}
+  .account{order:1}
+  .topbar .nav{order:2;flex:1 0 100%;min-height:43px}
+  .cards:has(> :nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}
+}

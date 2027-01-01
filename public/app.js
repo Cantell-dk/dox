@@ -191,6 +191,7 @@ async function showRegistration() {
 }
 
 const icons = {
+  stats:'<path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/>',
   file:'<path d="M7 3h7l4 4v14H7z M14 3v5h4 M9.5 12h6 M9.5 16h6"/>',
   search:'<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
   products:'<path d="M4 7l8-4 8 4v10l-8 4-8-4z M4 7l8 4 8-4 M12 11v10 M8 5l8 4"/>',
@@ -201,7 +202,7 @@ function icon(name) {
 }
 
 function shell(content, editor = false) {
-  const nav = [["/", "Oversigt"], ["/dokument", "Transportdokument"], ["/stoffer", "Stofliste"], ["/produkter", "Produktliste"], ["/mit-team","Mit team"], ["/abonnement","Mit abonnement"]];
+  const nav = [["/", "Oversigt"], ["/dokument", "Transportdokument"], ["/stoffer", "Stofliste"], ["/produkter", "Produktliste"], ["/statistik","Statistik"], ["/mit-team","Mit team"], ["/abonnement","Mit abonnement"]];
   if (currentUser.role === "admin") nav.push(["/administration", "Administration"]);
   const initials = currentUser.name.trim().split(/\s+/).slice(0,2).map(name => [...name][0]).join("").toUpperCase();
   app.innerHTML = `<header class="topbar"><div class="topbar-inner">${brand}
@@ -525,6 +526,7 @@ function documentHistory(adminUserId, member) {
         const title = parties.join(" - ") || doc.name.replace(/\.pdf$/i,"").replace(/(?:^| - )\d{4}-\d{2}-\d{2} - (?:ADR|Multimodal|IATA)$/i,"") || "Transportdokument";
         return `<tr data-row="${index}"><td>${clean(title)}</td><td>${clean(doc.reference || "—")}</td><td>${mode}</td>
           <td>${date.format(doc.created * 1000)}</td><td>${clean(doc.issuer || "—")}</td><td><div class="history-actions">
+          ${adminView ? "" : `<a class="button secondary small" href="/api/tracking/zip?id=${id}${sharedOwner ? "&amp;user="+sharedOwner : ""}" title="Transportdokument og aktuelle SDS på alle sprog">PDF + SDS (ZIP)</a>`}
           <button type="button" class="button secondary small" data-pdf="${id}">Se PDF</button>
           ${adminView || (sharedOwner && access !== "write") ? "" : `<a class="button secondary small" href="/dokument?history=${id}${sharedOwner ? "&amp;owner="+sharedOwner : ""}${doc.mode === "adr" ? "" : "&amp;version=" + encodeURIComponent(doc.mode)}">Genåbn og ret</a>`}
           ${adminView ? "" : `<button type="button" class="button secondary small" data-copy="${id}">Opret tilsvarende</button>`}
@@ -595,6 +597,7 @@ function home() {
     ["file","Transportdokument","Lav transportdokumenter til vej, sø og luft, og hent den færdige PDF.","/dokument","Opret dokument"],
     ["search","Opslag i stoflisten","Find godsbetegnelser, faresedler, transportkategorier og særlige bestemmelser.", "/stoffer","Slå et stof op"],
     ["products","Produktliste","Gem produkter med deres klassificering og emballage, så du kan genbruge dem i transportdokumenter.","/produkter","Åbn produktlisten"],
+    ["stats","Statistik","Bekræft forsendelser, følg mængder og hent tal til årsrapporten.","/statistik","Åbn statistik"],
   ];
   shell(`<section class="dash-hero"><div><h1>Cantell Dox</h1>
     <p>${tagline}</p></div></section>
@@ -733,6 +736,10 @@ async function editor() {
   addEventListener("message", event => {
     if (event.source !== frame.contentWindow || event.origin !== "null" || !event.data) return;
     const message = event.data;
+    if (message.type === "cantell:sheets" && /^[a-f0-9]{32}$/.test(message.product)) {
+      productFiles(message.product).catch(e=>notify(e.message));
+      return;
+    }
     if (message.type === "cantell:team-products" && !productTimer) {
       const refresh = async () => {
         if (document.hidden || !ready) return;
@@ -928,11 +935,11 @@ async function productList(police = false) {
   const add = document.querySelector("#product-add");
   const table = document.querySelector("#product-table");
   const singlePackage = (name = "") => name.replace(/\([^()]+\)$/, "");
-  let products = [], packages, classified, environmentalClassifications;
+  let attachments = [], today, products = [], packages, classified, environmentalClassifications;
   const kg = (value,label) => value ? label + ": " + Number(value).toLocaleString("da-DK",{maximumFractionDigits:9}) + " kg" : "";
   function paint() {
     const term = fold(search.value.trim());
-    const filtered = products.filter(product => fold(product.name).includes(term));
+    const filtered = products.filter(product => fold([product.name,product.sku,product.supplier].join(" ")).includes(term));
     table.hidden = !filtered.length;
     body.innerHTML = filtered.map(product => {
       const classification = classified.get(`${product.classification}:${product.nameIndex ?? 0}`);
@@ -941,12 +948,15 @@ async function productList(police = false) {
         product.firework && "Fyrværkerireference " + product.firework,
         (product.environmental || environmentalClassifications.has(product.classification)) && "Miljøfarligt"]
         .filter(Boolean);
-      return `<tr role="row"><td role="cell"><strong>${clean(product.name)}</strong></td>
+      return `<tr role="row"><td role="cell"><strong>${clean(product.name)}</strong>
+        <div class="muted">${clean([product.sku,product.supplier].filter(Boolean).join(" · "))}</div>
+        ${police || product.police ? "" : attachmentStatus(attachments,product.id,today)}</td>
         <td role="cell"><span class="product-cell-label" aria-hidden="true">Klassifikation</span>${clean(classification?.label || "Vælg en ny klassifikation")}</td>
         <td role="cell"><span class="product-cell-label" aria-hidden="true">Standarder</span>${standards.length ? standards.map(clean).join("<br>") : "—"}</td>
         <td role="cell"><div class="history-actions">
           ${police ? "" : `<a class="button secondary small" href="/dokument?pickProduct=${encodeURIComponent(product.id)}">Brug i dokument</a>`}
           ${police || !product.police ? `
+          ${police ? "" : `<button type="button" class="button secondary small" data-files="${clean(product.id)}">SDS og bilag</button>`}
           <button type="button" class="button secondary small" data-edit="${clean(product.id)}">Rediger</button>
           <button type="button" class="button secondary small" data-delete="${clean(product.id)}">Slet</button>` : ""}
         </div></td></tr>`;
@@ -955,7 +965,7 @@ async function productList(police = false) {
       (term ? "Ingen produkter matcher søgningen." : "Produktlisten er tom.");
   }
   async function reload() {
-    ({products} = await api(productApi));
+    ({products, files:attachments=[],today} = await api(productApi));
     paint();
   }
   function edit(product) {
@@ -966,6 +976,7 @@ async function productList(police = false) {
       ti:"Transportindeks (TI)",dimensions:"Kolliets dimensioner med enhed",radCert:"Godkendelsescertifikat",radFissile:"CSI / fissil undtagelse"};
     openModal(product ? "Rediger produkt" : "Tilføj produkt", `<form class="stack">
       <label class="field">Eget produktnavn<input class="control" name="name" maxlength="150" value="${clean(product?.name)}" required></label>
+      ${police ? "" : productMetadata(product)}
       <div class="classification-picker">
         <label class="field" for="classification-search">Klassifikation</label>
         <input type="search" class="control" id="classification-search" role="combobox" aria-autocomplete="list"
@@ -1141,10 +1152,11 @@ async function productList(police = false) {
   add.addEventListener("click", () => edit());
   body.addEventListener("click", async event => {
     const button = event.target.closest("button");
+    if (button?.dataset.files) return productFiles(button.dataset.files,reload).catch(e=>notify(e.message));
     const product = products.find(item => item.id === (button?.dataset.edit || button?.dataset.delete));
     if (!product) return;
     if (button.dataset.edit) return edit(product);
-    if (!confirm(`Vil du slette ${product.name} fra produktlisten?`)) return;
+    if (!confirm(`Vil du slette ${product.name} fra produktlisten og slette alle tilhørende bilagsversioner?`)) return;
     button.disabled = true;
     try {
       await api(productApi, {action:"delete",id:product.id});
@@ -1157,6 +1169,7 @@ async function productList(police = false) {
   try {
     const [listing,rows] = await Promise.all([api(productApi),api("/api/catalog")]);
     products = listing.products;
+    attachments = listing.files || []; today = listing.today;
     if (listing.team) {
       app.querySelector(".intro p").textContent = "Teamets fælles produktliste. Ændringer deles med alle medlemmer.";
       const refresh = () => {
@@ -1547,6 +1560,7 @@ async function start() {
     if (location.pathname === "/dokument") return editor();
     if (location.pathname === "/stoffer") return await catalog();
     if (location.pathname === "/mit-team") return await teamPage();
+    if (location.pathname === "/statistik") return await statistics();
     if (location.pathname === "/produkter") return await productList();
     if (location.pathname === "/indstillinger") return await settings();
     if (location.pathname === "/abonnement") return await billingCustomer();
