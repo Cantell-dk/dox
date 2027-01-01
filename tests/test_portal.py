@@ -19,6 +19,28 @@ import server
 
 
 class PortalTest(unittest.TestCase):
+    def test_public_air_lookup(self):
+        record = {"name":"Fixture","number":"UN 1234","hazard":"3","group":"I",
+                  "id":"internal","note":"private","specialProvisions":"A1",
+                  "options":[["lq","Y999",None,""],["cao","999",2,"kg"]]}
+        cat = {"edition":"68","entries":[record,{**record,"retiredReference":True},
+               {**record,"number":"UN 0001"},{**record,"allForbidden":True}]}
+        result = server.public_air_lookup(cat,"UN 1234")
+        self.assertEqual(len(result["records"]),2)
+        self.assertEqual(result["records"][0]["options"],[["cao","999",2,"kg",""]])
+        self.assertEqual(result["records"][1]["options"],[])
+        self.assertNotIn("internal",json.dumps(result))
+        self.assertNotIn("private",json.dumps(result))
+        for origin in ("https://www.cantell.dk","https://cantell.dk","https://cantell.dk.example"):
+            req = Request(self.origin+"/api/public/iata/1088",headers={"Origin":origin})
+            with self.browser().open(req,timeout=4) as res:
+                self.assertEqual(res.headers.get("Access-Control-Allow-Origin"),
+                                 None if origin.endswith(".example") else origin)
+                self.assertNotIn("Set-Cookie",res.headers)
+                self.assertEqual(res.headers["Cache-Control"],"no-store")
+                self.assertEqual(json.load(res)["number"],"UN 1088")
+        self.assertNotEqual(self.fetch(self.browser(),"/api/public/iata/10888")[0],200)
+
     def test_liquid_reference_data(self):
         rows = {r["id"]:r for r in server.catalog_rows()}
         data = server.liquid_data()

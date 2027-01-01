@@ -552,6 +552,28 @@ def lookup_iata_catalog(now=None):
     return catalogs.get(edition, iata_catalog())
 
 
+def public_air_lookup(catalog, number):
+    """Only public transport fields for one number, never customer or source data."""
+    records = []
+    for row in catalog["entries"]:
+        if row["number"] != number or row.get("retiredReference"):
+            continue
+        entry = {k: row[k] for k in ("name", "group", "hazard", "specialProvisions",
+                                     "qualifier", "qualifierDa", "radioactive", "allForbidden")
+                 if row.get(k)}
+        entry["options"] = []
+        if not (row.get("allForbidden") or row.get("radioactive")):
+            for option in row["options"]:
+                kind, pi, limit, unit = option[:4]
+                if kind == "lq" and (not limit or not unit):
+                    continue
+                entry["options"].append([kind, pi, limit, unit, option[4] if len(option)>4 else ""])
+        if number in {"UN 3373", "UN 2857", "UN 3363", "UN 3507"} and not row.get("allForbidden"):
+            entry["reference"] = REFERENCE_PI[number[-4:]]
+        records.append(entry)
+    return {"edition": str(catalog["edition"]), "number": number, "records": records}
+
+
 def iata_bootstrap():
     return {"iata": lookup_iata_catalog()}
 
@@ -916,7 +938,7 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     def respond(self, status, content=b"", content_type="application/json; charset=utf-8",
-                csp=APP_CSP, cookie=None, disposition=None):
+                csp=APP_CSP, cookie=None, disposition=None, public_air=False):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
@@ -926,6 +948,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", csp)
         if self.server.origin.startswith("https:"):
             self.send_header("Strict-Transport-Security", "max-age=31536000")
+        if public_air:
+            origin = self.headers.get("Origin")
+            self.send_header("Vary", "Origin")
+            if origin in {"https://www.cantell.dk", "https://cantell.dk"}:
+                self.send_header("Access-Control-Allow-Origin", origin)
         if disposition:
             self.send_header("Content-Disposition", disposition)
         if cookie:
@@ -968,6 +995,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
+        match = re.fullmatch(r"/api/public/iata/([0-9]{4})", path)
+        if match:
+            number = match[1]
+            key = ("ID " if number == "8000" else "UN ") + number
+            result = public_air_lookup(lookup_iata_catalog(), key)
+            return self.respond(200, export_json(result).encode(), public_air=True)
         if path in {"/", "/opret", "/politi", "/admin", "/opret/bekraeft", "/dokument", "/stoffer", "/statistik", "/produkter", "/mit-team", "/indstillinger", "/administration",
                     "/administration/politiets-produktliste", "/abonnement", "/administration/abonnementer"}:
             return self.file(ROOT / "public/index.html")
