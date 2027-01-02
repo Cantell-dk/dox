@@ -40,6 +40,8 @@ def localized(row, meta, lang):
 
 def build(rows, defaults, groups, supplements):
     extra, cards = read('list-extra'), read('sea-cards')
+    for card in cards['entries'].values():
+        sea_text.expand_substance_observation(card)
     variants = extra['variants']
     index = {r['id']: r for r in rows}
     if len(index) != len(rows) or index.keys() != variants.keys():
