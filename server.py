@@ -519,7 +519,7 @@ def iata_catalog():
 
 
 def complete_dgr68_groups(catalog):
-    """DGR 68, 4.2 (Bookshelf 324). Preserve existing IDs and explicit variants."""
+    """DGR 68, 4.2 (Bookshelf 324–325). Preserve existing IDs and explicit variants."""
     liquids = {
         "I": [["cao", "361", 30, "L"]],
         "II": [["lq", "Y341", 1, "L"], ["pax", "352", 1, "L"], ["cao", "364", 60, "L"]],
@@ -528,15 +528,17 @@ def complete_dgr68_groups(catalog):
         "I": [["pax", "652", 1, "L"], ["cao", "658", 30, "L"]],
         "II": [["lq", "Y641", 1, "L"], ["pax", "654", 5, "L"], ["cao", "662", 60, "L"]],
     }
+    solids = ("6.1", "A3, A5, A6, A239", {
+            "I": [["pax", "666", 5, "kg"], ["cao", "673", 50, "kg"]],
+            "II": [["lq", "Y644", 1, "kg"], ["pax", "669", 25, "kg"], ["cao", "676", 100, "kg"]],
+        })
     rules = {
         ("UN 1986", "Alcohols, flammable, toxic, n.o.s."): ("3 (6.1)", "A3", liquids),
         ("UN 1988", "Aldehydes, flammable, toxic, n.o.s."): ("3 (6.1)", "A3", liquids),
         ("UN 3140", "Alkaloids, liquid, n.o.s."): ("6.1", "A3, A4, A6, A239", alkaloids),
         ("UN 3140", "Alkaloid salts, liquid, n.o.s."): ("6.1", "A3, A4, A6, A239", alkaloids),
-        ("UN 1544", "Alkaloid salts, solid, n.o.s."): ("6.1", "A3, A5, A6, A239", {
-            "I": [["pax", "666", 5, "kg"], ["cao", "673", 50, "kg"]],
-            "II": [["lq", "Y644", 1, "kg"], ["pax", "669", 25, "kg"], ["cao", "676", 100, "kg"]],
-        }),
+        ("UN 1544", "Alkaloid salts, solid, n.o.s."): solids,
+        ("UN 1544", "Alkaloids, solid, n.o.s."): solids,
         ("UN 3205", "Alkaline earth metal alcoholates, n.o.s."): ("4.2", "A3, A85, A803", {
             "III": [["pax", "469", 25, "kg"], ["cao", "471", 100, "kg"]],
         }),
