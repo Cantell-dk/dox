@@ -518,6 +518,49 @@ def iata_catalog():
     return {**source, "entries": entries}
 
 
+def complete_dgr68_groups(catalog):
+    """DGR 68, 4.2 (Bookshelf 324). Preserve existing IDs and explicit variants."""
+    liquids = {
+        "I": [["cao", "361", 30, "L"]],
+        "II": [["lq", "Y341", 1, "L"], ["pax", "352", 1, "L"], ["cao", "364", 60, "L"]],
+    }
+    alkaloids = {
+        "I": [["pax", "652", 1, "L"], ["cao", "658", 30, "L"]],
+        "II": [["lq", "Y641", 1, "L"], ["pax", "654", 5, "L"], ["cao", "662", 60, "L"]],
+    }
+    rules = {
+        ("UN 1986", "Alcohols, flammable, toxic, n.o.s."): ("3 (6.1)", "A3", liquids),
+        ("UN 1988", "Aldehydes, flammable, toxic, n.o.s."): ("3 (6.1)", "A3", liquids),
+        ("UN 3140", "Alkaloids, liquid, n.o.s."): ("6.1", "A3, A4, A6, A239", alkaloids),
+        ("UN 3140", "Alkaloid salts, liquid, n.o.s."): ("6.1", "A3, A4, A6, A239", alkaloids),
+        ("UN 1544", "Alkaloid salts, solid, n.o.s."): ("6.1", "A3, A5, A6, A239", {
+            "I": [["pax", "666", 5, "kg"], ["cao", "673", 50, "kg"]],
+            "II": [["lq", "Y644", 1, "kg"], ["pax", "669", 25, "kg"], ["cao", "676", 100, "kg"]],
+        }),
+        ("UN 3205", "Alkaline earth metal alcoholates, n.o.s."): ("4.2", "A3, A85, A803", {
+            "III": [["pax", "469", 25, "kg"], ["cao", "471", 100, "kg"]],
+        }),
+    }
+    entries = list(catalog["entries"])
+    ids = {e["id"] for e in entries}
+    for (number, name), (hazard, provisions, groups) in rules.items():
+        matches = [e for e in entries if e.get("number") == number and e.get("name") == name]
+        if not any(e.get("hazard") == hazard and not e.get("retiredReference") for e in matches):
+            continue
+        for group, options in groups.items():
+            if any(e.get("group") == group and not e.get("retiredReference") for e in matches):
+                continue
+            key = export_json([number, name, hazard, group, ""])
+            identity = "dgr68-" + hashlib.sha256(key.encode()).hexdigest()[:24]
+            if identity in ids:
+                raise ValueError("Duplicate DGR 68 packing group ID")
+            ids.add(identity)
+            entries.append(dict(id=identity, number=number, name=name, hazard=hazard,
+                                group=group, technicalRequired=True, qualifier="",
+                                specialProvisions=provisions, options=options))
+    return {**catalog, "entries": entries}
+
+
 @lru_cache(maxsize=1)
 def iata_catalogs():
     """Keep the live 67 catalogue and a separately mounted 68 candidate."""
@@ -541,6 +584,8 @@ def iata_catalogs():
                for row in entries):
             raise ValueError("IATA-kataloget indeholder en modstridende pakkeinstruktion.")
         catalogs["68"] = {**source, "edition": "68"}
+    if "68" in catalogs:
+        catalogs["68"] = complete_dgr68_groups(catalogs["68"])
     return catalogs
 
 
