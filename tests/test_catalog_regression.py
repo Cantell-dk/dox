@@ -77,3 +77,27 @@ class CatalogRegression(unittest.TestCase):
             if card.get('ibcInstruction'):
                 for lang in ('Da', 'En'):
                     self.assertIn(card['ibcInstruction'], card['packing'+lang])
+
+    def test_danish_imdg_properties(self):
+        data = json.loads(gzip.decompress(server.public_road_sea()))
+        cards = data['imdg2025-card-data.json']
+        by_un = {}
+        for card in cards['entries'].values():
+            da, en = card['propertiesDa'], card['propertiesEn'].lower()
+            by_un.setdefault(card['un'], []).append(da)
+            if 'immiscible with water' in en:
+                self.assertIn('ikke blandes med vand', da, card['un'])
+                self.assertNotIn('Kan blandes med vand.', da, card['un'])
+            if "slightly soluble" in en or "slightly miscible" in en:
+                self.assertNotRegex(da.lower(), r"let (?:opløselig|blandbar)")
+            self.assertNotRegex(da, r'Let antænde og|beroligende gasser|natriumnatrium|strejke hvor som helst')
+        for un, phrase in [('0004', 'let antændes'), ('1687', 'hydrogenazid'),
+                           ('1786', 'mindst 25 vægt-% flussyre'), ('3119', 'Undtagelserne'),
+                           ('3359', 'giftige eller kvælende')]:
+            for text in by_un[un]:
+                self.assertIn(phrase, text)
+        self.assertNotIn('Picratol', by_un['0004'][0])
+        self.assertIn('36 °C', ' '.join(by_un['1265']))
+        self.assertIn('28 °C', ' '.join(by_un['1265']))
+        self.assertIn('Kan blandes med vand.', by_un['1613'][0])
+        self.assertIn('mindst 3 %', ' '.join(by_un['3065']))
