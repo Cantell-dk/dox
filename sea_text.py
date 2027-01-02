@@ -167,3 +167,37 @@ def update_card(entry, record, lang, i):
                           'The applicable instruction depends on battery condition and consignment. See ')[i] + 'P903, P908, P909, P910, P911, LP903, LP904, LP905, LP906.'
     if un in ('1361','1362'):
         entry['special'+lang] = ('Se SP ', 'See SP ')[i]+('978' if un == '1361' else '979')+'.'
+
+
+# IMDG 42-24, 2.1.1.4 and 2.1.2.2. Only for DGL column 17 "Substance."
+# Retain the source marker on disk and expand it before projecting either language.
+SUBSTANCE_CLASSIFICATION = {
+    '1.1D': (
+        'Det er et sekundært, detonerende eksplosivstof uden eget initieringsmiddel og uden drivladning. '
+        'Der er fare for masseeksplosion, som kan berøre hele ladningen næsten øjeblikkeligt.',
+        'It is a secondary detonating explosive without its own means of initiation or a propelling charge. '
+        'There is a risk of a mass explosion affecting almost the entire load at once.'),
+    '1.3C': (
+        'Deflagrerende eksplosivstof. Ved brand er der mindre fare for trykbølger, udslyngning af sprængstykker eller begge dele. '
+        'Der er ingen fare for masseeksplosion.',
+        'Deflagrating explosive presenting a fire hazard with a minor risk of blast, projections or both. '
+        'There is no mass explosion hazard.'),
+    '1.4C': (
+        'Deflagrerende eksplosivstof. Ved antændelse eller initiering under transport er faren begrænset, '
+        'og virkningerne er i det væsentlige begrænset til kolliet.',
+        'Deflagrating explosive presenting only a small hazard if ignited or initiated during transport. '
+        'The effects are largely confined to the package.'),
+}
+
+
+def expand_substance_observation(entry):
+    if entry['propertiesEn'].strip() != 'Substance.':
+        return
+    code = entry['class'].split('+')[0].strip()
+    da, en = SUBSTANCE_CLASSIFICATION[code]
+    if entry['un'] == '0004':
+        da = ('UN 0004 omfatter tørt ammoniumpicrat og ammoniumpicrat fugtet med mindre end 10 vægtprocent vand. '
+              'Klassifikationskoden er 1.1D. ' + da)
+        en = ('UN 0004 covers dry ammonium picrate and ammonium picrate wetted with less than 10% water by mass. '
+              'The classification code is 1.1D. ' + en)
+    entry.update(propertiesDa=da, propertiesEn=en)

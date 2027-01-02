@@ -40,6 +40,8 @@ def localized(row, meta, lang):
 
 def build(rows, defaults, groups, supplements):
     extra, cards = read('list-extra'), read('sea-cards')
+    for card in cards['entries'].values():
+        sea_text.expand_substance_observation(card)
     variants = extra['variants']
     index = {r['id']: r for r in rows}
     if len(index) != len(rows) or index.keys() != variants.keys():
@@ -75,8 +77,8 @@ def build(rows, defaults, groups, supplements):
             record = localized(row, meta, lang)
             if ref is not None:
                 record[24] = ems
-                if lang == 'da':
-                    record[30] = entry['propertiesDa']
+                # IMDG DGL column 17 is shared by the table and the PDF in both languages.
+                record[30] = entry['propertiesDa' if lang == 'da' else 'propertiesEn']
                 # MSC.556(108) DGL column 16a
                 if un == '0513':
                     record[25] = ('Kategori ' if lang == 'da' else 'Category ') + '01'
