@@ -1,0 +1,54 @@
+import gzip
+import json
+import unittest
+
+import server
+
+
+class CatalogRegression(unittest.TestCase):
+    def test_imdg_cards(self):
+        data = json.loads(gzip.decompress(server.public_road_sea()))
+        cards = data['imdg2025-card-data.json']
+        provisions = data['imdg-special-provisions.json']['recordCodes']
+        by_un = {}
+        for j, ref in enumerate(cards['mapping']):
+            if ref is None:
+                continue
+            card = cards['entries'][str(ref)]
+            un = card['un']
+            by_un.setdefault(un, []).append(card)
+            for lang in ('Da', 'En'):
+                for field in ('eqInner', 'eqOuter'):
+                    self.assertNotRegex(card[field + lang], r'\bmg\b', un)
+                if un == '1309' and card['packingGroup'] == 'II':
+                    self.assertEqual(card['eqInner'+lang], '30 g')
+                    self.assertEqual(card['eqOuter'+lang], '500 g')
+                if un == '3560':
+                    self.assertTrue(card['eqAllowed'])
+                    self.assertEqual(card['labels'+lang], '6.1+8')
+                    self.assertEqual(card['eqInner'+lang], '1 mL')
+                    self.assertEqual(card['eqOuter'+lang], '300 mL')
+                if un == '3554':
+                    self.assertTrue(card['lqAllowed'])
+                    self.assertEqual(card['lqInner'+lang], '5 kg')
+            if un in ('3219', '3549'):
+                self.assertIn('900' if un == '3219' else '975', provisions[str(j)])
+        self.assertEqual(by_un['2028'][0]['packingGroup'], '–')
+        for un, code in [('1005','T50'), ('3550','T6'), ('3109','T23'), ('3482','T13')]:
+            self.assertEqual(by_un[un][0]['tankInstruction'], code)
+        self.assertEqual(by_un['3550'][0]['tankSpecialProvisions'], 'TP33')
+        self.assertEqual(by_un['1363'][0]['bulkContainer'], 'BK2')
+        self.assertIn('BK1', by_un['3077'][0]['bulkContainer'])
+
+    def test_missing_air_groups(self):
+        for number, name in [('UN 1986','Alcohols'), ('UN 1988','Aldehydes')]:
+            existing = dict(number=number, name=name+', flammable, toxic, n.o.s.',
+                            id='original', hazard='3 (6.1)', group='III', options=[])
+            catalog = server.complete_dgr68_groups(dict(entries=[existing], edition='68'))
+            self.assertEqual(server.complete_dgr68_groups(catalog), catalog)
+            self.assertEqual(catalog['entries'][0], existing)
+            public = server.public_air_lookup(catalog, number)
+            options = {r['group']: [o[:4] for o in r['options']] for r in public['records']}
+            self.assertEqual(options['I'], [['cao','361',30,'L']])
+            self.assertEqual(options['II'], [['lq','Y341',1,'L'], ['pax','352',1,'L'], ['cao','364',60,'L']])
+            self.assertTrue(all(r['technicalRequired'] for r in catalog['entries'][1:]))
