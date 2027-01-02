@@ -153,7 +153,13 @@ function adrIataMatches(row,index,model) {
   if (!name) return [];
   if (row.seaOnly) return iataReferenceOptions()
     .filter(item => item.sea?.row.id === row.id && item.sea.index === index).map(item => item.record);
-  const compatible = currentIataEntries().filter(entry => matchesIataClassification(entry,row,model));
+  const compatible = currentIataEntries().filter(entry => !entry.retiredReference && matchesIataClassification(entry,row,model));
+  if (row.un === "1656" && name[1] === "SOLUTION")
+    return compatible.filter(entry => entry.name === "Nicotine hydrochloride solution");
+  // Keep legacy IDs in the catalogue, but offer equivalent choices only once.
+  if (["2031","1835"].includes(row.un)) return compatible.filter((entry,i) =>
+    compatible.findIndex(other => other.name === entry.name && other.qualifier === entry.qualifier &&
+      JSON.stringify(other.options) === JSON.stringify(entry.options)) === i);
   // Do not match the long DGR qualifier as part of the proper shipping name.
   // ADR also uses parenthetical synonyms (e.g. ETHANOL (ETHYL ALCOHOL)).
   const english = iataNameKey(row.un === "0014" ? name[1].replace(/^cartridge for tools,/i,"Cartridges for tools,") : name[1]);
@@ -199,10 +205,21 @@ function iataConditions(entries) {
 function iataReferenceOptions() {
   const result = [];
   for (const record of currentIataEntries()) {
+    if (record.number === "UN 1835" && record.name === "Tetramethylammonium hydroxide, solution") {
+      const label = record.number + " TETRAMETHYLAMMONIUMHYDROXID, OPLØSNING · PG " + record.group;
+      result.push({record,label,text:searchFold(label+" "+record.name)});
+      continue;
+    }
     const road = referenceByNumber.get(record.number);
     if (!road && !["UN 2941","ID 8000"].includes(record.number)) continue;
     const sea = seaOptions.find(({row,index}) => "UN " + row.un === record.number &&
       (row.names.length === 1 || iataNameKey(row.names[index][1]) === iataNameKey(iataName(record))));
+    if (record.number === "UN 2216") {
+      const label = record.number + (record.name === "Fish scrap, stabilized" ?
+        " FISKEAFFALD, STABILISERET" : " FISKEMEL, STABILISERET");
+      result.push({record,label,text:searchFold(label+" "+record.name)});
+      continue;
+    }
     const danish = sea?.row.names[sea.index][0] || road?.da || record.nameDa ||
       (record.number === "ID 8000" ? "FORBRUGERVARER" : "");
     if (!danish) continue;

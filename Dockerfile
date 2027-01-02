@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim AS application
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -21,3 +21,6 @@ USER dox
 EXPOSE 8000
 ENTRYPOINT ["python", "server.py"]
 CMD ["--bind", "0.0.0.0", "--origin", "http://127.0.0.1:8000"]
+
+FROM application AS production
+COPY --from=ca4b46d5e117acr.azurecr.io/dox-data@sha256:4852272991eee911a637fb977b915f3625628c96e86f5d0ded25cce9dacfe347 /dgr68-delta.json ./
