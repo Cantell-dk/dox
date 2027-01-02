@@ -91,13 +91,33 @@ class CatalogRegression(unittest.TestCase):
             if "slightly soluble" in en or "slightly miscible" in en:
                 self.assertNotRegex(da.lower(), r"let (?:opløselig|blandbar)")
             self.assertNotRegex(da, r'Let antænde og|beroligende gasser|natriumnatrium|strejke hvor som helst')
-        for un, phrase in [('0004', 'let antændes'), ('1687', 'hydrogenazid'),
+        for un, phrase in [('0004', 'Stof.'), ('1687', 'hydrogenazid'),
                            ('1786', 'mindst 25 vægt-% flussyre'), ('3119', 'Undtagelserne'),
                            ('3359', 'giftige eller kvælende')]:
             for text in by_un[un]:
                 self.assertIn(phrase, text)
-        self.assertNotIn('Picratol', by_un['0004'][0])
+        self.assertEqual(by_un['0004'], ['Stof.'])
         self.assertIn('36 °C', ' '.join(by_un['1265']))
         self.assertIn('28 °C', ' '.join(by_un['1265']))
         self.assertIn('Kan blandes med vand.', by_un['1613'][0])
         self.assertIn('mindst 3 %', ' '.join(by_un['3065']))
+
+    def test_column_17_matches_both_lists(self):
+        data = json.loads(gzip.decompress(server.public_road_sea()))
+        cards = data['imdg2025-card-data.json']
+        for lang, source in [('En', 'adr2027-en.json'), ('Da', 'adr2027.json')]:
+            for i, ref in enumerate(cards['mapping']):
+                if ref is None:
+                    continue
+                card = cards['entries'][str(ref)]
+                note = card['properties' + lang]
+                self.assertEqual(data[source]['records'][i][30], note, card['un'])
+                self.assertNotRegex(note, r'See entry above|to …|til \.\.\.')
+                if card['un'] == '0004':
+                    self.assertEqual(note, 'Substance.' if lang == 'En' else 'Stof.')
+                if card['un'] == '3389':
+                    self.assertIn('corrosive' if lang == 'En' else 'ætsende', note)
+                if card['un'] == '3232':
+                    self.assertIn('Insoluble in water' if lang == 'En' else 'Uopløseligt i vand', note)
+                if card['un'] == '1757':
+                    self.assertNotRegex(note, 'strong acids|stærke syrer')
