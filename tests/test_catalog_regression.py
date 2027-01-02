@@ -52,3 +52,28 @@ class CatalogRegression(unittest.TestCase):
             self.assertEqual(options['I'], [['cao','361',30,'L']])
             self.assertEqual(options['II'], [['lq','Y341',1,'L'], ['pax','352',1,'L'], ['cao','364',60,'L']])
             self.assertTrue(all(r['technicalRequired'] for r in catalog['entries'][1:]))
+
+    def test_variant_review(self):
+        base = dict(id='base', number='UN 9999', name='Test', group='II',
+                    hazard='8', qualifier='low', options=[['pax','000',1,'L']])
+        delta = dict(updates=[['UN 9999','Test','8','II','low',dict(qualifierDa='Lav')]],
+                     variants=[dict(number='UN 9999', name='Test', group='II', hazard='8',
+                                    qualifier='high', qualifierDa='Høj', allForbidden=True, options=[])])
+        catalog = server.apply_dgr68_review(dict(entries=[base],edition='68'),delta)
+        self.assertEqual(catalog,server.apply_dgr68_review(catalog,delta))
+        results = server.public_air_lookup(catalog, 'UN 9999')['records']
+        self.assertEqual([r['qualifierDa'] for r in results],['Lav','Høj'])
+        self.assertEqual(results[1]['options'],[])
+        self.assertTrue(results[1]['allForbidden'])
+        self.assertEqual(catalog['entries'][0]['id'],'base')
+
+    def test_shared_sea_packing(self):
+        data = json.loads(gzip.decompress(server.public_road_sea()))
+        cards = data['imdg2025-card-data.json']
+        lookup = server.sea_lookup()
+        self.assertEqual(len(lookup), 2938)
+        self.assertEqual(lookup['2031-2']['ibcInstruction'], 'IBC02 (B15, B20)')
+        for card in cards['entries'].values():
+            if card.get('ibcInstruction'):
+                for lang in ('Da', 'En'):
+                    self.assertIn(card['ibcInstruction'], card['packing'+lang])

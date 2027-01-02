@@ -518,7 +518,7 @@ def iata_catalog():
     return {**source, "entries": entries}
 
 
-def complete_dgr68_groups(catalog):
+def baseline_dgr68_groups(catalog):
     """DGR 68, 4.2 (Bookshelf 324–325). Preserve existing IDs and explicit variants."""
     liquids = {
         "I": [["cao", "361", 30, "L"]],
@@ -560,6 +560,47 @@ def complete_dgr68_groups(catalog):
             entries.append(dict(id=identity, number=number, name=name, hazard=hazard,
                                 group=group, technicalRequired=True, qualifier="",
                                 specialProvisions=provisions, options=options))
+    return {**catalog, "entries": entries}
+
+
+def complete_dgr68_groups(catalog):
+    path = ROOT / "dgr68-delta.json"
+    if not path.exists():
+        return baseline_dgr68_groups(catalog)
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != "3970c268495a47d5e67ac2e1bd81443f65f33b62d0f4a54e40eeef633aacbfc3":
+        raise ValueError("Unexpected DGR 68 supplement version")
+    return apply_dgr68_review(catalog, json.loads(data))
+
+
+def apply_dgr68_review(catalog, delta):
+    """Apply the DGR 68 section 4.2 review only to the matching active variants."""
+    updates = {tuple(key): changes for *key, changes in delta["updates"]}
+
+    def signature(row):
+        return tuple(row.get(k) or "" for k in ("number", "name", "hazard", "group", "qualifier"))
+
+    entries = []
+    active = set()
+    for row in catalog["entries"]:
+        if not row.get("retiredReference"):
+            key = signature(row)
+            active.add(key)
+            if key in updates:
+                row = {**row, **{k: v for k, v in updates[key].items() if not row.get(k)}}
+        entries.append(row)
+    numbers = {key[0] for key in active}
+    ids = {e["id"] for e in entries}
+    for variant in delta["variants"]:
+        key = signature(variant)
+        if key in active or key[0] not in numbers:
+            continue
+        identity = "dgr68-" + hashlib.sha256(export_json(list(key)).encode()).hexdigest()[:24]
+        if identity in ids or bool(variant.get("allForbidden")) == bool(variant["options"]):
+            raise ValueError("Invalid DGR 68 variant: " + key[0])
+        ids.add(identity)
+        active.add(key)
+        entries.append(dict(variant, id=identity))
     return {**catalog, "entries": entries}
 
 
@@ -608,7 +649,7 @@ def public_air_lookup(catalog, number):
         if row["number"] != number or row.get("retiredReference"):
             continue
         entry = {k: row[k] for k in ("name", "group", "hazard", "specialProvisions",
-                                     "qualifier", "qualifierDa", "radioactive", "allForbidden")
+                                     "qualifier", "qualifierDa", "radioactive", "allForbidden", "ergCode")
                  if row.get(k)}
         entry["options"] = []
         if not (row.get("allForbidden") or row.get("radioactive")):
@@ -619,6 +660,8 @@ def public_air_lookup(catalog, number):
                 entry["options"].append([kind, pi, limit, unit, option[4] if len(option)>4 else ""])
         if number in {"UN 3373", "UN 2857", "UN 3363", "UN 3507"} and not row.get("allForbidden"):
             entry["reference"] = REFERENCE_PI[number[-4:]]
+        if number in {"UN 2031", "UN 1835"} and entry in records:
+            continue
         records.append(entry)
     return {"edition": str(catalog["edition"]), "number": number, "records": records}
 
@@ -635,6 +678,18 @@ def liquid_data():
 @lru_cache(maxsize=1)
 def imdg_supplement():
     return json.loads((ROOT / "imdg-supplement.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def sea_lookup():
+    cards = public_list.read("sea-cards")
+    result = {}
+    for key, ref in zip(public_list.read("list-extra")["variants"], cards["mapping"], strict=True):
+        if ref is None:
+            continue
+        card = cards["entries"][str(ref)]
+        result[key] = {k: card[k] for k in ("packageInstruction", "packingCodes", "ibcInstruction", "alternateDa") if card.get(k)}
+    return result
 
 
 @lru_cache(maxsize=1)
@@ -1218,7 +1273,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200, html.encode(), "text/html; charset=utf-8", EDITOR_CSP)
                 if parse_qs(parsed.query).get("view") == ["lookup"]:
                     return self.json(200, {"rows": catalog_rows(), "imdg": imdg_supplement(), "iata": lookup_iata_catalog(),
-                                           "seaDefaults": json.loads((ROOT / "imdg-defaults.json").read_text()),
+                                           "seaPacking": sea_lookup(), "seaDefaults": json.loads((ROOT / "imdg-defaults.json").read_text()),
                                            "segregation": segregation_groups()})
                 if version in {"adr", "rid", "2027"}:
                     return self.respond(200, catalog_json().encode())

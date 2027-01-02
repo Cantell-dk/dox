@@ -1238,11 +1238,12 @@ async function catalog() {
     </ul></details>`);
   const results = document.querySelector("#results");
   const count = document.querySelector("#count");
-  let rows, seaByUn, seaDefaults, seaCodes, airByNumber, edition, iataDerived;
+  let rows, seaByUn, seaPacking, seaDefaults, seaCodes, airByNumber, edition, iataDerived;
   try {
     const data = await api("/api/catalog?view=lookup");
     rows = [...data.rows];
     seaCodes = imdgSegregationIndex(data.segregation);
+    seaPacking = data.seaPacking || {};
     seaDefaults = new Map(data.seaDefaults.flatMap(([ems,flags,ids]) =>
       ids.split(" ").map(id => [id,{ems,marine:Boolean(flags & 1)}])));
     seaByUn = new Map(imdgSupplementRows(rows,data.imdg).map(row => [row.un,row]));
@@ -1263,6 +1264,8 @@ async function catalog() {
     airByNumber = new Map();
     for (const record of data.iata.entries) {
       if (!airByNumber.has(record.number)) airByNumber.set(record.number,[]);
+      if (["UN 2031","UN 1835"].includes(record.number) && airByNumber.get(record.number).some(r =>
+        r.name === record.name && r.qualifier === record.qualifier && JSON.stringify(r.options) === JSON.stringify(record.options))) continue;
       airByNumber.get(record.number).push(record);
       if (numbers.has(record.number)) continue;
       numbers.add(record.number);
@@ -1315,6 +1318,7 @@ async function catalog() {
     const sea = number.startsWith("UN ") && seaByUn.get(row.un);
     const air = airByNumber.get(number) || [];
     const defaults = seaDefaults.get(row.id);
+    const packing = seaPacking[row.id] || {};
     const signature = number.startsWith("UN ") ? seaCodes.get(row.un) : undefined;
     const panel = (heading,content,action="") => `<section class="lookup-panel"><h3>${heading}</h3>
       <div class="lookup-body">${content}${action ? '<div class="lookup-action">' + action + '</div>' : ''}</div></section>`;
@@ -1327,7 +1331,8 @@ async function catalog() {
       fact("Klasse og sekundærfarer",signature?.filter(code => /^\d/.test(code)).join(" + ") || sea?.c["5"]),
       fact("Emballagegruppe",sea?.c["4"]),fact("EmS",defaults?.ems),
       fact("Havforurenende",defaults?.marine && "Ja"),fact("Adskillelse · kolonne 16b",signature?.filter(code => code.startsWith("SG")).join(", ")),
-      fact("Emballeringsforskrifter",sea?.c["8"] && adrFieldText("8",sea.c["8"])),fact("Begrænsede mængder",sea?.c["7a"])
+      fact("Emballeringsforskrifter",packing.packageInstruction || (sea?.c["8"] && adrFieldText("8",sea.c["8"]))),
+      fact("Særlige emballeringsbestemmelser",packing.packingCodes),fact("IBC",packing.ibcInstruction),fact("Anden IMDG-variant",packing.alternateDa),fact("Begrænsede mængder",sea?.c["7a"])
     ].join("");
     const seaInfo = (sea || defaults || signature) ? panel("IMDG · Søtransport",
       (sea?.names.length ? '<p><strong>' + clean(sea.names.map(name => name[1]).join(" / ")) + '</strong></p>' : '') +
@@ -1340,6 +1345,7 @@ async function catalog() {
         const instructions = r.options.map(([type,pi,max,unit,limit]) => fact(labels[type] || type,
           ["PI " + iataInstructionLabel(type,pi),max && unit ? max + " " + unit + " pr. kolli" : limit].filter(Boolean).join(" · "))).join("");
         return `<div class="lookup-variant"><strong>${clean(r.name)}</strong>${r.qualifierDa ? " · " + clean(r.qualifierDa) : ""}<p>Klasse ${clean(r.hazard)}${r.group ? " · PG " + clean(r.group) : ""}</p>
+          ${r.ergCode ? '<p>ERG ' + clean(r.ergCode) + '</p>' : ''}
           ${r.specialProvisions ? '<p>Særbestemmelser: ' + clean(r.specialProvisions) + '</p>' : ''}
           ${r.note || r.allForbidden ? '<p class="note">' + clean(r.note || "Forbudt for passager- og fragtfly.") + '</p>' : ''}
           ${instructions ? '<dl class="detail-grid">' + instructions + '</dl>' : r.note || r.allForbidden ? '' : '<p>Ingen pakkeinstruktion angivet.</p>'}</div>`;

@@ -75,6 +75,8 @@ def build(rows, defaults, groups, supplements):
             record = localized(row, meta, lang)
             if ref is not None:
                 record[24] = ems
+                if lang == 'da':
+                    record[30] = entry['propertiesDa']
                 # MSC.556(108) DGL column 16a
                 if un == '0513':
                     record[25] = ('Kategori ' if lang == 'da' else 'Category ') + '01'
@@ -102,6 +104,12 @@ def build(rows, defaults, groups, supplements):
             else:
                 entry['segregation'+lang] = sea_text.explain(codes, assess, i)
             sea_text.update_card(entry, record, lang, i)
+            if entry.get('alternate'+lang):
+                entry['special'+lang] += ' ' + entry['alternate'+lang]
+            if entry.get('packingCodes'):
+                entry['packing'+lang] += ' ' + entry['packingCodes'] + '.'
+            if entry.get('ibcInstruction') and entry['ibcInstruction'] not in entry['packing'+lang]:
+                entry['packing'+lang] += ' ' + entry['ibcInstruction'] + '.'
     return {'adr2027.json':output['da'], 'adr2027-en.json':output['en'],
             'imdg2025-card-data.json':cards, 'imdg-special-provisions.json':read('sea-provisions')}
 
