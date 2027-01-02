@@ -124,3 +124,16 @@ class CatalogRegression(unittest.TestCase):
                     self.assertIn('Insoluble in water' if lang == 'En' else 'Uopløseligt i vand', note)
                 if card['un'] == '1757':
                     self.assertNotRegex(note, 'strong acids|stærke syrer')
+
+    def test_complete_adr_names_for_air_comparison(self):
+        data = json.loads(gzip.decompress(server.public_road_sea()))
+        english = data['adr2027-en.json']
+        rows = server.catalog_rows()
+        by_key = {row['id']: row for row in rows}
+        for index, key in enumerate(server.public_list.read('list-extra')['variants']):
+            record = english['records'][index]
+            full = english['fullNames'].get(str(index), record[1])
+            self.assertEqual(full, by_key[key]['en'], key)
+            if record[0] == '0004':
+                self.assertIn('less than 10', full)
+                self.assertEqual(record[1], 'AMMONIUM PICRATE')

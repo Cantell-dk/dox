@@ -49,6 +49,9 @@ def build(rows, defaults, groups, supplements):
     sea = {i: (ems, flags) for ems, flags, ids in defaults for i in ids.split()}
     sg = {u: signature.split() for signature, numbers in groups.items() for u in numbers.split()}
     output = {lang: dict(extra[lang], records=[]) for lang in ('da', 'en')}
+    # Keep abbreviated list and shipping names intact. The detail view can
+    # compare an air qualifier with the complete description of this exact row.
+    output['en']['fullNames'] = {}
     # Preserve the order of the public supplement, including change markers,
     # split IMDG entries and provision indices, independent of ADR input order.
     cards['segregationText'] = sea_text.TEXT
@@ -75,6 +78,8 @@ def build(rows, defaults, groups, supplements):
                 entry.update(marinePollutantDa='Måske', marinePollutantEn='Maybe')
         for lang, payload in output.items():
             record = localized(row, meta, lang)
+            if lang == 'en' and record[1] != row['en']:
+                payload['fullNames'][str(j)] = row['en']
             if ref is not None:
                 record[24] = ems
                 # IMDG DGL column 17 is shared by the table and the PDF in both languages.
